@@ -11,21 +11,9 @@ and the `rust-reviewer` and roborev checklists.
 ### Requirement: Every test has exactly one tier per feature set
 
 Each test SHALL belong to exactly one tier, Small (S), Medium (M) or Large (L), for each feature set it
-is compiled under. Tier membership SHALL be recorded in a committed tier registry, keyed by test binary
-(or lib-test module path) and feature set. Each tier SHALL have the following confidence line and
-admission rules:
-
-- **S**: "the logic is right against our model". The test is hermetic and in-process. It reads no file
-  outside its own temp directory and the source tree, spawns no process, opens no socket and runs no
-  container.
-- **M**: "we match Cassandra on known, real data". The test may read committed Cassandra-written
-  fixtures and oracles, spawn the CQLite CLI, use loopback sockets, and run pinned Cassandra offline
-  tools in a container. It uses no live Cassandra node and no network beyond loopback.
-- **L**: "it holds on data we didn't design, at scale, against live Cassandra". The test may use live
-  Cassandra clusters, freeside, scale or soak workloads, and wall-clock or host-dependent assertions.
-
-A test SHALL be placed in the lowest tier whose admission rules it meets, unless a duration rule moves it
-up.
+is compiled under. Tier membership SHALL be recorded in a committed tier registry keyed by test binary
+(or lib-test module path) and feature set. A test SHALL be placed in the lowest tier whose admission
+rules it meets, unless a duration rule moves it up.
 
 #### Scenario: An unregistered test binary
 - **WHEN** a PR adds a test binary that has no tier registry entry for a feature set it compiles under
@@ -36,9 +24,38 @@ up.
 - **THEN** the registry holds one tier entry for each (test, feature set) pair, and the two entries may
   name different tiers
 
+### Requirement: S tests are hermetic and in-process
+
+An S test ("the logic is right against our model") SHALL read no file outside its own temp directory
+and the source tree, SHALL spawn no process, SHALL open no socket and SHALL run no container.
+
 #### Scenario: An S test opens a fixture
 - **WHEN** a test registered as S reads a committed Cassandra fixture
 - **THEN** the S admission check fails, naming the test and the path it read
+
+#### Scenario: An S test spawns the CLI
+- **WHEN** a test registered as S spawns the `cqlite` binary
+- **THEN** the S admission check fails, naming the test
+
+### Requirement: M tests use committed Cassandra data and no live node
+
+An M test ("we match Cassandra on known, real data") MAY read committed Cassandra-written fixtures and
+oracles, spawn the CQLite CLI, use loopback sockets, and run pinned Cassandra offline tools in a
+container. It SHALL NOT use a live Cassandra node or any network beyond loopback.
+
+#### Scenario: An M test starts a Cassandra node
+- **WHEN** a test registered as M starts or connects to a live Cassandra node
+- **THEN** review moves it to L **(review-enforced)**
+
+### Requirement: L holds live, scale and host-dependent tests
+
+An L test ("it holds on data we didn't design, at scale, against live Cassandra") MAY use live
+Cassandra clusters, freeside, scale or soak workloads, and wall-clock or host-dependent assertions. Any
+test that needs one of these SHALL be L.
+
+#### Scenario: A soak test
+- **WHEN** a test runs a workload for minutes to look for a leak
+- **THEN** its registry entry is L
 
 ### Requirement: Duration rules override the touch-set rules
 
@@ -71,23 +88,31 @@ deterministically. An environment variable MAY raise depth or choose a seed only
 - **WHEN** a seed or case-count override variable is set while the M profile runs
 - **THEN** the harness refuses to start and names the variable
 
-### Requirement: Each tier has an enforced time budget
+### Requirement: Each tier has committed time budgets
 
-Each tier SHALL have committed budgets, measured on the reference runner: S run ≤ 60 s and S total
-(cold build plus run) ≤ 5 min; M total ≤ 10 min wall time for the required check, with each bindings
-lane (Python, Node) ≤ 7 min, run in parallel; L nightly ≤ 30 min excluding campaigns. A tier SHALL fail
-when its total or any test binary exceeds its committed budget. The failure SHALL name the binary, the
-measured time, the budget and the remedies. Budgets SHALL live in one committed file. Raising a budget
-SHALL be a reviewed diff to that file. No environment variable SHALL override a budget.
+Each tier SHALL have committed budgets measured on the reference runner: S run ≤ 60 s and S total
+(cold build plus run) ≤ 5 min; M total ≤ 10 min for the required check, with each bindings lane
+(Python, Node) ≤ 7 min in parallel; L nightly ≤ 30 min excluding campaigns. Budgets SHALL live in one
+committed file.
+
+#### Scenario: Budget line is always present
+- **WHEN** any tier run completes
+- **THEN** its summary has a `test-budget:` line with measured values, never a bare zero
+
+### Requirement: A budget breach fails the tier, and budgets change only by review
+
+A tier SHALL fail when its total or any test binary exceeds its committed budget. The failure SHALL name
+the binary, the measured time, the budget and the remedies. Raising a budget SHALL be a reviewed diff to
+the budgets file. No environment variable SHALL override a budget.
 
 #### Scenario: M exceeds its budget
 - **WHEN** the required M check takes 11 min on the reference runner
 - **THEN** it fails with a `test-budget:` line naming the tier total, the five slowest binaries and the
   10 min budget
 
-#### Scenario: Budget line is always present
-- **WHEN** any tier run completes
-- **THEN** its summary has a `test-budget:` line with measured values, never a bare zero
+#### Scenario: An override variable
+- **WHEN** a run sets an environment variable that tries to raise a budget
+- **THEN** the budget used is still the committed one
 
 ### Requirement: Every compiled test is executed by some tier
 
@@ -107,17 +132,20 @@ SHALL report `0 RECOGNISED` rather than a bare zero.
 
 ### Requirement: Tests are consolidated into themed binaries per tier
 
-Integration tests SHALL live in a bounded number of themed binaries per crate and tier (for example
-`tests/medium_parity/main.rs` with one module per subject). A new test SHALL be added as a module of an
-existing themed binary. A new test binary SHALL be allowed only when the test needs process isolation
-that a module cannot give (process-global state, a custom harness, a signal or crash), and its registry
-entry SHALL state that reason. An issue regression SHALL be a module named after its issue inside a
-themed binary, not a binary of its own.
+Integration tests SHALL live in a bounded number of themed binaries per crate and tier, with one module
+per subject. A new test SHALL be added as a module of an existing themed binary. An issue regression
+SHALL be a module named after its issue inside a themed binary, not a binary of its own.
 
 #### Scenario: A regression test for a fixed bug
 - **WHEN** a contributor adds a regression test for issue N
 - **THEN** it is a module `issue_N_<slug>` in the themed binary for its subject and tier, and no new
   `tests/*.rs` target is created
+
+### Requirement: A new test binary needs a recorded isolation reason
+
+A new test binary SHALL be allowed only when the test needs process isolation that a module cannot give
+(process-global state, a custom harness, a signal or a crash). Its registry entry SHALL state that
+reason.
 
 #### Scenario: A new binary without a reason
 - **WHEN** a PR adds a new integration test target whose registry entry states no isolation reason
@@ -138,13 +166,21 @@ no tier executes SHALL be reported by the inventory check.
 - **WHEN** a declared feature's cfg sites are compiled by clippy but executed by no tier lane
 - **THEN** the inventory report lists the feature as `compiled-not-executed`
 
-### Requirement: The required M check is the PR gate of record after a recorded cutover
+### Requirement: The required M check is the PR gate of record
 
-A single required CI check SHALL run S and M for every PR and SHALL be the PR gate of record. It SHALL
-replace the `required` aggregator's five polled tiers. The local full gate SHALL become a reproduction
-of the M check: one documented command SHALL run the same S and M lanes locally with the same registry.
+After the cutover, a single required CI check SHALL run S and M for every PR and SHALL be the PR gate of
+record, replacing the `required` aggregator's five polled tiers. The local full gate SHALL become a
+reproduction of that check: one documented command SHALL run the same S and M lanes locally with the
+same registry.
+
+#### Scenario: Local reproduction of a red M
+- **WHEN** a PR's M check fails
+- **THEN** the documented local command, run on the PR head, runs the same lanes and the same tests
+
+### Requirement: The cutover to M requires recorded evidence
+
 The cutover SHALL happen only when (a) a committed coverage-equivalence record maps every component and
-test the old required tiers and the local full gate executed to an S, M or L lane, or to a recorded
+test that the old required tiers and the local full gate executed to an S, M or L lane, or to a recorded
 removal with its reason, and (b) the M check has met its budget on at least ten consecutive PR runs.
 Until both hold, the current gate-of-record rules stand.
 
@@ -152,9 +188,9 @@ Until both hold, the current gate-of-record rules stand.
 - **WHEN** the coverage-equivalence record omits a component the old `required` tiers executed
 - **THEN** the cutover check fails, naming the component
 
-#### Scenario: Local reproduction of a red M
-- **WHEN** a PR's M check fails
-- **THEN** the documented local command, run on the PR head, runs the same lanes and the same tests
+#### Scenario: Not enough in-budget runs
+- **WHEN** only seven consecutive PR runs of the M check met the budget
+- **THEN** branch protection keeps the old required context
 
 ### Requirement: L certifies main and releases, never a PR
 
@@ -175,36 +211,51 @@ An infrastructure red followed by a green rerun on the same commit SHALL count a
 ### Requirement: Cassandra reads CQLite's output in M
 
 M SHALL include a harness that runs Cassandra 5.0.8 offline tools (`sstabledump`, and `sstableverify`
-where it applies) from a pinned container image over CQLite-written SSTables, and compares the result to
-the expected rows. The harness SHALL run all outputs of one M run in a single container invocation. Each
-write path and write verb SHALL have at least one output in this harness (#4496 B). A CQLite-write then
-CQLite-read comparison SHALL NOT be the only oracle for an on-disk encoding property.
+where it applies) from a pinned container image over CQLite-written SSTables and compares the result to
+committed expected rows. All outputs of one M run SHALL go through a single container invocation.
 
 #### Scenario: A shared framing error
 - **WHEN** the writer and the reader share a framing error, so a CQLite round trip passes
 - **THEN** the M harness fails, because Cassandra's `sstabledump` rejects or misreads the output
 
+### Requirement: Every write path has a Cassandra-read leg
+
+Each write path and write verb SHALL have at least one output in the M Cassandra-read harness (#4496 B).
+A CQLite-write then CQLite-read comparison SHALL NOT be the only oracle for an on-disk encoding property.
+
 #### Scenario: A write verb without a Cassandra-read leg
 - **WHEN** a write verb lands with no output in the M Cassandra-read harness
 - **THEN** the inventory check fails, naming the verb
 
-### Requirement: Write verbs satisfy the metamorphic-relation contract
+#### Scenario: A framing test cites only a round trip
+- **WHEN** a PR adds an on-disk encoding test whose only oracle is CQLite writing then CQLite reading
+- **THEN** review blocks the PR until a Cassandra-written or Cassandra-read oracle is added
+  **(review-enforced)**
+
+### Requirement: A shared module provides the write-verb metamorphic relations
 
 A shared test-support module SHALL provide the #4496 A relations as reusable assertions: split-then-merge
 equality, extract-plus-complement equality, scrub of healthy input as identity with an empty loss
-manifest, BIG↔BTI convert preserving query-semantics results, rekey preserving every cell, timestamp,
-TTL and deletion, and input/output counts equal or fully explained by a loss manifest. Comparisons SHALL
-use `SELECT *` and assert the column set in both directions (#3890). Each write verb's test module SHALL
-call every relation that applies and name, with a reason, each one that does not. These relation tests
-are M and fail closed on a missing fixture (#3220).
+manifest, BIG↔BTI convert preserving query results, rekey preserving every cell, timestamp, TTL and
+deletion, and counts equal or explained by a loss manifest. Comparisons SHALL use `SELECT *` and assert
+the column set in both directions (#3890).
+
+#### Scenario: A read error during a relation
+- **WHEN** a verb's output cannot be read during a relation check
+- **THEN** the check fails with the error, never with an empty or shorter result
+
+### Requirement: Each write verb calls or names every relation
+
+Each write verb's test module SHALL call every relation that applies and SHALL name, with a reason, each
+one that does not. These relation tests are M and fail closed on a missing fixture (#3220).
 
 #### Scenario: A verb skips a relation silently
 - **WHEN** a write verb's test module neither calls nor names a relation from the shared module
 - **THEN** review blocks the PR **(review-enforced)**
 
-#### Scenario: A read error during a relation
-- **WHEN** a verb's output cannot be read during a relation check
-- **THEN** the check fails with the error, never with an empty or shorter result
+#### Scenario: A missing relation fixture
+- **WHEN** a relation test's committed fixture is absent
+- **THEN** the test fails, naming the fixture
 
 ### Requirement: Every Cassandra leg pins the authority version
 
@@ -275,18 +326,30 @@ results out and SHALL be deleted when its window closes.
 - **WHEN** freeside reports capacity pressure during a window
 - **THEN** the scheduler stops creating clusters and scales down its own
 
-### Requirement: The randomized burn test meets the campaign contract
+### Requirement: The randomized burn test is a replayable campaign
 
 The random schema and mutation-history burn test (#4257) SHALL be a campaign. It SHALL seed every random
-dimension and record the resolved value of each, so that the seed plus the configuration replays the run.
-Its oracle SHALL be live Cassandra 5.0.8, compared with an exact typed canonical form in which a missing
-column differs from a null column. On a mismatch it SHALL write a repro bundle (seed, DDL, the
-partition's operation log, the query, both result sets, a per-column diff, the SSTables). Shrunk repros
-SHALL be promoted to M as committed fixtures, per the promotion requirement.
+dimension and record the resolved value of each, so that the seed plus the configuration replays the
+run.
+
+#### Scenario: Replaying a burn run
+- **WHEN** a developer reruns a burn with its recorded seed and configuration at the recorded commit
+- **THEN** it generates the same schemas, histories and queries
+
+### Requirement: The burn compares exactly against live Cassandra and bundles every mismatch
+
+The burn's oracle SHALL be live Cassandra 5.0.8, compared through an exact typed canonical form in which
+a missing column differs from a null column. On a mismatch it SHALL write a repro bundle (seed, DDL, the
+partition's operation log, the query, both result sets, a per-column diff, the SSTables), and the shrunk
+repro SHALL enter the promotion flow.
 
 #### Scenario: A mismatch in the burn
 - **WHEN** the burn finds a query where CQLite and Cassandra differ
 - **THEN** a repro bundle is written and the finding enters the promotion flow
+
+#### Scenario: Missing versus null
+- **WHEN** CQLite omits a column that Cassandra returns as null
+- **THEN** the comparison reports a mismatch
 
 ### Requirement: The pipeline is documented once for agents and once for the public
 
