@@ -8,6 +8,7 @@
 //! process and the CLI, so it is registered as medium.
 
 mod common;
+#[allow(dead_code)] // this binary exercises only the spawn helpers of the shared module
 #[path = "test_helpers.rs"]
 mod test_helpers;
 
