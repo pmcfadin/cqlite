@@ -64,9 +64,11 @@ REF_MANIFEST="$DATASETS_DIR/references.yml"
   echo "tables:"
 } > "$REF_MANIFEST"
 
+. "$ROOT/scripts/lib/cassandra-image.sh"  # the Cassandra pin (#4259)
+
 # Detect tool availability in image
 SUMMARY_TOOL="/opt/cassandra/tools/bin/sstablesummary"
-SUMMARY_AVAILABLE="$($ENGINE_CMD run --rm docker.io/library/cassandra:5.0 bash -lc "test -x '$SUMMARY_TOOL' && echo yes || echo no" || true)"
+SUMMARY_AVAILABLE="$($ENGINE_CMD run --rm "$CQLITE_CASSANDRA_IMAGE" bash -lc "test -x '$SUMMARY_TOOL' && echo yes || echo no" || true)"
 if [ "$SUMMARY_AVAILABLE" != "yes" ]; then
   echo "[export] NOTE: sstablesummary not found in image; Summary generation will be skipped"
 fi
@@ -117,7 +119,7 @@ PY
 )
 
   # Data dump (JSON lines by partition)
-  CMD_OUTPUT=$($ENGINE_CMD run --rm -v "$MOUNT_ROOT:/data$VOLUME_FLAGS" docker.io/library/cassandra:5.0 \
+  CMD_OUTPUT=$($ENGINE_CMD run --rm -v "$MOUNT_ROOT:/data$VOLUME_FLAGS" "$CQLITE_CASSANDRA_IMAGE" \
     bash -lc '"/opt/cassandra/tools/bin/sstabledump" "/data/'"$REL_PATH"'" -l') || true
   if [ -z "$CMD_OUTPUT" ]; then
     echo "[export] ERROR: Failed to generate Data dump for $DATA_FILE" >&2
@@ -127,7 +129,7 @@ PY
 
   # Summary (text) if available
   if [ "$SUMMARY_AVAILABLE" = "yes" ]; then
-    CMD_OUTPUT=$($ENGINE_CMD run --rm -v "$MOUNT_ROOT:/data$VOLUME_FLAGS" docker.io/library/cassandra:5.0 \
+    CMD_OUTPUT=$($ENGINE_CMD run --rm -v "$MOUNT_ROOT:/data$VOLUME_FLAGS" "$CQLITE_CASSANDRA_IMAGE" \
       bash -lc '"/opt/cassandra/tools/bin/sstablesummary" "/data/'"$REL_PATH"'"') || true
     if [ -z "$CMD_OUTPUT" ]; then
       echo "[export] ERROR: Failed to generate Summary for $DATA_FILE" >&2
@@ -139,7 +141,7 @@ PY
   fi
 
   # Statistics (text)
-  CMD_OUTPUT=$($ENGINE_CMD run --rm -v "$MOUNT_ROOT:/data$VOLUME_FLAGS" docker.io/library/cassandra:5.0 \
+  CMD_OUTPUT=$($ENGINE_CMD run --rm -v "$MOUNT_ROOT:/data$VOLUME_FLAGS" "$CQLITE_CASSANDRA_IMAGE" \
     bash -lc '"/opt/cassandra/tools/bin/sstablemetadata" "/data/'"$REL_PATH"'"') || true
   if [ -z "$CMD_OUTPUT" ]; then
     echo "[export] ERROR: Failed to generate Statistics for $DATA_FILE" >&2

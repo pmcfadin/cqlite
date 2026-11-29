@@ -23,7 +23,7 @@ volumes:
 
 services:
   cassandra:
-    image: cassandra:5.0
+    image: cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5
     networks:
       public:
         ipv4_address: 172.42.0.2

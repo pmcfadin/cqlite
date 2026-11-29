@@ -73,6 +73,11 @@ fn require_live_strict() -> bool {
     )
 }
 
+/// The authority pin by index digest (#4259); same value as `CQLITE_CASSANDRA_IMAGE` in
+/// test-data/scripts/lib/cassandra-image.sh (scripts/ci/check-cassandra-image-pin.sh holds it).
+const PINNED_CASSANDRA_IMAGE: &str =
+    "cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5";
+
 /// Single source of truth for the Cassandra image the BTI leg validates against.
 /// The `nightly_docker` workflow sets `CASSANDRA_IMAGE` (and pulls exactly that
 /// tag) so the hard BTI leg can never validate against a DIFFERENT image than the
@@ -82,11 +87,20 @@ fn pinned_cassandra_image() -> String {
     std::env::var("CASSANDRA_IMAGE")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "cassandra:5.0.8".to_string())
+        .unwrap_or_else(|| PINNED_CASSANDRA_IMAGE.to_string())
 }
 
-/// Return `true` if the exact image tag is present locally.
+/// Return `true` if the exact image is present locally. A digest-pinned reference
+/// (`repo:tag@sha256:...`) never appears as `repo:tag` in `docker images`, so it is
+/// resolved with `docker image inspect` (which accepts the digest form) instead.
 fn image_present_locally(listing: &str, image: &str) -> bool {
+    use docker_probe::{bounded_probe, ProbeOutcome, DOCKER_PROBE_TIMEOUT};
+    if image.contains('@') {
+        return matches!(
+            bounded_probe("docker", &["image", "inspect", image], DOCKER_PROBE_TIMEOUT),
+            ProbeOutcome::Completed { success: true, .. }
+        );
+    }
     listing.lines().any(|line| line.trim() == image)
 }
 

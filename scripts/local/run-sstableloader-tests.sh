@@ -18,7 +18,8 @@ set -euo pipefail
 #   scripts/local/run-sstableloader-tests.sh --keep         # keep container on exit
 
 CONTAINER_NAME="cqlite-sstableloader-test"
-IMAGE="cassandra:5.0"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../test-data/scripts/lib" && pwd)/cassandra-image.sh"  # the Cassandra pin (#4259)
+IMAGE="$CQLITE_CASSANDRA_IMAGE"
 READY_TIMEOUT_SECS=300
 KEEP_CONTAINER=0
 RUN_STRESS=0

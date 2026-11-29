@@ -43,9 +43,11 @@ echo "📂 SSTable: $SSTABLE_PATH" >&2
 # Prefer absolute tool path used in Cassandra images
 TOOL_PATH="/opt/cassandra/tools/bin/sstabledump"
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../test-data/scripts/lib" && pwd)/cassandra-image.sh"  # the Cassandra pin (#4259)
+
 $ENGINE run --rm \
     -v "$SSTABLE_DIR:/sstable" \
-    docker.io/library/cassandra:5.0 \
+    "$CQLITE_CASSANDRA_IMAGE" \
     bash -lc "\"$TOOL_PATH\" \"/sstable/$SSTABLE_FILE\" $ADDITIONAL_ARGS || (command -v sstabledump >/dev/null 2>&1 && sstabledump \"/sstable/$SSTABLE_FILE\" $ADDITIONAL_ARGS)"
 
 echo "✅ sstabledump completed successfully" >&2

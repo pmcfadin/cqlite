@@ -7,7 +7,8 @@
 # tombstones' at gcBefore = now - 0), and prefix three comment lines naming the tool image.
 # Run on the Cassandra VM (docker available), e.g. inside `incus exec wintermute:cassandra --`.
 set -euo pipefail
-IMAGE="${CQLITE_CASSANDRA_IMAGE:-cassandra:5.0.8}"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/lib" && pwd)/cassandra-image.sh"  # the Cassandra pin (#4259)
+IMAGE="$CQLITE_CASSANDRA_IMAGE"
 for dir in "$@"; do   # each: a directory holding one generation's components
   for data in "$dir"/*-Data.db; do
     base=$(basename "$data" -Data.db)

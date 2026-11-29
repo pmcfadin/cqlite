@@ -105,7 +105,7 @@ on:
 env:
   # Regenerated fixtures are compared with COMMITTED evidence here (scenario evidence and the
   # corruption verdicts are 5.0.8, #4492), so the generators run on the default release.
-  CASSANDRA_IMAGE: cassandra:5.0.8  # informational: the generators take the pin from test-data/scripts/lib/cassandra-image.sh
+  CASSANDRA_IMAGE: cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5  # informational: the generators take the pin from test-data/scripts/lib/cassandra-image.sh
   CQLITE_DATASETS_ROOT: ${{ github.workspace }}/test-data/datasets
 
 permissions:

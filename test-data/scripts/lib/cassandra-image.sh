@@ -24,6 +24,23 @@ _CQLITE_CASSANDRA_RELEASES=(
 )
 CQLITE_CASSANDRA_DEFAULT_RELEASE="5.0.8"
 
+# THE image pin (issue #4259, spec "Every Cassandra leg pins the authority version"): each
+# release is run by its multi-arch INDEX digest, never by a floating or re-pushable tag.
+# Resolved 2026-11-29 from Docker Hub (library/cassandra) with
+#   GET https://registry-1.docker.io/v2/library/cassandra/manifests/<version>
+#   (Accept: application/vnd.oci.image.index.v1+json) -> `docker-content-digest` header;
+# equivalent: `docker buildx imagetools inspect cassandra:<version>` (the "Digest:" line).
+# test-data/fixtures/issue_4201/README.md independently records the 5.0.8 digest.
+# Format "<version> <index digest>"; scripts/ci/check-cassandra-image-pin.sh holds every
+# other Cassandra image reference in the repo to the 5.0.8 entry.
+# The 5.0.2 entry is an AUDIT/COMPARE path ONLY: it is reachable solely through an explicit
+# CQLITE_CASSANDRA_RELEASE=5.0.2 and exists because the parity manifest's
+# `cassandra_source.carried_over` still declares committed fixtures written by 5.0.2 (#4482).
+_CQLITE_CASSANDRA_DIGESTS=(
+  "5.0.8 sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5"
+  "5.0.2 sha256:9945dafdc759800f1e129ee871e45c9d3aa304fb5149148bde8685ae9812b81b"
+)
+
 # CQLITE_CASSANDRA_RELEASE selects the release (default 5.0.8). Workflows and scripts that
 # AUDIT or COMPARE regenerated output against COMMITTED-fixture evidence (still 5.0.2) set
 # it to 5.0.2 until the #4482 fixture-regeneration stage moves fixtures and evidence
@@ -38,12 +55,21 @@ for _cqlite_rel in "${_CQLITE_CASSANDRA_RELEASES[@]}"; do
   fi
 done
 unset _cqlite_rel
+CQLITE_CASSANDRA_DIGEST=""
+for _cqlite_dg in "${_CQLITE_CASSANDRA_DIGESTS[@]}"; do
+  [ "${_cqlite_dg%% *}" = "$CQLITE_CASSANDRA_VERSION" ] && CQLITE_CASSANDRA_DIGEST="${_cqlite_dg##* }"
+done
+unset _cqlite_dg
+if [ -n "$CQLITE_CASSANDRA_VERSION" ] && [ -z "$CQLITE_CASSANDRA_DIGEST" ]; then
+  echo "cassandra-image.sh: release ${CQLITE_CASSANDRA_VERSION} has no pinned image digest" >&2
+  return 1 2>/dev/null || exit 1
+fi
 if [ -z "$CQLITE_CASSANDRA_VERSION" ]; then
   echo "cassandra-image.sh: CQLITE_CASSANDRA_RELEASE='${CQLITE_CASSANDRA_RELEASE}' is not a declared release (declared: ${_CQLITE_CASSANDRA_RELEASES[*]%% *})" >&2
   return 1 2>/dev/null || exit 1
 fi
 CQLITE_CASSANDRA_REF="cassandra-${CQLITE_CASSANDRA_VERSION}"
-CQLITE_CASSANDRA_IMAGE="cassandra:${CQLITE_CASSANDRA_VERSION}"
+CQLITE_CASSANDRA_IMAGE="cassandra:${CQLITE_CASSANDRA_VERSION}@${CQLITE_CASSANDRA_DIGEST}"
 
 # The Python driver the generators insert rows with. PINNED: an unpinned
 # `pip3 install cassandra-driver` made two runs of the same generator differ by
