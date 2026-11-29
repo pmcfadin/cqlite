@@ -363,36 +363,21 @@ name = "issue_1695_query_timeout"
 required-features = ["state_machine", "cli-helpers"]
 
 # Issue #4309 raw-SSTable-view physical-dump-parity sweep: three fixture lanes plus
-# two corpus-free self-test lanes for the harness's own oracle and coverage census.
-# All five are `#![cfg(all(feature = "state_machine", feature = "cli-helpers"))]` —
+# two corpus-free self-test lanes for the harness's own oracle and coverage census,
+# folded (issue #4259) into the one themed binary `medium_raw_view_parity`. All five
+# modules are `#![cfg(all(feature = "state_machine", feature = "cli-helpers"))]` —
 # the fixtures are opened through `cqlite_core::ingestion` (cli-helpers) so the sweep
 # drives the same `Database` surface the CLI does.
 #
 # DECLARED FOR THE SAME REASON AS THE BLOCK ABOVE, and it was MEASURED (roborev job
-# 81): without these entries `cargo test -p cqlite-core` compiles all five to EMPTY
+# 81): without this entry `cargo test -p cqlite-core` compiles all five to EMPTY
 # binaries and reports `running 0 tests ... ok`, which is the vacuous pass this whole
 # sweep exists to make impossible. The full gate's core-tests happens to pass
 # `--features cli-helpers` so it does run them, but that is the component's choice,
 # not a property of these targets. The `#![cfg]` and these required-features must
 # always agree.
 [[test]]
-name = "issue_4309_raw_view_parity_sweep_tomb_test"
-required-features = ["state_machine", "cli-helpers"]
-
-[[test]]
-name = "issue_4309_raw_view_parity_sweep_deltas_test"
-required-features = ["state_machine", "cli-helpers"]
-
-[[test]]
-name = "issue_4309_raw_view_parity_sweep_formats_test"
-required-features = ["state_machine", "cli-helpers"]
-
-[[test]]
-name = "issue_4309_raw_view_census_selftest"
-required-features = ["state_machine", "cli-helpers"]
-
-[[test]]
-name = "issue_4309_raw_view_oracle_selftest"
+name = "medium_raw_view_parity"
 required-features = ["state_machine", "cli-helpers"]
 
 # Statistics.db single-TOC-walk oracle (issue #2148). `#![cfg(feature =
@@ -429,7 +414,7 @@ required-features = ["cli-helpers"]
 # default-feature `cargo test` that cannot link it. The gate's `core-tests`
 # component runs `--features cli-helpers`, so it EXECUTES there.
 [[test]]
-name = "issue_3721_column_decode_error_surface"
+name = "medium_column_decode_surface"
 required-features = ["cli-helpers"]
 
 # Column decoding must be bounded by the ROW's authoritative end, not by the length
@@ -441,12 +426,8 @@ required-features = ["cli-helpers"]
 name = "issue_3809_column_decode_row_bound"
 required-features = ["cli-helpers"]
 
-# Range-tombstone MARKER refusals must be OBSERVABLE too — the same swallow one
-# structural level up from the per-column one (issue #3721). Same public surface
-# (`ingestion::ingest` + `Database::execute`), so the same `cli-helpers` gate.
-[[test]]
-name = "issue_3721_range_marker_refusal_surface"
-required-features = ["cli-helpers"]
+# issue_3721_range_marker_refusal_surface (range-tombstone MARKER refusals, same
+# swallow one structural level up) is a module of `medium_column_decode_surface`.
 
 # The delta-scan row loop must not re-wrap (and so ERASE) `Error::ColumnDecode`
 # (issue #3721). `#![cfg]`-gated on `delta-scan` + `cli-helpers`; declared here so
