@@ -42,7 +42,8 @@ ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DATASETS="${CQLITE_DATASETS_ROOT:-$ROOT/datasets}"
 CORPUS="$DATASETS/corruption/test_comp_corrupt"
 . "$SCRIPT_DIR/lib/cassandra-image.sh"
-IMAGE="${CASSANDRA_IMAGE:-$CQLITE_CASSANDRA_IMAGE}"
+cqlite_cassandra_require_pinned "${CASSANDRA_IMAGE:-}" CASSANDRA_IMAGE || exit 1   # no inherited override (#4259)
+IMAGE="$CQLITE_CASSANDRA_IMAGE"
 CID="${CASS_VERIFY_CID:-cass-verify-verdicts}"
 OUT="${OUT:-/dev/stdout}"
 # Explicit in-container path to the standalone verifier. The repo's Cassandra

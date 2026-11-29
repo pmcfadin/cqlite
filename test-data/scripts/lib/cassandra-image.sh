@@ -70,6 +70,17 @@ fi
 CQLITE_CASSANDRA_REF="cassandra-${CQLITE_CASSANDRA_VERSION}"
 CQLITE_CASSANDRA_IMAGE="cassandra:${CQLITE_CASSANDRA_VERSION}@${CQLITE_CASSANDRA_DIGEST}"
 
+# cqlite_cassandra_require_pinned <value> [<what>]: the ONE gate for an inherited or flag-given
+# image (#4259). Empty (unset) is fine; a value equal to the exact pin is fine; anything else is
+# an error that NAMES the rejected value, because an environment override must never swap the
+# image a leg runs. Call as `cqlite_cassandra_require_pinned "${IMAGE:-}" IMAGE || exit 1`
+# and then assign from "$CQLITE_CASSANDRA_IMAGE".
+cqlite_cassandra_require_pinned() {
+  [ -z "${1:-}" ] || [ "$1" = "$CQLITE_CASSANDRA_IMAGE" ] && return 0
+  echo "cassandra-image.sh: ${2:-image} override '$1' is not the pinned image '$CQLITE_CASSANDRA_IMAGE'; overrides are rejected (#4259)" >&2
+  return 1
+}
+
 # The Python driver the generators insert rows with. PINNED: an unpinned
 # `pip3 install cassandra-driver` made two runs of the same generator differ by
 # whatever PyPI served that day.

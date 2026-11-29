@@ -28,7 +28,8 @@
 set -euo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/cassandra-image.sh"
-IMAGE="${IMAGE:-$CQLITE_CASSANDRA_IMAGE}"
+cqlite_cassandra_require_pinned "${IMAGE:-}" IMAGE || exit 1   # no inherited override (#4259)
+IMAGE="$CQLITE_CASSANDRA_IMAGE"
 CONTAINER="${CONTAINER:-cqlite-widebig}"
 # Default OUT to the repo's test-data/datasets, derived from the repo root so the
 # manifest's `bash test-data/scripts/gen-wide-big.sh` works in any checkout.

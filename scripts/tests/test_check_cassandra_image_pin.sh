@@ -77,6 +77,9 @@ expect_fail release-spaced 'CQLITE_CASSANDRA_RELEASE' "  image: $PIN" '  run: CQ
 expect_fail release-export 'CQLITE_CASSANDRA_RELEASE' "  image: $PIN" '  run: export CQLITE_CASSANDRA_RELEASE=5.0.2'
 expect_fail release-squote 'CQLITE_CASSANDRA_RELEASE' "  image: $PIN" "  run: CQLITE_CASSANDRA_RELEASE: '5.0.2'"
 
+expect_fail override-default 'IMAGE:-' "  image: $PIN" '  run: IMAGE="${IMAGE:-$CQLITE_CASSANDRA_IMAGE}"'
+expect_fail override-assign 'CASSANDRA_IMAGE:=' "  image: $PIN" '  run: : "${CASSANDRA_IMAGE:=$CQLITE_CASSANDRA_IMAGE}"'
+
 # --name cassandra is a container NAME, not an image: must not false-positive.
 run "$(mk named "  image: $PIN" "  run: docker run --name cassandra -d $PIN")"
 [ "$rc" -eq 0 ] || fail "a container named cassandra was flagged: $out"
@@ -118,6 +121,10 @@ run "$(mk empty "  name: nothing here")"
 [ "$rc" -ne 0 ] || fail "a tree with 0 recognised references PASSed"
 case "$out" in *"0 RECOGNISED"*) ;; *) fail "0-recognised run did not say '0 RECOGNISED': $out" ;; esac
 echo "OK: 0 RECOGNISED fails (never a bare 0)"
+
+# The lib's helper: empty and the exact pin pass; any other value is rejected AND named.
+helper_out="$(bash -c '. "$0"; cqlite_cassandra_require_pinned "" x && cqlite_cassandra_require_pinned "$CQLITE_CASSANDRA_IMAGE" x && echo ACCEPTED; cqlite_cassandra_require_pinned "mirror/cass:1" IMG' "$LIB" 2>&1)" || true
+case "$helper_out" in *ACCEPTED*"IMG override 'mirror/cass:1'"*) echo "OK: require_pinned accepts empty/pin and names a rejected value" ;; *) fail "require_pinned misbehaves: $helper_out" ;; esac
 
 # The lib must still default to 5.0.8 and keep 5.0.2 as an audit entry naming carried_over.
 broken="$tmp/broken"; mkdir -p "$broken/test-data/scripts/lib"

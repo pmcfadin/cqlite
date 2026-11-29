@@ -11,6 +11,9 @@
 #   * an older/other release (`cassandra:5.0.2`),
 #   * a tag with no digest (`cassandra:5.0.8`),
 #   * a wrong digest.
+# An inherited image override (`${IMAGE:-..}`, `${CASSANDRA_IMAGE:=..}` ...) also FAILs: such sites
+# must call cqlite_cassandra_require_pinned (lib), which accepts only the exact pin. (A flag value
+# such as `--image) IMAGE="$2"` is not statically detectable and is reviewed by hand.)
 # Comment lines and the sanctioned lib itself are exempt. The lib's 5.0.2 entry is the ONLY
 # place 5.0.2 may appear: an explicit CQLITE_CASSANDRA_RELEASE=5.0.2 audit path whose reason
 # is the parity manifest's `cassandra_source.carried_over` (#4482); any other assignment of
@@ -112,6 +115,9 @@ scan="$(
             emit("BAD", "docker run/pull/create ... " t " (untagged image)")
           }
         }
+        # an inherited image override: ${IMAGE:-x} / ${CASSANDRA_IMAGE:=x} / ${CQLITE_CASSANDRA_IMAGE-x}
+        if (match(line, /\$\{(CASSANDRA_IMAGE|CQLITE_CASSANDRA_IMAGE|DOCKER_IMAGE|IMAGE)(:-|:=|-|=)[^}]/))   # an EMPTY default (${X:-}) is the helper-call form, allowed
+          emit("BAD", substr(line, RSTART, RLENGTH) " (inherited image override; use cqlite_cassandra_require_pinned)")
         if (match(line, /CQLITE_CASSANDRA_RELEASE[ \t]*[=:][ \t]*["\x27]?[0-9][0-9.]*/)) {
           rel = substr(line, RSTART, RLENGTH); sub(/^[^0-9]*/, "", rel)
           if (rel != "5.0.8") emit("BAD", substr(line, RSTART, RLENGTH) " (audit-only release; sanctioned solely by the lib)")

@@ -98,7 +98,8 @@
 set -euo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/cassandra-image.sh"
-IMAGE="${IMAGE:-$CQLITE_CASSANDRA_IMAGE}"
+cqlite_cassandra_require_pinned "${IMAGE:-}" IMAGE || exit 1   # no inherited override (#4259)
+IMAGE="$CQLITE_CASSANDRA_IMAGE"
 CONTAINER="${CONTAINER:-cqlite-df2605}"
 # `${VAR-default}`, not `${VAR:-default}`: an EXPLICITLY EMPTY CORPUS_ROOT
 # (typically a caller's unset variable) must fail validation, never silently

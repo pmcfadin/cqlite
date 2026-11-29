@@ -40,7 +40,8 @@
 set -euo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/cassandra-image.sh"
-IMAGE="${IMAGE:-$CQLITE_CASSANDRA_IMAGE}"
+cqlite_cassandra_require_pinned "${IMAGE:-}" IMAGE || exit 1   # no inherited override (#4259)
+IMAGE="$CQLITE_CASSANDRA_IMAGE"
 CONTAINER="${CONTAINER:-cqlite-mcbti}"
 DOCKER="${DOCKER:-docker}"
 # Default to THIS checkout's test-data/datasets (script lives in test-data/scripts).

@@ -97,7 +97,8 @@ CASSANDRA_REF="${CASSANDRA_REF:-$CQLITE_CASSANDRA_REF}"
 # workflow exports the image it pulled, and the BTI child leg must inherit the
 # SAME pin. Default to the primary release only when unset, and keep it exported so child
 # cargo processes see the identical image (issue #1025).
-CASSANDRA_IMAGE="${CASSANDRA_IMAGE:-$CQLITE_CASSANDRA_IMAGE}"
+cqlite_cassandra_require_pinned "${CASSANDRA_IMAGE:-}" CASSANDRA_IMAGE || exit 1   # no inherited override (#4259)
+CASSANDRA_IMAGE="$CQLITE_CASSANDRA_IMAGE"
 export CASSANDRA_IMAGE
 CASSANDRA_GIT_SHA="$CQLITE_CASSANDRA_GIT_SHA"
 
