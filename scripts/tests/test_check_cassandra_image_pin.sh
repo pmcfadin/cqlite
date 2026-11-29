@@ -126,6 +126,23 @@ echo "OK: 0 RECOGNISED fails (never a bare 0)"
 helper_out="$(bash -c '. "$0"; cqlite_cassandra_require_pinned "" x && cqlite_cassandra_require_pinned "$CQLITE_CASSANDRA_IMAGE" x && echo ACCEPTED; cqlite_cassandra_require_pinned "mirror/cass:1" IMG' "$LIB" 2>&1)" || true
 case "$helper_out" in *ACCEPTED*"IMG override 'mirror/cass:1'"*) echo "OK: require_pinned accepts empty/pin and names a rejected value" ;; *) fail "require_pinned misbehaves: $helper_out" ;; esac
 
+# A lib without the audit opt-in gate is rejected by the check.
+nogate="$tmp/nogate"; mkdir -p "$nogate/test-data/scripts/lib"
+sed 's/CQLITE_CASSANDRA_AUDIT_CARRIED_OVER/X_REMOVED/g' "$LIB" > "$nogate/test-data/scripts/lib/cassandra-image.sh"
+run "$nogate"
+[ "$rc" -ne 0 ] || fail "a lib with no audit opt-in gate PASSed"
+echo "OK: a lib without the CQLITE_CASSANDRA_AUDIT_CARRIED_OVER gate is rejected"
+
+# Lib behaviour (#4691): an inherited release alone FAILs naming both variables; with the
+# explicit opt-in it selects the 5.0.2 digest and prints a notice.
+alone="$(CQLITE_CASSANDRA_RELEASE=5.0.2 bash -c 'set -e; . "$0"; echo SOURCED' "$LIB" 2>&1)" || true
+case "$alone" in *SOURCED*) fail "inherited CQLITE_CASSANDRA_RELEASE=5.0.2 alone was accepted: $alone" ;;
+  *CQLITE_CASSANDRA_RELEASE*CQLITE_CASSANDRA_AUDIT_CARRIED_OVER*) echo "OK: inherited release alone FAILs, naming both variables" ;;
+  *) fail "release-alone failure does not name both variables: $alone" ;; esac
+opted="$(CQLITE_CASSANDRA_AUDIT_CARRIED_OVER=1 CQLITE_CASSANDRA_RELEASE=5.0.2 bash -c 'set -e; . "$0"; echo "$CQLITE_CASSANDRA_IMAGE"' "$LIB" 2>&1)"
+case "$opted" in *"NOTICE"*"cassandra:5.0.2@sha256:9945dafdc759800f1e129ee871e45c9d3aa304fb5149148bde8685ae9812b81b"*) echo "OK: release + opt-in selects the 5.0.2 digest with a notice" ;;
+  *) fail "release + opt-in did not select the 5.0.2 digest with a notice: $opted" ;; esac
+
 # The lib must still default to 5.0.8 and keep 5.0.2 as an audit entry naming carried_over.
 broken="$tmp/broken"; mkdir -p "$broken/test-data/scripts/lib"
 sed 's/^CQLITE_CASSANDRA_DEFAULT_RELEASE="5.0.8"/CQLITE_CASSANDRA_DEFAULT_RELEASE="5.0.2"/' "$LIB" > "$broken/test-data/scripts/lib/cassandra-image.sh"

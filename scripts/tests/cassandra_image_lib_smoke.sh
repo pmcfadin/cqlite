@@ -15,9 +15,13 @@ bad() { fail=$((fail+1)); echo "FAIL - $*"; }
 echo "bash ${BASH_VERSION}"
 
 # --- release selection --------------------------------------------------------------------
-sel() { CQLITE_CASSANDRA_RELEASE="$1" bash -c 'set -e; . "$0"; echo "$CQLITE_CASSANDRA_VERSION $CQLITE_CASSANDRA_REF $CQLITE_CASSANDRA_IMAGE"' "$LIB" 2>&1; }
+sel() { CQLITE_CASSANDRA_AUDIT_CARRIED_OVER=1 CQLITE_CASSANDRA_RELEASE="$1" bash -c 'set -e; . "$0"; echo "$CQLITE_CASSANDRA_VERSION $CQLITE_CASSANDRA_REF $CQLITE_CASSANDRA_IMAGE"' "$LIB" 2>&1; }
 [ "$(sel "")" = "5.0.8 cassandra-5.0.8 cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5" ] && ok "default release is the 5.0.8 tuple" || bad "default: $(sel "")"
-[ "$(sel 5.0.2)" = "5.0.2 cassandra-5.0.2 cassandra:5.0.2@sha256:9945dafdc759800f1e129ee871e45c9d3aa304fb5149148bde8685ae9812b81b" ] && ok "override selects the 5.0.2 tuple" || bad "override: $(sel 5.0.2)"
+[ "$(sel 5.0.2 2>&1 | tail -1)" = "5.0.2 cassandra-5.0.2 cassandra:5.0.2@sha256:9945dafdc759800f1e129ee871e45c9d3aa304fb5149148bde8685ae9812b81b" ] && ok "override selects the 5.0.2 tuple" || bad "override: $(sel 5.0.2)"
+# the 5.0.2 audit selection prints a one-line NOTICE on stderr (sel merges 2>&1)
+case "$(sel 5.0.2)" in *"NOTICE: non-default Cassandra 5.0.2"*) ok "a non-default release prints a stderr notice";; *) bad "no notice: $(sel 5.0.2)";; esac
+out="$(CQLITE_CASSANDRA_RELEASE=5.0.2 bash -c 'set -e; . "$0"; echo SOURCED' "$LIB" 2>&1)" || true
+case "$out" in *SOURCED*) bad "an inherited CQLITE_CASSANDRA_RELEASE=5.0.2 alone was accepted: $out";; *CQLITE_CASSANDRA_RELEASE*CQLITE_CASSANDRA_AUDIT_CARRIED_OVER*) ok "inherited release alone FAILs, naming both variables";; *) bad "release-alone message: $out";; esac
 out="$(sel 5.0.9)"; case "$out" in *"not a declared release"*) ok "an unknown release is rejected by name";; *) bad "5.0.9: $out";; esac
 
 # shellcheck source=/dev/null

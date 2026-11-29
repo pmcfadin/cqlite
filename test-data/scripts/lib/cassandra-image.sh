@@ -42,7 +42,7 @@ _CQLITE_CASSANDRA_DIGESTS=(
 )
 
 # CQLITE_CASSANDRA_RELEASE selects the release (default 5.0.8). 5.0.2 is kept for an explicit
-# audit of carried-over fixtures (manifest `cassandra_source.carried_over`); no caller in tree
+# audit of carried-over fixtures (manifest `cassandra_source.carried_over`), and ONLY together with CQLITE_CASSANDRA_AUDIT_CARRIED_OVER=1; no caller in tree
 # as of 2026-11-29. Anything else is rejected, so a typo can never select a release the
 # manifest does not declare.
 CQLITE_CASSANDRA_RELEASE="${CQLITE_CASSANDRA_RELEASE:-$CQLITE_CASSANDRA_DEFAULT_RELEASE}"
@@ -66,6 +66,17 @@ fi
 if [ -z "$CQLITE_CASSANDRA_VERSION" ]; then
   echo "cassandra-image.sh: CQLITE_CASSANDRA_RELEASE='${CQLITE_CASSANDRA_RELEASE}' is not a declared release (declared: ${_CQLITE_CASSANDRA_RELEASES[*]%% *})" >&2
   return 1 2>/dev/null || exit 1
+fi
+# A non-default release is an AUDIT of carried-over fixtures, never an ambient choice: an
+# inherited CQLITE_CASSANDRA_RELEASE alone must not switch the image (#4691, #4259). It takes
+# effect only with CQLITE_CASSANDRA_AUDIT_CARRIED_OVER=1 (reason: the parity manifest's
+# `cassandra_source.carried_over`); otherwise fail loudly, never fall back to the default.
+if [ "$CQLITE_CASSANDRA_VERSION" != "$CQLITE_CASSANDRA_DEFAULT_RELEASE" ]; then
+  if [ "${CQLITE_CASSANDRA_AUDIT_CARRIED_OVER:-}" != "1" ]; then
+    echo "cassandra-image.sh: CQLITE_CASSANDRA_RELEASE='${CQLITE_CASSANDRA_RELEASE}' is not the default ${CQLITE_CASSANDRA_DEFAULT_RELEASE}; selecting it also requires CQLITE_CASSANDRA_AUDIT_CARRIED_OVER=1 (an explicit audit of the manifest's cassandra_source.carried_over fixtures). Unset CQLITE_CASSANDRA_RELEASE to use the pin." >&2
+    return 1 2>/dev/null || exit 1
+  fi
+  echo "cassandra-image.sh: NOTICE: non-default Cassandra ${CQLITE_CASSANDRA_VERSION} selected for a carried-over fixture audit (CQLITE_CASSANDRA_AUDIT_CARRIED_OVER=1)" >&2
 fi
 CQLITE_CASSANDRA_REF="cassandra-${CQLITE_CASSANDRA_VERSION}"
 CQLITE_CASSANDRA_IMAGE="cassandra:${CQLITE_CASSANDRA_VERSION}@${CQLITE_CASSANDRA_DIGEST}"

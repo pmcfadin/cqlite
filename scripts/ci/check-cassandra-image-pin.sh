@@ -52,6 +52,10 @@ if ! grep -q 'carried_over' "$LIB"; then
   echo "::error::check-cassandra-image-pin: the lib's 5.0.2 audit entry must name the manifest's cassandra_source.carried_over as its reason" >&2
   exit 2
 fi
+if ! grep -q 'CQLITE_CASSANDRA_AUDIT_CARRIED_OVER' "$LIB"; then
+  echo "::error::check-cassandra-image-pin: the lib must gate a non-default release behind CQLITE_CASSANDRA_AUDIT_CARRIED_OVER=1 (an inherited CQLITE_CASSANDRA_RELEASE alone must not switch the image)" >&2
+  exit 2
+fi
 PIN="cassandra:5.0.8@$digest"
 
 files="$(
