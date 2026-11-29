@@ -265,7 +265,7 @@ def main():
         with open(a.metadata) as fh:
             meta = json.load(fh)
     else:
-        r = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=root, capture_output=True, text=True)
+        r = subprocess.run(["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"], cwd=root, capture_output=True, text=True)
         if r.returncode != 0:
             print("test-tiers: `cargo metadata --no-deps` failed:\n" + r.stderr, file=sys.stderr)
             return 2

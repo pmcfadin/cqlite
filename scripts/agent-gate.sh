@@ -312,6 +312,15 @@
 #                      This component emits no FAIL at all, by design; its own
 #                      self-test (which DOES fail on a broken guard) is in
 #                      tooling-tests.
+#   test-tiers         S/M/L TIER-REGISTRY INVENTORY check (issue #4259,
+#                      scripts/ci/check_test_tiers.py, test-data/test-tiers.yml).
+#                      From `cargo metadata --no-deps` (no build) it enumerates every
+#                      test target per feature set and FAILs on an unregistered
+#                      target, a stale or duplicate entry, an expired quarantine, or a
+#                      stale generated nextest profile (small/medium/large in
+#                      .config/nextest.toml; regenerate with --write). Prints
+#                      `N RECOGNISED` per tier (an empty tier reads `0 RECOGNISED`) and
+#                      the non-failing compiled-not-executed report. Never SKIPs.
 #   features-load-bearing
 #                      FEATURES-ARE-LOAD-BEARING guard
 #                      (scripts/ci/check-features-load-bearing.sh, issue #1698, epic
@@ -7221,7 +7230,7 @@ _python_build_verify_venv() {
   return 3
 }
 
-COMPONENTS=(file-size fmt clippy roborev-lints core-tests tombstones-scan scan-offload-guard work-counters-guard byte-budget-guard arrow-parity-guard memory-budget integration-tests format-compat write-tests cli-tests compaction-byte-parity bti-multiclustering query-semantics-oracle flight-query-semantics-oracle flight-tests legacy-heuristics feature-iso-parquet feature-iso-delta-scan feature-iso-vortex vortex-parquet-differential python-bindings node-bindings binding-rust-tests delivery-telemetry oom-audit parity-report operator-metrics-doc kit-dashboard-drift binding-unwind-profile pub-surface dep-duplicates features-load-bearing tooling-tests minimal-build all-features-check smoke)
+COMPONENTS=(file-size fmt clippy roborev-lints core-tests tombstones-scan scan-offload-guard work-counters-guard byte-budget-guard arrow-parity-guard memory-budget integration-tests format-compat write-tests cli-tests compaction-byte-parity bti-multiclustering query-semantics-oracle flight-query-semantics-oracle flight-tests legacy-heuristics feature-iso-parquet feature-iso-delta-scan feature-iso-vortex vortex-parquet-differential python-bindings node-bindings binding-rust-tests delivery-telemetry oom-audit parity-report operator-metrics-doc kit-dashboard-drift binding-unwind-profile pub-surface dep-duplicates features-load-bearing test-tiers tooling-tests minimal-build all-features-check smoke)
 
 # _component_lane <name> (issues #1737, #2657): SINGLE SOURCE OF TRUTH for the
 # MAIN-vs-SIDE lane split. Defined early (before the arg-parse dispatch) so the
@@ -10679,6 +10688,9 @@ _fm_component_class() {
     # either: `cargo metadata` is not a build and enables no features, so
     # `indirect:<driver>` would promise a feature set that does not exist.
     features-load-bearing) printf 'unobservable:cargo metadata runs inside scripts/ci/check-features-load-bearing.sh (a child process); it is a metadata read, not a build, and enables no features' ;;
+    # unobservable, for the features-load-bearing reason (#4259): the check is a python3 child
+    # process whose ONE `cargo metadata --no-deps` is a metadata read, not a build, and enables no features.
+    test-tiers) printf 'unobservable:cargo metadata runs inside scripts/ci/check_test_tiers.py (a child process); it is a metadata read, not a build, and enables no features' ;;
     scoped-tests) printf 'cargo' ;;
     # The DYNAMIC --delta entries (roborev job 277 F2). These reach a SUMMARY line via
     # `NAMES+=("<literal>")` in run_delta_*, NOT via COMPONENTS, so classifying only
@@ -11347,7 +11359,7 @@ _census_kind() {
     # selected `.rs` file cannot be read — changes the RATCHET's failure semantics for every
     # diff, which is its own decision with its own risk of reddening correct input. Doing
     # `emitted` properly requires settling that first. Tracked in #3162.
-    file-size|pub-surface|roborev-lints|binding-unwind-profile|delivery-telemetry|tooling-tests|dep-duplicates|features-load-bearing)
+    file-size|pub-surface|roborev-lints|binding-unwind-profile|delivery-telemetry|tooling-tests|dep-duplicates|features-load-bearing|test-tiers)
                     printf 'gap:shell/python guard prints no AGENT-GATE-CENSUS contract line yet (#3162)' ;;
     *) return 1 ;;
   esac
@@ -22214,6 +22226,57 @@ run_features_load_bearing() {
   echo ">>> [$name] $RECORDED_STATUS ($((end - start))s)"
 }
 
+# test-tiers: the S/M/L tier-registry inventory check (issue #4259, OpenSpec change
+# testing-pipeline, tasks 1.1/1.2/1.7). scripts/ci/check_test_tiers.py enumerates every
+# test target (lib, bin, integration test) of every workspace package from
+# `cargo metadata --no-deps` (no build) and verifies test-data/test-tiers.yml: every
+# (target, feature set) registered, no stale or duplicate entries, no expired quarantine,
+# and the generated nextest profiles small/medium/large in .config/nextest.toml current
+# (regenerate with `python3 scripts/ci/check_test_tiers.py --write`). It never SKIPs:
+# python3 + PyYAML + cargo are mandatory prerequisites. The measurement line must show a
+# NONZERO enumerated-target count and `N RECOGNISED` per tier (an empty tier reads
+# `0 RECOGNISED`), or the component refuses to PASS.
+run_test_tiers() {
+  local name=test-tiers
+  if [ -n "$ONLY" ] && ! grep -qw "$name" <<<"${ONLY//,/ }"; then
+    return 0
+  fi
+  local guard="scripts/ci/check_test_tiers.py"
+  local log="$LOG_DIR/$name.log"
+  local start end status
+  start=$(date +%s)
+  local missing=""
+  [ -f "$REPO_ROOT/$guard" ] || missing="the guard $guard is MISSING"
+  type -P cargo >/dev/null 2>&1 || missing="${missing:+$missing; }cargo is not on PATH"
+  type -P python3 >/dev/null 2>&1 || missing="${missing:+$missing; }python3 is not on PATH"
+  if [ -z "$missing" ] && ! python3 -c 'import yaml' >/dev/null 2>&1; then missing="python3 PyYAML is not importable"; fi
+  if [ -n "$missing" ]; then
+    status=FAIL
+    echo ">>> [$name] FAIL: $missing. This component never SKIPs: a verdict it did not measure is not a verdict."
+  else
+    echo ">>> [$name] python3 $guard"
+    if (cd "$REPO_ROOT" && python3 "$guard") >"$log" 2>&1; then
+      local measured
+      measured="$(grep -m1 -E '^test-tiers: [1-9][0-9]* test targets in [1-9][0-9]* workspace packages enumerated from cargo metadata; small: [0-9]+ RECOGNISED, medium: [0-9]+ RECOGNISED, large: [0-9]+ RECOGNISED; [0-9]+ quarantined, [0-9]+ deleted; 0 problems$' "$log" || true)"
+      if [ -n "$measured" ]; then
+        status=PASS
+        grep -E '^test-tiers: ' "$log" | tail -40
+      else
+        status=FAIL
+        echo "❌ [$name] the check exited 0 but printed no affirmative measurement line (nonzero targets, N RECOGNISED per tier, 0 problems); refusing to record PASS."
+        tail -40 "$log"
+      fi
+    else
+      status=FAIL
+      echo "--- [$name] FAILED: the tier registry disagrees with the workspace (see test-data/test-tiers.yml header) ---"
+      tail -60 "$log"
+    fi
+  fi
+  end=$(date +%s)
+  record_result "$name" "$status" "$((end - start))"
+  echo ">>> [$name] $RECORDED_STATUS ($((end - start))s)"
+}
+
 # tooling-tests: fast shell-tooling regression tests that have no Rust target and
 # no dataset/network needs. Currently scripts/tests/test_agent_gate_summary.sh,
 # which verifies the SUMMARY block survives non-foreground capture (#1175), and
@@ -24127,6 +24190,17 @@ run_tooling_tests() {
     _tt_note "    the guard it exercises is python3-based, so its subject cannot run on this"
     _tt_note "    box; the features-load-bearing component itself FAILs here with a named"
     _tt_note "    remedy, which is where that requirement is enforced)"
+  fi
+
+  # test-tiers inventory check self-test (#4259): hermetic (hand-made cargo metadata JSON,
+  # fixed-literal dates); python3 + PyYAML are the subject's mandatory prerequisites, so
+  # without them the subject cannot run and this SKIPs loudly -- the `test-tiers` component
+  # itself FAILs (never SKIPs) there.
+  if python3 -c 'import yaml' >/dev/null 2>&1; then
+    _tt_add P 'test-tiers inventory self-test #4259' 'bash "$REPO_ROOT/scripts/tests/test_test_tiers_inventory.sh"'
+  else
+    _tt_note ">>> [$name] SKIP scripts/tests/test_test_tiers_inventory.sh (no python3/PyYAML --"
+    _tt_note "    its subject cannot run; the test-tiers component itself FAILs here)"
   fi
 
   # nested/concurrent-gate isolation regression self-test (#2874): the concurrency
@@ -28826,6 +28900,7 @@ dispatch_component() {
     pub-surface) run_pub_surface ;;
     dep-duplicates) run_dep_duplicates ;;
     features-load-bearing) run_features_load_bearing ;;
+    test-tiers) run_test_tiers ;;
     tooling-tests) run_tooling_tests ;;
     minimal-build)
       # #3453: the minimal lane's DEFINING property is --no-default-features, so the

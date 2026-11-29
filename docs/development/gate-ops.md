@@ -3602,6 +3602,36 @@ rewrite would name something that does not exist. If you add a component that ne
 content in its detail, re-introduce a trusted/untrusted split deliberately; do not smuggle it
 through the gate-authored field.
 
+### `test-tiers` — every test target is registered, tiered and selected by a profile (#4259)
+
+The `test-tiers` component (OpenSpec change `testing-pipeline`, tasks 1.1, 1.2 and 1.7) runs
+`scripts/ci/check_test_tiers.py`. It lists every test target of every workspace package (lib, bin,
+integration test) from `cargo metadata --no-deps --locked`, which builds nothing, and compares the list with
+the committed registry `test-data/test-tiers.yml`. The schema is in that file's header. A target is a
+nextest binary id (`<pkg>`, `<pkg>::<name>`, `<pkg>::bin/<name>`). Each package declares named feature sets
+and the tiers that run them (Q63: S default and minimal; M default plus `legacy-heuristics`, `delta-scan`
+and `parquet` where the package declares them; L `dhat-heap` and `observability`).
+
+It FAILs on: an unregistered target (naming the target and the sets that compile it); an entry for a target
+that no longer exists; two entries covering the same (target, set); a compiling set of an entry's tier that no
+entry of that tier covers; an entry that names an undeclared set or a set the matrix does not run in that
+tier; and a quarantine past its `expires` date (naming the target and its issue). `quarantined` needs
+`issue:` and `expires:`; `deleted` and `quarantined` entries run in no profile. It never SKIPs: cargo,
+python3 and PyYAML are mandatory.
+
+It prints `small: N RECOGNISED, medium: N RECOGNISED, large: N RECOGNISED`, so an empty tier reads
+`0 RECOGNISED`. The gate component refuses to PASS without that line and a nonzero target count. It also
+prints non-failing `compiled-not-executed` lines: declared features that no tier's matrix enables, and
+registered targets that compile under none of their tier's sets (phase 2.8 closes these). Executing lanes
+arrive in phase 4. Until then "executed" means the target is selected by its tier's nextest profile.
+
+**Profile sync (task 1.7): generate and verify.** The `small`, `medium` and `large` profiles in
+`.config/nextest.toml` sit between `BEGIN/END GENERATED test-tiers profiles` markers. Their `default-filter`
+is generated from the registry. After editing the registry run `python3 scripts/ci/check_test_tiers.py
+--write`. The check only reads the file, and FAILs naming `--write` when the block is stale. Do not edit the
+block by hand. The `default` profile is untouched. Self-test: `scripts/tests/test_test_tiers_inventory.sh`
+(in `tooling-tests`), with a negative control for each FAIL rule.
+
 ### `features-load-bearing` — every declared feature must change something (#1698)
 
 **Every declared feature must be LOAD-BEARING, and the full gate's
