@@ -3639,6 +3639,30 @@ refuses an invalid registry. The `default` profile is untouched. Opt-in `--verif
 asks `cargo nextest list` itself whether each profile lists the registered targets; it builds, so the gate does not run it. Self-test: `scripts/tests/test_test_tiers_inventory.sh`
 (in `tooling-tests`), with a negative control for each FAIL rule.
 
+**Admission checks (tasks 1.3 to 1.5, #4259).** Three mechanical checks back the tier rules; none is wired into the
+gate as failing yet (phase 2 moves the breaching tests, phase 4 wires the runner).
+- *Duration (1.3).* The generated profiles write nextest JUnit to `target/nextest/<profile>/junit.xml`.
+  `python3 scripts/ci/check_test_tiers.py --durations <junit.xml>...` checks it against the thresholds in
+  `scripts/ci/test-budgets.yml` (`durations:`; the per-tier budgets arrive in phase 3): a `small` test over 1 s, any
+  non-`large` test over 10 s, a non-`large` binary over 30 s serial in one run. It prints
+  `duration: N breach(es) RECOGNISED` plus one `duration: BREACH` line per breach (test, time, threshold,
+  registered tier) and is ADVISORY (exit 0) until phase 2; `--strict` fails on a breach or on an input with zero
+  tests. A malformed JUnit file always fails; an empty file reads `0 RECOGNISED`. The strict check is turned on
+  in phase 2.
+- *S isolation (1.4).* Under `CQLITE_TIER=small` the shared helpers panic naming the helper and the calling line:
+  `fixture_roots::{datasets_root,datasets_root_if_present,sstables_root}`, `datasets_root.rs`
+  (`sstables_root_candidates`, `sstables_root_for_table`, `resolve_table_generation_dir`, `describe_*`), the CLI
+  `common::{datasets_root,find_simple_table_data_db}` and `test_helpers::{cqlite_bin,run_cli,run_cli_with_timeout}`
+  (guard: `test-data/support/tier_guard.rs`). Other tiers are unchanged. Spawn helpers private to one test file
+  are not guarded yet; consolidation (phase 2) folds them into the shared ones.
+  `scripts/ci/run-tier.sh small|medium|large [nextest args]` sets `CQLITE_TIER`, for `small` unsets
+  `CQLITE_DATASETS_ROOT` and runs under `unshare -n` (or `-rn`), printing `isolation: netns` or
+  `isolation: none (reason)`; self-test `scripts/tests/test_run_tier.sh`.
+- *Determinism (1.5).* `cqlite-core/tests/support/proptest_cfg.rs` uses a seed from the committed set
+  `COMMITTED_SEEDS` and 64 cases when none is given. `LAWS_SEED`/`PROPTEST_RNG_SEED`/`PROPTEST_CASES` are honoured
+  under `CQLITE_TIER` of `large`, `campaign` or unset (a local rerun), and refused, naming the variable, under
+  `small` and `medium`.
+
 ### `features-load-bearing` — every declared feature must change something (#1698)
 
 **Every declared feature must be LOAD-BEARING, and the full gate's

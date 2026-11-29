@@ -24203,6 +24203,10 @@ run_tooling_tests() {
     _tt_note "    its subject cannot run; the test-tiers component itself FAILs here)"
   fi
 
+  # run-tier.sh self-test (#4259, task 1.4): hermetic (fake cargo/unshare shims on PATH). The tier runner
+  # itself is not called by the gate until phase 4; only its self-test runs here.
+  _tt_add P 'run-tier.sh self-test #4259' 'bash "$REPO_ROOT/scripts/tests/test_run_tier.sh"'
+
   # nested/concurrent-gate isolation regression self-test (#2874): the concurrency
   # phase is python3-SKIP-aware internally; the nested-clobber, explicit-wins, and
   # mid-run summary-integrity phases need no python3 and always run. Proves a nested
