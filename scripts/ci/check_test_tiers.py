@@ -140,11 +140,17 @@ def load_registry(path, problems):
     if not isinstance(entries, list):
         problems.append("`tests` must be a list of entries")
         entries = []
+    for crate in [c for c in sets if not isinstance(c, str)]:
+        problems.append(f"feature_sets: package key {crate!r} must be a string")
+        del sets[crate]
     for crate, by in list(sets.items()):
         if not isinstance(by, dict) or not by:
             problems.append(f"feature_sets.{crate}: must map set name -> definition")
             sets[crate] = {}
             continue
+        for name in [n for n in by if not isinstance(n, str)]:
+            problems.append(f"feature_sets.{crate}: feature-set name {name!r} must be a string")
+            del by[name]
         for name, d in by.items():
             if d is None:
                 d = by[name] = {}
@@ -157,6 +163,12 @@ def load_registry(path, problems):
             if bad or not isinstance(tiers, list) or not tiers or any(t not in TIERS for t in tiers):
                 problems.append(f"feature_sets.{crate}.{name}: needs `tiers` (non-empty subset of {TIERS}); unknown keys {sorted(bad)}")
                 d["tiers"] = []
+            if "features" in d and (not isinstance(d["features"], list) or not all(isinstance(f, str) for f in d["features"])):
+                problems.append(f"feature_sets.{crate}.{name}: `features` must be a list of strings")
+                d["features"] = []
+            if "no_default_features" in d and not isinstance(d["no_default_features"], bool):
+                problems.append(f"feature_sets.{crate}.{name}: `no_default_features` must be a boolean (true/false), got {d['no_default_features']!r}")
+                d["no_default_features"] = False
     return sets, entries
 
 
@@ -167,6 +179,9 @@ def validate_entries(entries, problems):
         if not isinstance(e, dict) or "target" not in e:
             problems.append(f"{where}: an entry needs `target`")
             continue
+        if not isinstance(e["target"], str):
+            problems.append(f"{where}: `target` must be a string, got {e['target']!r}")
+            continue
         where = f"entry {e['target']}"
         bad = set(e) - ENTRY_KEYS
         if bad:
@@ -174,9 +189,11 @@ def validate_entries(entries, problems):
         if e.get("tier") not in TIERS:
             problems.append(f"{where}: `tier` must be one of {TIERS}")
             continue
-        if "feature_sets" in e and not isinstance(e["feature_sets"], list):
-            problems.append(f"{where}: `feature_sets` must be a list")
+        if "feature_sets" in e and (not isinstance(e["feature_sets"], list) or not all(isinstance(n, str) for n in e["feature_sets"])):
+            problems.append(f"{where}: `feature_sets` must be a list of strings")
             e["feature_sets"] = []
+        if "isolation_reason" in e and not isinstance(e["isolation_reason"], str):
+            problems.append(f"{where}: `isolation_reason` must be a string")
         if "provisional" in e and e["provisional"] is not True:
             problems.append(f"{where}: `provisional` is either `true` or absent")
         disp = e.get("disposition")
@@ -365,11 +382,6 @@ def main():
     targets, feats = enumerate_targets(meta, problems)
     sets, raw = load_registry(a.registry, problems)
     entries = validate_entries(raw, problems)
-    if a.write and problems:
-        for p in problems:
-            print(f"test-tiers: FAIL: {p}")
-        print("test-tiers: FAIL: refusing --write: the registry/metadata is invalid (fix the problems above first)")
-        return 1
     check_expiry(entries, today, problems)
     cne_targets, covered = check(targets, feats, sets, entries, problems)
 
@@ -382,10 +394,19 @@ def main():
         return 2
     span = marker_span(text)
     if a.write:
+        # ANY problem (schema, stale/unregistered/duplicate, expired quarantine, metadata) refuses: a profile
+        # block generated from an inconsistent registry would bless the inconsistency.
+        refuse = list(problems)
+        if isinstance(span, str) and (text.count(BEGIN) or text.count(END)):
+            refuse.append(f"{a.nextest}: {span}")
+        if isinstance(span, str) and outside_profiles(text):
+            refuse.append(f"profile(s) {outside_profiles(text)} already defined in {a.nextest} outside the generated markers; writing would create duplicate tables (move or delete them)")
+        if refuse:
+            for p in refuse:
+                print(f"test-tiers: FAIL: {p}")
+            print("test-tiers: FAIL: refusing --write: fix the problems above first; nextest.toml is untouched")
+            return 1
         if isinstance(span, str):
-            if text.count(BEGIN) or text.count(END):
-                print(f"test-tiers: FAIL: refusing --write: {span}")
-                return 1
             new = text.rstrip("\n") + "\n\n" + block
         else:
             new = text[:span[0]] + block + text[span[1]:]

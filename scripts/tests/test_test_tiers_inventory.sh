@@ -202,6 +202,68 @@ OUT="$(PATH="$W/nx:$PATH" python3 "$CHECK" --metadata "$W/meta.json" --registry 
 printf '#!/bin/sh\necho "{\\"rust-binaries\\":{\\"a\\":{\\"binary-id\\":\\"pk\\"},\\"b\\":{\\"binary-id\\":\\"pk::t_one\\"},\\"c\\":{\\"binary-id\\":\\"pk::t_opt\\"}}}"\n' >"$W/nx/cargo"
 OUT="$(PATH="$W/nx:$PATH" python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/reg.yml" --nextest "$W/nextest.toml" --verify-nextest --verify-package pk 2>&1)"; RC=$?
 [ "$RC" -eq 0 ] && ok "P20 --verify-nextest PASSes when nextest lists the targets" || bad "P20 rc=$RC out=$(grep FAIL <<<"$OUT" | head -2)"
+
+# ---- review round 2 additions ----
+# N21 --write refuses on SEMANTIC failures too and leaves nextest.toml untouched
+write_nextest_ro() { printf '# fixture\n[profile.default]\nretries = 0\n' >"$W/nextest.toml"; cp "$W/nextest.toml" "$W/before.toml"; }
+refuse_write() { # name registry regex
+  printf '%s\n' "$2" >"$W/reg.yml"; write_nextest_ro
+  OUT="$(TEST_TIERS_TODAY=2030-01-01 python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/reg.yml" --nextest "$W/nextest.toml" --write 2>&1)"; RC=$?
+  if [ "$RC" -ne 0 ] && grep -qE "$3" <<<"$OUT" && grep -q 'refusing --write' <<<"$OUT" && cmp -s "$W/before.toml" "$W/nextest.toml" && ! grep -q Traceback <<<"$OUT"; then ok "$1 --write refuses ($3) and writes nothing"; else bad "$1 rc=$RC out=$(head -3 <<<"$OUT")"; fi
+}
+refuse_write N21a "$BASE_SETS
+  - {target: \"pk\", tier: small}
+  - {target: \"pk::t_one\", tier: medium}" 'unregistered target pk::t_opt'
+refuse_write N21b "$BASE_SETS$GOOD_TESTS
+  - {target: \"pk::gone\", tier: small}" 'stale entry: pk::gone'
+refuse_write N21c "$BASE_SETS$GOOD_TESTS
+  - {target: \"pk::t_one\", tier: medium}" 'duplicate entries: pk::t_one'
+refuse_write N21d "$BASE_SETS
+  - {target: \"pk\", tier: small}
+  - {target: \"pk::t_one\", tier: medium, disposition: quarantined, issue: 4259, expires: 2000-01-01}
+  - {target: \"pk::t_opt\", tier: medium, feature_sets: [with-opt]}" 'QUARANTINE EXPIRED 2000-01-01'
+# N22 markers absent but a profile table already exists outside them: refuse, never duplicate the table
+printf '%s\n' "$BASE_SETS$GOOD_TESTS" >"$W/reg.yml"
+printf '[profile.small]\ndefault-filter = "all()"\n' >"$W/nextest.toml"; cp "$W/nextest.toml" "$W/before.toml"
+OUT="$(TEST_TIERS_TODAY=2030-01-01 python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/reg.yml" --nextest "$W/nextest.toml" --write 2>&1)"; RC=$?
+if [ "$RC" -ne 0 ] && grep -q 'outside the generated markers; writing would create duplicate tables' <<<"$OUT" && cmp -s "$W/before.toml" "$W/nextest.toml"; then ok "N22 --write refuses when [profile.small] exists outside absent markers"; else bad "N22 rc=$RC out=$OUT"; fi
+# N23 strict types: a clean FAIL naming the field, never a traceback
+type_fail() { # name registry regex
+  printf '%s\n' "$2" >"$W/reg.yml"; write_nextest
+  OUT="$(TEST_TIERS_TODAY=2030-01-01 python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/reg.yml" --nextest "$W/nextest.toml" 2>&1)"; RC=$?
+  clean_fail "$1" "$3"
+}
+type_fail N23a "$BASE_SETS
+  - {target: 7, tier: small}" '`target` must be a string'
+type_fail N23b "version: 1
+feature_sets:
+  pk:
+    1: {tiers: [small]}
+    default: {tiers: [small, medium]}
+tests: []" 'feature-set name 1 must be a string'
+type_fail N23c "version: 1
+feature_sets:
+  pk:
+    default: {tiers: [small], features: opt}
+tests: []" '`features` must be a list of strings'
+type_fail N23d "version: 1
+feature_sets:
+  pk:
+    default: {tiers: [small], features: [1, 2]}
+tests: []" '`features` must be a list of strings'
+type_fail N23e "version: 1
+feature_sets:
+  pk:
+    default: {tiers: [small], no_default_features: \"false\"}
+tests: []" '`no_default_features` must be a boolean'
+type_fail N23f "$BASE_SETS
+  - {target: \"pk\", tier: small, feature_sets: [1]}" '`feature_sets` must be a list of strings'
+type_fail N23g "$BASE_SETS
+  - {target: \"pk\", tier: [small]}" '`tier` must be one of'
+type_fail N23h "version: 1
+feature_sets:
+  5: {default: {tiers: [small]}}
+tests: []" 'package key 5 must be a string'
 # real tree
 if command -v cargo >/dev/null 2>&1; then
   ROUT="$(cd "$ROOT" && python3 "$CHECK" 2>&1)"; RRC=$?
