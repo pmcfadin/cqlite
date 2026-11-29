@@ -85,6 +85,7 @@ pub mod fixture_roots;
 /// Anchored on the workspace-root `Cargo.toml` marker (see
 /// [`fixture_roots::workspace_root`]), falling back to the manifest's parent — the
 /// shape the private copies used — when no `[workspace]` manifest is found.
+// NOT guarded: a path BASE only (it reads nothing). S may read the source tree; the fixture helpers below guard.
 pub fn repo_root() -> PathBuf {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     fixture_roots::workspace_root()
@@ -316,7 +317,9 @@ pub fn describe_search(keyspace: &str, table: &str) -> String {
 /// `CQLITE_SCHEMAS_ROOT` override), so the schemas root is never derived from
 /// `CQLITE_DATASETS_ROOT` by climbing `..` (#3148). Returns `Option` rather than
 /// panicking so a caller keeps its own SKIP-vs-fail-closed decision.
+#[track_caller]
 pub fn schema_path(schema_file: &str) -> Option<PathBuf> {
+    fixture_roots::tier_guard::refuse_under_small("datasets_root::schema_path");
     let (root, source) = fixture_roots::schemas_root_resolved();
     fixture_roots::resolve_schema_path(&root, source, schema_file).ok()
 }

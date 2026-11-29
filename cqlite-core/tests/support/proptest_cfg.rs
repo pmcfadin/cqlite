@@ -55,6 +55,13 @@ pub fn resolve(
     cases: Option<&str>,
 ) -> Result<(u64, u32), String> {
     let tier = set(tier).map(str::to_ascii_lowercase);
+    if let Some(t) = tier.as_deref() {
+        if !matches!(t, "small" | "medium" | "large" | "campaign") {
+            return Err(format!(
+                "[{name}] {TIER_ENV}={t:?} is not a tier: the only valid values are small, medium, large, campaign (or unset)"
+            ));
+        }
+    }
     let overrides = [
         (SEED_ENV, set(laws_seed)),
         (RNG_SEED_ENV, set(rng_seed)),
@@ -89,21 +96,31 @@ pub fn resolve(
     Ok((seed, cases))
 }
 
+/// The `seed=... cases=... (rerun: ...)` line. Under `small`/`medium` a bare `LAWS_SEED=n` rerun would be
+/// REFUSED, so the hint says to unset (or raise) the tier first.
+pub fn rerun_hint(tier: Option<&str>, seed: u64, cases: u32) -> String {
+    let pre = match tier.map(|t| t.trim().to_ascii_lowercase()).as_deref() {
+        Some("small" | "medium") => "unset CQLITE_TIER (or set CQLITE_TIER=large) and run ",
+        _ => "",
+    };
+    format!("seed={seed} cases={cases} (rerun: {pre}LAWS_SEED={seed} PROPTEST_CASES={cases} cargo test ...)")
+}
+
 /// The `proptest!` config for property group `name`; prints the seed (see module docs). Panics (refusing to
 /// start) when [`resolve`] refuses.
 pub fn config(name: &str) -> Config {
-    let get = |k: &str| std::env::var(k).ok();
+    // A non-UTF-8 value is kept (lossily) rather than treated as unset, so it is refused, not ignored.
+    let get = |k: &str| std::env::var_os(k).map(|v| v.to_string_lossy().into_owned());
+    let tier = get(TIER_ENV);
     let (seed, cases) = resolve(
         name,
-        get(TIER_ENV).as_deref(),
+        tier.as_deref(),
         get(SEED_ENV).as_deref(),
         get(RNG_SEED_ENV).as_deref(),
         get(CASES_ENV).as_deref(),
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    eprintln!(
-        "[{name}] seed={seed} cases={cases} (rerun: LAWS_SEED={seed} PROPTEST_CASES={cases} cargo test ...)"
-    );
+    eprintln!("[{name}] {}", rerun_hint(tier.as_deref(), seed, cases));
     Config {
         cases,
         rng_algorithm: RngAlgorithm::default(),

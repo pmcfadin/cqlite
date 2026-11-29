@@ -44,13 +44,15 @@ non-`large` binary whose tests total over 30 s serial in one run. It prints `dur
 and one `duration: BREACH ...` line per breach (test, time, threshold, tier). It is ADVISORY (exit 0 on
 breaches) until phase 2 moves the breaching tests; `--strict` makes breaches, and a run that measured zero
 tests, FAIL. A malformed JUnit file always FAILs (exit 1). An empty file is zero tests: `0 RECOGNISED`.
-It needs no cargo and no nextest.toml; only the registry (for tiers).
+It needs no cargo and no nextest.toml; only the registry (for tiers). A target registered in several tiers
+(disjoint feature sets) is judged by its STRICTEST tier. A NaN, infinite or negative `time` FAILs.
 
 Exit: 0 PASS, 1 FAIL, 2 usage / environment. python3 + PyYAML are mandatory (no SKIP).
 """
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import subprocess
@@ -372,14 +374,19 @@ def load_duration_thresholds(path, problems):
     if not isinstance(d, dict):
         problems.append(f"{path}: needs a `durations:` mapping with {', '.join(DURATION_KEYS)}")
         return {}
+    n0 = len(problems)
+    for k in sorted(set(d) - set(DURATION_KEYS), key=str):
+        problems.append(f"{path}: unknown durations key {k!r} (valid: {', '.join(DURATION_KEYS)})")
     out = {}
     for k in DURATION_KEYS:
         v = d.get(k)
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0:
-            problems.append(f"{path}: durations.{k} must be a positive number of seconds, got {v!r}")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not v > 0:
+            problems.append(f"{path}: durations.{k} must be a finite positive number of seconds, got {v!r}")
         else:
             out[k] = float(v)
-    return out
+    # A partial or invalid mapping yields NO thresholds (and the problems above FAIL the run): a half-checked
+    # duration verdict is not a verdict.
+    return out if len(problems) == n0 else {}
 
 
 def read_junit(path, problems):
@@ -403,7 +410,9 @@ def read_junit(path, problems):
             try:
                 secs = float(tc.get("time", ""))
             except ValueError:
-                problems.append(f"malformed JUnit file {path}: testcase {tc.get('name')!r} has no numeric `time`")
+                secs = math.nan
+            if not math.isfinite(secs) or secs < 0:
+                problems.append(f"malformed JUnit file {path}: testcase {tc.get('name')!r} has no finite non-negative `time` (got {tc.get('time')!r})")
                 continue
             rows.append((tc.get("classname") or ts.get("name") or "?", tc.get("name") or "?", secs))
     return rows
@@ -414,9 +423,15 @@ def check_durations(junit_paths, registry, budgets, strict):
     sets, raw = load_registry(registry, problems)
     entries = validate_entries(raw, problems)
     th = load_duration_thresholds(budgets, problems)
+    # A target can legitimately carry entries in DIFFERENT tiers (disjoint `feature_sets`); a JUnit file does not
+    # say which set it ran, so the verdict uses the STRICTEST registered tier (small < medium < large),
+    # deterministic and never more lenient than any entry.
+    rank = {t: i for i, t in enumerate(TIERS)}
     tier_of = {}
     for e in entries:
-        tier_of.setdefault(e["target"], e["tier"])
+        cur = tier_of.get(e["target"])
+        if cur is None or rank[e["tier"]] < rank[cur]:
+            tier_of[e["target"]] = e["tier"]
     ntests, nbin = 0, 0
     for jp in junit_paths:
         rows = read_junit(jp, problems)

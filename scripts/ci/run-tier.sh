@@ -7,7 +7,9 @@
 # test-data/test-tiers.yml by scripts/ci/check_test_tiers.py).
 #   small : also UNSETS CQLITE_DATASETS_ROOT (an S test reads no committed fixture) and, on Linux, runs in a
 #           network namespace with no interfaces (`unshare -n`, else `unshare -rn`) so any socket use fails.
+#           Builds (`nextest run --no-run`) OUTSIDE the namespace, then executes INSIDE it with CARGO_NET_OFFLINE=true.
 #           Prints `isolation: netns` or `isolation: none (<reason>)`; it never silently skips the question.
+#           `-rn` (only when plain `-n` is not permitted) makes the tests run as uid 0 inside a user namespace.
 #   medium/large : no namespace (M uses loopback); prints `isolation: none (<tier> tier needs the network)`.
 # Nothing in the gate calls this yet (phase 4). Self-test: scripts/tests/test_run_tier.sh.
 # Exit: the nextest exit code; 2 on usage.
@@ -25,18 +27,29 @@ if [ "$tier" != small ]; then
 fi
 unset CQLITE_DATASETS_ROOT
 reason=""
+ns=""
 if [ "$(uname -s)" != Linux ]; then
   reason="not Linux"
 elif ! command -v unshare >/dev/null 2>&1; then
   reason="unshare not installed"
 elif unshare -n true >/dev/null 2>&1; then
-  echo "isolation: netns"
-  exec unshare -n -- "${cmd[@]}"
+  ns="-n"; echo "isolation: netns"
 elif unshare -rn true >/dev/null 2>&1; then
-  echo "isolation: netns"
-  exec unshare -rn -- "${cmd[@]}"
+  # -r maps the caller to uid 0 INSIDE a user namespace: tests then run as (namespaced) root, so
+  # permission-denied expectations behave differently there. Only reached when plain `-n` is not permitted.
+  ns="-rn"; echo "isolation: netns (user namespace; tests run as uid 0 inside it)"
 else
   reason="unshare -n and -rn are not permitted here (no CAP_SYS_ADMIN / user namespaces)"
 fi
-echo "isolation: none ($reason)"
-exec "${cmd[@]}"
+if [ -z "$ns" ]; then
+  echo "isolation: none ($reason)"
+  exec "${cmd[@]}"
+fi
+# BUILD OUTSIDE the namespace (cargo may need the network for the registry, and compiling is not under test);
+# only the test EXECUTION runs inside it, offline.
+if ! cargo nextest run --no-run --profile small "$@"; then
+  echo "run-tier: the build failed (outside the namespace); nothing was run" >&2
+  exit 1
+fi
+export CARGO_NET_OFFLINE=true
+exec unshare "$ns" -- "${cmd[@]}"

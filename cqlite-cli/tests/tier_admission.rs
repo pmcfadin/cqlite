@@ -17,6 +17,7 @@ use std::process::Command;
 const PROBE_ENV: &str = "CQLITE_4259_PROBE";
 const HELPERS: &[&str] = &[
     "cli common::datasets_root",
+    "cli common::schemas_dir",
     "cli common::find_simple_table_data_db",
     "cli test_helpers::cqlite_bin",
     "cli test_helpers::run_cli",
@@ -29,6 +30,7 @@ fn probe() {
     let which = std::env::var(PROBE_ENV).expect("probe needs CQLITE_4259_PROBE");
     match which.as_str() {
         "cli common::datasets_root" => drop(common::datasets_root()),
+        "cli common::schemas_dir" => drop(common::schemas_dir()),
         "cli common::find_simple_table_data_db" => drop(common::find_simple_table_data_db()),
         "cli test_helpers::cqlite_bin" => drop(test_helpers::cqlite_bin()),
         "cli test_helpers::run_cli" => assert!(test_helpers::run_cli(&["--version"])
@@ -82,7 +84,7 @@ fn helpers_refuse_under_small_and_are_unchanged_otherwise() {
             "refusal names the helper {helper}; got: {text}"
         );
         assert!(
-            text.contains("issue_4259_tier_admission.rs:"),
+            text.contains("tier_admission.rs:"),
             "refusal names the calling file:line for {helper}; got: {text}"
         );
         for tier in [None, Some("medium"), Some("large")] {

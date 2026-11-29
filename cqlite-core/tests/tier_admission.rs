@@ -26,6 +26,10 @@ const HELPERS: &[&str] = &[
     "datasets_root::resolve_table_generation_dir",
     "datasets_root::describe_roots",
     "datasets_root::describe_search",
+    "fixture_roots::schemas_root_resolved",
+    "fixture_roots::schemas_root",
+    "fixture_roots::schema_path",
+    "datasets_root::schema_path",
 ];
 
 /// Child-side: call the helper named by `CQLITE_4259_PROBE`. Ignored so it only runs when the parent asks.
@@ -50,6 +54,14 @@ fn probe() {
         }
         "datasets_root::describe_roots" => drop(datasets_root::describe_roots()),
         "datasets_root::describe_search" => drop(datasets_root::describe_search("ks", "tbl")),
+        "fixture_roots::schemas_root_resolved" => {
+            drop(datasets_root::fixture_roots::schemas_root_resolved())
+        }
+        "fixture_roots::schemas_root" => drop(datasets_root::fixture_roots::schemas_root()),
+        "fixture_roots::schema_path" => {
+            drop(datasets_root::fixture_roots::schema_path("basic-types.cql"))
+        }
+        "datasets_root::schema_path" => drop(datasets_root::schema_path("basic-types.cql")),
         other => panic!("unknown probe {other}"),
     }
 }
@@ -90,7 +102,7 @@ fn helpers_refuse_under_small_and_are_unchanged_otherwise() {
             "refusal names the helper {helper}; got: {text}"
         );
         assert!(
-            text.contains("issue_4259_tier_admission.rs:"),
+            text.contains("tier_admission.rs:"),
             "refusal names the calling file:line for {helper}; got: {text}"
         );
         for tier in [None, Some("medium"), Some("large")] {
@@ -207,6 +219,40 @@ fn small_and_medium_refuse_any_override_naming_the_variable() {
     }
     // Blank is "unset", not an override.
     assert!(proptest_cfg::resolve("laws", Some("medium"), Some("  "), None, Some("")).is_ok());
+}
+
+#[test]
+fn an_unknown_tier_is_refused_naming_the_value() {
+    for bad in ["smal", "Mediumm", "l arge", "ci"] {
+        let err = proptest_cfg::resolve("laws", Some(bad), None, None, None).unwrap_err();
+        assert!(
+            err.contains(&format!("{:?}", bad.to_ascii_lowercase())) && err.contains("CQLITE_TIER"),
+            "{bad}: {err}"
+        );
+    }
+    // Even with an override variable: the tier is validated first.
+    assert!(proptest_cfg::resolve("laws", Some("smal"), Some("1"), None, None).is_err());
+    for good in ["small", "medium", "large", "campaign", "  Large "] {
+        assert!(
+            proptest_cfg::resolve("laws", Some(good), None, None, None).is_ok(),
+            "{good}"
+        );
+    }
+}
+
+#[test]
+fn the_rerun_hint_for_a_refused_tier_says_to_unset_the_tier() {
+    for tier in [Some("small"), Some("medium"), Some(" Medium ")] {
+        assert!(proptest_cfg::rerun_hint(tier, 5, 64)
+            .contains("unset CQLITE_TIER (or set CQLITE_TIER=large) and run LAWS_SEED=5"));
+    }
+    for tier in [None, Some("large"), Some("campaign")] {
+        let h = proptest_cfg::rerun_hint(tier, 5, 64);
+        assert!(
+            !h.contains("unset CQLITE_TIER") && h.contains("(rerun: LAWS_SEED=5 PROPTEST_CASES=64"),
+            "{h}"
+        );
+    }
 }
 
 #[test]

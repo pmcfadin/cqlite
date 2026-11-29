@@ -15,6 +15,7 @@ cat >"$W/bin/cargo" <<'SH'
 echo "CARGO-ARGS: $*"
 echo "CARGO-TIER: ${CQLITE_TIER-unset}"
 echo "CARGO-DATASETS: ${CQLITE_DATASETS_ROOT-unset}"
+echo "CARGO-OFFLINE: ${CARGO_NET_OFFLINE-unset}"
 exit "${FAKE_CARGO_RC:-0}"
 SH
 chmod +x "$W/bin/cargo"
@@ -22,6 +23,7 @@ chmod +x "$W/bin/cargo"
 cat >"$W/bin/unshare" <<'SH'
 #!/usr/bin/env bash
 if [ "${FAKE_UNSHARE_DENY:-}" = 1 ]; then exit 1; fi
+if [ "${FAKE_UNSHARE_N_DENY:-}" = 1 ] && [ "$1" = -n ]; then exit 1; fi
 flags="$1"; shift
 [ "${1:-}" = "--" ] && shift
 if [ "${1:-}" = true ]; then exit 0; fi
@@ -36,6 +38,17 @@ run PATH="$P" CQLITE_DATASETS_ROOT=/some/root "$RUN" small -p cqlite-core
 [ "$RC" -eq 0 ] && grep -q '^isolation: netns$' <<<"$OUT" && grep -q 'FAKE-UNSHARE: -n' <<<"$OUT" && ok "S1 small runs under unshare -n and prints isolation: netns" || bad "S1 rc=$RC: $OUT"
 grep -q 'CARGO-ARGS: nextest run --profile small -p cqlite-core' <<<"$OUT" && grep -q 'CARGO-TIER: small' <<<"$OUT" && ok "S2 small passes the profile and extra args through, CQLITE_TIER=small" || bad "S2: $OUT"
 grep -q 'CARGO-DATASETS: unset' <<<"$OUT" && ok "S3 small UNSETS CQLITE_DATASETS_ROOT" || bad "S3: $OUT"
+# S3b: the BUILD (--no-run) runs OUTSIDE the namespace and online; the EXECUTION runs inside, offline
+nb="$(grep -n 'CARGO-ARGS: nextest run --no-run --profile small -p cqlite-core' <<<"$OUT" | head -1 | cut -d: -f1)"
+nu="$(grep -n 'FAKE-UNSHARE' <<<"$OUT" | head -1 | cut -d: -f1)"
+{ [ -n "$nb" ] && [ -n "$nu" ] && [ "$nb" -lt "$nu" ]; } && ok "S3b the --no-run build precedes (is outside) the unshare" || bad "S3b build/unshare order (nb=$nb nu=$nu): $OUT"
+[ "$(grep -c 'CARGO-OFFLINE: unset' <<<"$OUT")" -eq 1 ] && [ "$(grep -c 'CARGO-OFFLINE: true' <<<"$OUT")" -eq 1 ] && ok "S3c build online, execution CARGO_NET_OFFLINE=true" || bad "S3c: $OUT"
+run PATH="$P" FAKE_UNSHARE_N_DENY=1 "$RUN" small
+[ "$RC" -eq 0 ] && grep -q 'FAKE-UNSHARE: -rn' <<<"$OUT" && grep -q '^isolation: netns (user namespace; tests run as uid 0' <<<"$OUT" && ok "S3d -n denied falls back to -rn and says it runs as uid 0" || bad "S3d rc=$RC: $OUT"
+FB="$W/failbin"; mkdir -p "$FB"; cp "$W/bin/unshare" "$FB/unshare"
+printf '#!/usr/bin/env bash\ncase "$*" in *--no-run*) echo BUILD-BROKE; exit 101;; esac\necho EXECUTED\n' >"$FB/cargo"; chmod +x "$FB/cargo"
+run PATH="$FB:$PATH" "$RUN" small
+[ "$RC" -eq 1 ] && grep -q BUILD-BROKE <<<"$OUT" && ! grep -q EXECUTED <<<"$OUT" && ok "S3e a failed build stops before executing" || bad "S3e rc=$RC: $OUT"
 run PATH="$P" FAKE_UNSHARE_DENY=1 "$RUN" small
 [ "$RC" -eq 0 ] && grep -qE '^isolation: none \(unshare -n and -rn are not permitted' <<<"$OUT" && grep -q 'CARGO-ARGS: nextest run --profile small' <<<"$OUT" && ok "S4 denied unshare degrades to 'isolation: none (reason)' and still runs" || bad "S4 rc=$RC: $OUT"
 # no unshare at all: a PATH with only a fake cargo and the basic tools

@@ -21,12 +21,15 @@ pub const TIER_ENV: &str = "CQLITE_TIER";
 /// PURE: the refusal message when `raw_tier` is `small` (surrounding whitespace and ASCII case ignored),
 /// else `None`. `what` names the refused helper; `at` is the caller's location.
 pub fn refusal_for(raw_tier: Option<&OsStr>, what: &str, at: &Location<'_>) -> Option<String> {
-    let t = raw_tier?.to_str()?;
-    if !t.trim().eq_ignore_ascii_case("small") {
-        return None;
-    }
+    let raw = raw_tier?;
+    // Fail closed: a non-UTF-8 tier value cannot be proven not to be `small`, so it refuses.
+    let shown = match raw.to_str() {
+        Some(t) if !t.trim().eq_ignore_ascii_case("small") => return None,
+        Some(_) => "small".to_string(),
+        None => format!("{raw:?} (non-UTF-8; refused fail-closed)"),
+    };
     Some(format!(
-        "{TIER_ENV}=small: `{what}` is refused in an S (small) test (S tests are hermetic: no committed \
+        "{TIER_ENV}={shown}: `{what}` is refused in an S (small) test (S tests are hermetic: no committed \
          fixtures, no spawned processes); called from {}:{}:{}. Register this test as medium in \
          test-data/test-tiers.yml, or stop using the fixture/CLI.",
         at.file(),

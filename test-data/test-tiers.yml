@@ -164,7 +164,6 @@ tests:
   - {target: "cqlite-cli::issue_4222_raw_sstable_view_cli_test", tier: medium}
   - {target: "cqlite-cli::issue_4237_vortex_parquet_differential", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-cli::issue_4237_vortex_type_coverage", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
-  - {target: "cqlite-cli::issue_4259_tier_admission", tier: medium, isolation_reason: "spawns its own test binary and the CLI with CQLITE_TIER set on the child"}
   - {target: "cqlite-cli::issue_4379_default_features_write_verbs", tier: medium}
   - {target: "cqlite-cli::issue_4498_crash_consistency", tier: large}  # long-running: fault-at-every-boundary, 2 tests ~39s each
   - {target: "cqlite-cli::issue_4498_non_linux_notice", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
@@ -198,6 +197,7 @@ tests:
   - {target: "cqlite-cli::table_snapshot_tests", tier: medium}
   - {target: "cqlite-cli::test_helpers", tier: medium}
   - {target: "cqlite-cli::test_runner", tier: medium}
+  - {target: "cqlite-cli::tier_admission", tier: medium, isolation_reason: "process-global env (CQLITE_TIER) per subprocess probe"}
   - {target: "cqlite-cli::unit_tests", tier: medium}
   - {target: "cqlite-cli::unsupported_query_tests", tier: small}
   - {target: "cqlite-cli::verify_location_cli_tests", tier: medium}
@@ -506,7 +506,6 @@ tests:
   - {target: "cqlite-core::issue_4237_varint_type_parse", tier: small}
   - {target: "cqlite-core::issue_4246_static_carrier_deletion_phantom", tier: small}
   - {target: "cqlite-core::issue_4246_writer_stats_shadow_regression", tier: small}
-  - {target: "cqlite-core::issue_4259_tier_admission", tier: medium, isolation_reason: "spawns its own test binary with CQLITE_TIER set on the child"}
   - {target: "cqlite-core::issue_4279_clustering_decoded_by_schema", tier: medium}
   - {target: "cqlite-core::issue_4309_raw_view_census_selftest", tier: medium}
   - {target: "cqlite-core::issue_4309_raw_view_oracle_selftest", tier: medium}
@@ -691,6 +690,7 @@ tests:
   - {target: "cqlite-core::test_issue_790_streaming_parity", tier: medium}
   - {target: "cqlite-core::test_issue_827_merge_streaming_memory", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::test_issue_827_streaming_parity", tier: small}
+  - {target: "cqlite-core::tier_admission", tier: medium, isolation_reason: "process-global env (CQLITE_TIER) per subprocess probe"}
   - {target: "cqlite-core::toc_digest_integration_test", tier: medium}
   - {target: "cqlite-core::type_invariant_tests", tier: medium}
   - {target: "cqlite-core::v5_compressed_legacy_integration_test", tier: medium}

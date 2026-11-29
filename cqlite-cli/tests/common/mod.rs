@@ -16,7 +16,7 @@ pub mod golden_snapshots;
 #[path = "../../../test-data/support/tier_guard.rs"]
 pub mod tier_guard;
 
-/// Crate root (`cqlite-cli/`).
+/// Crate root (`cqlite-cli/`). NOT guarded: a path BASE only (it reads nothing); S may read the source tree.
 pub fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -32,7 +32,9 @@ pub fn datasets_root() -> PathBuf {
 }
 
 /// Directory holding the `.cql` schemas (`test-data/schemas`).
+#[track_caller]
 pub fn schemas_dir() -> PathBuf {
+    tier_guard::refuse_under_small("cli common::schemas_dir");
     crate_root().parent().unwrap().join("test-data/schemas")
 }
 

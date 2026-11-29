@@ -293,6 +293,24 @@ dur --durations "$W/bad.xml"; [ "$RC" -eq 1 ] && grep -q 'malformed JUnit file' 
 dur --durations "$W/empty.xml"; [ "$RC" -eq 0 ] && grep -q '0 tests in 0 binaries across 1 JUnit file(s) RECOGNISED' <<<"$OUT" && grep -q 'duration: 0 breach(es) RECOGNISED' <<<"$OUT" && ok "D6 empty file reports 0 RECOGNISED" || bad "D6 rc=$RC: $OUT"
 dur --strict --durations "$W/empty.xml"; [ "$RC" -eq 1 ] && grep -q 'measured nothing' <<<"$OUT" && ok "D6s empty file FAILs --strict (a vacuous run is not a verdict)" || bad "D6s rc=$RC: $OUT"
 dur --durations "$W/nonexistent.xml"; [ "$RC" -eq 1 ] && grep -q 'cannot read JUnit file' <<<"$OUT" && ok "D7 missing JUnit file is a clean FAIL" || bad "D7 rc=$RC: $OUT"
+# partial / invalid thresholds and bad times: clean FAIL, never a traceback (review round 1)
+printf 'version: 1\ndurations:\n  small_test_max_seconds: 1\n' >"$W/b_partial.yml"
+OUT="$(python3 "$CHECK" --registry "$W/dreg.yml" --budgets "$W/b_partial.yml" --durations "$W/s15.xml" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q 'nonlarge_test_max_seconds must be' <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "D10 partial thresholds FAIL cleanly (no KeyError)" || bad "D10 rc=$RC: $OUT"
+printf 'version: 1\ndurations:\n  small_test_max_seconds: -1\n  nonlarge_test_max_seconds: .inf\n  nonlarge_binary_max_seconds: 30\n  typo_seconds: 3\n' >"$W/b_bad.yml"
+OUT="$(python3 "$CHECK" --registry "$W/dreg.yml" --budgets "$W/b_bad.yml" --durations "$W/s15.xml" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q 'small_test_max_seconds must be a finite positive' <<<"$OUT" && grep -q 'nonlarge_test_max_seconds must be a finite positive' <<<"$OUT" && grep -q "unknown durations key 'typo_seconds'" <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "D11 negative/inf/unknown threshold keys FAIL cleanly" || bad "D11 rc=$RC: $OUT"
+for tv in nan inf -1 abc; do
+  junit "$W/t.xml" "pk|x|$tv"
+  dur --durations "$W/t.xml"; [ "$RC" -eq 1 ] && grep -q 'finite non-negative `time`' <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "D12 JUnit time '$tv' FAILs cleanly" || bad "D12 '$tv' rc=$RC: $OUT"
+done
+# a target registered in two tiers (disjoint sets) is judged by the strictest: small, so 1.5s breaches
+printf '%s\n' "$BASE_SETS
+  - {target: \"pk\", tier: medium, feature_sets: [with-opt]}
+  - {target: \"pk\", tier: small, feature_sets: [default]}" >"$W/dreg2.yml"
+OUT="$(python3 "$CHECK" --registry "$W/dreg2.yml" --budgets "$W/budgets.yml" --durations "$W/s15.xml" 2>&1)"
+grep -q 'registered tier: small' <<<"$OUT" && ok "D13 multi-tier target uses the strictest tier (order-independent)" || bad "D13: $OUT"
+
 # generated profiles carry the junit path (task 1.3), byte-for-byte verified like the rest of the block
 grep -q '^\[profile.small.junit\]' "$ROOT/.config/nextest.toml" && grep -q '^path = "junit.xml"' "$ROOT/.config/nextest.toml" && ok "D8 generated profiles enable JUnit output" || bad "D8 junit block missing"
 # the committed thresholds file parses (the real budgets, the real registry)
