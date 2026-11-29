@@ -50,7 +50,7 @@ readme = "../README.md"
 # fixture is `must_run`, #3220), so a packaged copy without the fixture would always
 # panic. Four instances in four lanes says the narrow per-file key is a pattern each
 # lane pays for and not a fix; #3677 still owns the class-wide call.
-# issue_4114_vector_float_cassandra_golden.rs JOINS the same class for the same reason,
+# issue_4114_vector_float_cassandra_golden.rs (now a module of `medium_vector`, #4259) JOINS the same class for the same reason,
 # and is the FIFTH instance: it resolves `test-data/fixtures/issue_4114/` from
 # `CARGO_MANIFEST_DIR`'s PARENT and panics on an unreadable keyspace dir (the committed
 # Cassandra-written vector fixture is `must_run`, #3220), so a packaged copy without the
@@ -65,7 +65,12 @@ exclude = [
     # the fixture would always panic. It is the FOURTH instance; the comment above
     # counted three because this entry and #3722's landed in the same window.
     "tests/issue_3805_empty_fixedwidth_map_key.rs",
-    "tests/issue_4114_vector_float_cassandra_golden.rs",
+    # issue_4114_vector_float_cassandra_golden is a module of the themed binary `medium_vector`, so the
+    # whole binary (root file and module directory) is excluded from the package. That also drops
+    # `issue_4114_vector_in_udt_and_collection` from the package, which needs no fixture; it still runs
+    # in the workspace.
+    "tests/medium_vector.rs",
+    "tests/medium_vector/**",
     # Resolves `test-data/fixtures/issue_4629/` checkout-relative and fails closed (same class).
     "tests/issue_4629_ttl_tie_explain.rs",
     # Resolves `test-data/fixtures/issue_4628/` checkout-relative and fails closed (same class).
@@ -79,10 +84,11 @@ exclude = [
     # checkout-relative and fail closed.
     "tests/generation_discovery.rs",
     "tests/generation_txn.rs",
-    "tests/issue_4626_write_engine_ids.rs",
-    "tests/issue_4626_forensics_core.rs",
+    # The three former binaries are modules of the themed binary `medium_generations` (#4259), so the
+    # whole binary (root file and module directory) is excluded; `issue_4626_stats_retention` stays standalone.
+    "tests/medium_generations.rs",
+    "tests/medium_generations/**",
     "tests/issue_4626_stats_retention.rs",
-    "tests/issue_4626_rebuild_generations.rs",
 ]
 
 # docs.rs build: document the commonly used features.
@@ -289,28 +295,16 @@ required-features = ["arrow"]
 name = "issue_3790_merged_read_time_order"
 required-features = ["write-support"]
 
-# Issue #4626 phase 2: the write engine's next-id allocation over Cassandra-written fixtures.
+# Issue #4626 phases 2-4 (write-engine ids, forensics, rebuild over Cassandra-written generation
+# fixtures), folded (#4259) into the one themed binary `medium_generations`.
 [[test]]
-name = "issue_4626_write_engine_ids"
-path = "tests/issue_4626_write_engine_ids.rs"
-required-features = ["write-support"]
-
-# Issue #4626 phase 3: diagnose and the directory scan over Cassandra-written generation fixtures.
-[[test]]
-name = "issue_4626_forensics_core"
-path = "tests/issue_4626_forensics_core.rs"
+name = "medium_generations"
 required-features = ["write-support"]
 
 # Issue #4626 phase 3 (#4671): trusted metadata retains no Statistics.db buffer.
 [[test]]
 name = "issue_4626_stats_retention"
 path = "tests/issue_4626_stats_retention.rs"
-required-features = ["write-support"]
-
-# Issue #4626 phase 4 (GD1 to GD3): rebuild_components over Cassandra-written generation fixtures.
-[[test]]
-name = "issue_4626_rebuild_generations"
-path = "tests/issue_4626_rebuild_generations.rs"
 required-features = ["write-support"]
 
 # Issue #4628: SELECT vs live CL=ALL over the cross-generation tombstone fixture.

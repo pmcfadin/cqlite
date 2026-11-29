@@ -144,7 +144,7 @@ parquet = { workspace = true }
 # makes the parse exact. Enabled here (dev only) so the parity oracle is sound;
 # widening it to the WORKSPACE dependency (which every cqlite-core parity lane needs)
 # is issue #3557.
-# `tests/issue_1490_parquet_jsonl_parity.rs::golden_float_literals_parse_exactly`
+# `tests/medium_parquet_parity/issue_1490_parquet_jsonl_parity.rs::golden_float_literals_parse_exactly`
 # fails if it is ever dropped.
 #
 # `raw_value` (issue #1490 round 13) lets the same harness retain a cell value's
@@ -258,45 +258,6 @@ name = "diff_cli_tests"
 path = "tests/diff_cli_tests.rs"
 required-features = ["write-support"]
 
-# Issue #4196 (roborev L3): the publication-barrier cases drive the compiled
-# binary the same way salvage_cli_tests does, so they carry the same feature
-# requirement. Declared EXPLICITLY rather than left to cargo's auto-discovery:
-# auto-discovered, this target compiles at default features with its whole body
-# #[cfg]-gated out, runs 0 tests, and the gate's cli-tests component FAILs CLOSED
-# on it (#2039 zero-tests guard). A silently-empty test target is exactly what
-# that guard exists to catch.
-[[test]]
-name = "issue_4196_salvage_publication_barrier"
-path = "tests/issue_4196_salvage_publication_barrier.rs"
-required-features = ["write-support"]
-
-# Issue #4196 (roborev round-23 findings F1/F4a/F5, each REPRODUCED against the
-# compiled binary and real Cassandra-written bytes by an independent
-# Cassandra-format expert review): the destructive-write containment cases drive
-# `cqlite` via CARGO_BIN_EXE_cqlite to observe salvage's process::exit codes and
-# then inspect the bytes on disk, so they carry the same feature requirement.
-# Declared EXPLICITLY rather than left to cargo's auto-discovery, for the same
-# reason as the target above: auto-discovered, it compiles at default features
-# with its whole body #[cfg]-gated out, runs 0 tests, and the gate's cli-tests
-# component FAILs CLOSED on it (#2039 zero-tests guard).
-[[test]]
-name = "issue_4196_salvage_write_guard"
-path = "tests/issue_4196_salvage_write_guard.rs"
-required-features = ["write-support"]
-
-# Issue #4196 (roborev job 3785 HIGH finding): the wrong-table --schema cases
-# drive the compiled binary the same way the two targets above do, so they
-# carry the same feature requirement. Declared EXPLICITLY for the same
-# reason: auto-discovered, it compiles at default features with its whole
-# body #[cfg]-gated out, runs 0 tests, and the gate's cli-tests component
-# FAILs CLOSED on it (#2039 zero-tests guard) -- but Pass 1 (default
-# features, no required-features) never reaches that guard for an
-# UNDECLARED target at all, so it reported a silent 0-test PASS instead.
-[[test]]
-name = "issue_4196_salvage_table_validation"
-path = "tests/issue_4196_salvage_table_validation.rs"
-required-features = ["write-support"]
-
 # Issue #4197: drives the compiled `cqlite` binary via CARGO_BIN_EXE_cqlite to
 # observe `rebuild`'s process::exit-based exit codes, so it must be compiled
 # with write-support for that binary to carry the verb at all. Declared
@@ -392,14 +353,15 @@ write-support = ["state_machine", "cqlite-core/write-support"]
 # therefore ships a binary that still lists `salvage` in `--help` but FAILS AT
 # RUNTIME with a "not built" error naming this feature the moment it is
 # invoked (`dispatch_salvage`), with core's `SinglePartitionCompaction` /
-# point-read path compiled out underneath it. It also turns the five
-# `issue_4196_salvage_*`
-# / `salvage_cli_tests` test targets (each `#![cfg(all(write-support,
-# not(tombstones)))]`) into zero-test binaries under any `--all-features`
-# lane. No local gate component currently runs `cqlite-cli --all-features`
-# (the gate's `all-features-check` component is `cqlite-core`-only), so this
-# is not presently a false-green risk in CI — but a future `--all-features`
-# lane on this crate would need a zero-tests guard on those five targets
+# point-read path compiled out underneath it. It also turns the salvage test
+# targets (`medium_salvage_cli`, whose modules are the former `issue_4196_salvage_*`
+# binaries, and `salvage_cli_tests`; each module is
+# `#![cfg(all(write-support, not(tombstones)))]`) into zero-test binaries under
+# any `--all-features` lane. No local gate component currently runs
+# `cqlite-cli --all-features` (the gate's `all-features-check` component is
+# `cqlite-core`-only), so this is not presently a false-green risk in CI, but a
+# future `--all-features` lane on this crate would need a zero-tests guard on
+# those targets
 # before it could be trusted (issue #4196 tasks.md, round-13).
 tombstones = ["cqlite-core/tombstones"]
 # Issue #705: Delta-export CDC subcommand (Epic #696 DS9).
@@ -438,32 +400,26 @@ name = "issue_4498_non_linux_notice"
 path = "tests/issue_4498_non_linux_notice.rs"
 required-features = ["write-support"]
 
+# Issue #4626 (phases 2-4) generation-module CLI tests, folded (#4259) into one themed binary. Each module
+# drives the built `cqlite` binary over Cassandra-written generation fixtures.
+[[test]]
+name = "medium_generations_cli"
+required-features = ["write-support"]
+
+# Issue #4196 salvage CLI tests (publication barrier, wrong-table --schema, destructive-write containment),
+# folded (#4259) into one themed binary. They drive the compiled binary (process::exit codes), so they
+# carry write support; declared EXPLICITLY for the #2039 zero-tests guard (an auto-discovered target
+# compiles at default features with its body #[cfg]-gated out and runs 0 tests).
+[[test]]
+name = "medium_salvage_cli"
+required-features = ["write-support"]
+
 # Issue #4612: `explain` and `find` spawn the compiled binary against a Cassandra-written
 # generation whose Statistics.db is damaged; the explain half needs the write-engine merge, so
 # the target carries write support (declared explicitly: see the #2039 zero-tests guard above).
 [[test]]
 name = "issue_4612_statistics_fail_closed"
 path = "tests/issue_4612_statistics_fail_closed.rs"
-required-features = ["write-support"]
-
-# Issue #4626 phase 2 (closes #4622 and #4623): drives the built `cqlite compact` binary.
-[[test]]
-name = "issue_4626_compact_generations"
-path = "tests/issue_4626_compact_generations.rs"
-required-features = ["write-support"]
-
-# Issue #4626 phase 3 (GD5 to GD8): drives the built `cqlite explain`, `find`, `diagnose` and `diff`
-# binaries over the Cassandra-written generation fixtures.
-[[test]]
-name = "issue_4626_forensics_generations"
-path = "tests/issue_4626_forensics_generations.rs"
-required-features = ["write-support"]
-
-# Issue #4626 phase 4 (GD2, GD4, GD10): drives the built `cqlite rebuild` and `salvage` binaries over
-# the Cassandra-written generation fixtures.
-[[test]]
-name = "issue_4626_rebuild_salvage_generations"
-path = "tests/issue_4626_rebuild_salvage_generations.rs"
 required-features = ["write-support"]
 
 # Issue #4612 (roborev round 1): drives `handle_compact` over damaged inputs.
