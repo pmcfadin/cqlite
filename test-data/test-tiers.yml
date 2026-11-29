@@ -241,9 +241,7 @@ tests:
   - {target: "cqlite-core::medium_column_decode_surface", tier: medium}
   - {target: "cqlite-core::medium_explain", tier: medium}
   - {target: "cqlite-core::small_streaming_aggregate", tier: small}
-  - {target: "cqlite-core::small_limit_pushdown", tier: small}
   - {target: "cqlite-core::medium_limit_pushdown", tier: medium}
-  - {target: "cqlite-core::medium_seek", tier: medium}
   - {target: "cqlite-core::medium_cell_visibility", tier: medium}
   - {target: "cqlite-core::issue_1000_verifier", tier: medium}
   - {target: "cqlite-core::issue_1001_reject_unknown_compression", tier: medium}
@@ -316,6 +314,9 @@ tests:
   - {target: "cqlite-core::issue_1574_bti_single_walk", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1575_candidate_key_hash_hoist", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1576_range_short_circuit", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1577_capped_fallback_branches", tier: small}
+  - {target: "cqlite-core::issue_1577_limit_decode_stop", tier: small, provisional: true, isolation_reason: "process-global work counters read by the test; sibling tests in one process would perturb them"}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1578_aggregate_o1_memory", tier: small, provisional: true, isolation_reason: "process-global work counters read by the test; sibling tests in one process would perturb them"}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1578_scan_stream_stitch_table_id_regression", tier: medium}
   - {target: "cqlite-core::issue_1579_streaming_multigen_memory", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1579_streaming_multigen_order", tier: small}
@@ -564,6 +565,10 @@ tests:
   - {target: "cqlite-core::issue_933_range_tombstone_compaction", tier: small}
   - {target: "cqlite-core::issue_947_reconcile_parity", tier: small}
   - {target: "cqlite-core::issue_949_partition_lookup_parity", tier: medium}
+  - {target: "cqlite-core::issue_953_multichunk_cell_seek", tier: medium, isolation_reason: "process-global read work counters asserted per test; sibling tests in one process would perturb them"}
+  - {target: "cqlite-core::issue_953_multirow_seek_parity", tier: medium}
+  - {target: "cqlite-core::issue_953_seek_window_bound", tier: medium, isolation_reason: "process-global read work counters asserted per test; sibling tests in one process would perturb them"}
+  - {target: "cqlite-core::issue_953_within_sstable_seek", tier: medium, isolation_reason: "process-global read work counters asserted per test; sibling tests in one process would perturb them"}
   - {target: "cqlite-core::issue_954_clustering_slice_seek", tier: medium}
   - {target: "cqlite-core::issue_955_multi_partition_lookup_parity", tier: medium}
   - {target: "cqlite-core::issue_955_multi_partition_lookup_work_bound", tier: small}

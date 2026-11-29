@@ -24,7 +24,7 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
 
 ## 2. Consolidation (surface: `cargo nextest` per profile; build-time record per PR)
 
-- [ ] 2.1 Fold the 20 `issue_NNNN` families with three or more binaries. (8 of 20 families, see `docs/development/testing-pipeline-consolidation.md`.)
+- [ ] 2.1 Fold the 20 `issue_NNNN` families with three or more binaries. (8 of 20 families attempted, 7 folded, see `docs/development/testing-pipeline-consolidation.md`.)
 - [ ] 2.2 Fold the 143 `issue_*` binaries with fewer than 3 tests into themed binaries.
 - [ ] 2.3 Compile `cqlite-cli` lib and bin once.
 - [ ] 2.4 `autotests = false` on root `cqlite`; decide each of its 13 never-run binaries.

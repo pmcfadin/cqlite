@@ -4,9 +4,13 @@
 //! test function names are unchanged. See docs/development/testing-pipeline-consolidation.md.
 
 #[cfg(all(feature = "state_machine", feature = "cli-helpers"))]
+#[allow(clippy::duplicate_mod)]
 #[path = "support/raw_view_parity.rs"]
 mod raw_view_parity;
 #[cfg(all(feature = "state_machine", feature = "cli-helpers"))]
+// Both support files include `raw_view_parity` (synthetic as a child): the duplicate load is
+// intentional and was already the case when each lived in its own binary.
+#[allow(clippy::duplicate_mod)]
 #[path = "support/raw_view_synthetic.rs"]
 mod synthetic;
 
