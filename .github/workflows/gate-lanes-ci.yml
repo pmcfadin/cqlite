@@ -124,7 +124,7 @@ jobs:
       matrix:
         include:
           - group: lint
-            components: file-size,clippy,roborev-lints,pub-surface,features-load-bearing,oom-audit,parity-report,kit-dashboard-drift,binding-unwind-profile,operator-metrics-doc
+            components: file-size,clippy,roborev-lints,pub-surface,features-load-bearing,test-tiers,oom-audit,parity-report,kit-dashboard-drift,binding-unwind-profile,operator-metrics-doc
           - group: guards
             components: tombstones-scan,scan-offload-guard,work-counters-guard,byte-budget-guard,arrow-parity-guard,memory-budget,bti-multiclustering,compaction-byte-parity,flight-query-semantics-oracle
           - group: features

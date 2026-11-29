@@ -1,0 +1,94 @@
+# Tasks: testing-pipeline (issue #4259)
+
+Each numbered phase ships as one or more child issues and PRs (1:1:1:1). Every PR follows the implement
+loop: `--lite` on each round, then rust-reviewer and roborev
+(`bash scripts/flow/roborev-review.sh --agent <agent> --model <model>`), then flow-closer: rebase, the
+full gate once, C (spec-auditor against this spec), roborev last, premerge-assert, and arm the merge.
+Until the cutover in phase 5, the local full gate stays the gate of record.
+
+## 1. Registry and inventory (surface: the `test-tiers` gate component)
+
+- [x] 1.1 `test-data/test-tiers.yml` schema and loader. Seed it from the census `raw/binaries.tsv` draft
+      tiers.
+- [x] 1.2 An inventory check: every compiled test binary per feature set is registered, executed by a
+      lane or has a disposition; expired quarantines fail; it reports `0 RECOGNISED`, never a bare 0.
+- [ ] 1.3 A duration check from nextest JUnit (S ≤ 1 s, L > 10 s per test or > 30 s per binary).
+- [ ] 1.4 S isolation: fixture and spawn helpers refuse under `CQLITE_TIER=small`; S lane runs under
+      `unshare -n` where available.
+- [ ] 1.5 Determinism: `proptest_cfg.rs` uses committed seeds outside `large` or `campaign`; seed and
+      case-count overrides are refused in M.
+- [ ] 1.6 Cassandra pin check: every image reference is the 5.0.8 digest. (Moved to the 5.0.8 PR, task 4.5:
+      today's CI uses 5.0.2, so the check would fail main until that switch lands.)
+- [x] 1.7 `.config/nextest.toml` profiles `small`, `medium` and `large`.
+
+## 2. Consolidation (surface: `cargo nextest` per profile; build-time record per PR)
+
+- [ ] 2.1 Fold the 20 `issue_NNNN` families with three or more binaries.
+- [ ] 2.2 Fold the 143 `issue_*` binaries with fewer than 3 tests into themed binaries.
+- [ ] 2.3 Compile `cqlite-cli` lib and bin once.
+- [ ] 2.4 `autotests = false` on root `cqlite`; decide each of its 13 never-run binaries.
+- [ ] 2.5 Fix, delete or move to L the 164 quarantined CLI tests.
+- [ ] 2.6 Move flight memory-scaling tests and other duration-rule L tests (crash-consistency's two 39 s
+      tests, `find_corpus`) to L binaries.
+- [ ] 2.7 Move fixture-reading core lib tests to M.
+- [ ] 2.8 Collapse the core-lib reruns to one run per declared feature set (Q63: about 6 sets).
+
+## 3. Budgets (surface: the `test-budget:` summary line)
+
+- [ ] 3.1 `scripts/ci/test-budgets.yml` at the D4 values.
+- [ ] 3.2 The tier runner emits `test-budget:` and fails on a breach, naming the binary, time, budget and
+      remedies; a self-test in `scripts/tests/`.
+- [ ] 3.3 Re-baseline on the reference runner after phase 2.
+
+## 4. M check (surface: `.github/workflows/medium.yml`)
+
+- [ ] 4.1 Cached build to nextest archives per feature set; S and M shards from the archive.
+- [ ] 4.2 Python and Node lanes in parallel, ≤ 7 min each.
+- [ ] 4.3 Cassandra-reads-output harness (D6): pinned 5.0.8 image, one invocation per run, committed
+      expected rows; first wired for the existing flush/compaction writer and `rebuild`/`salvage`
+      outputs (#4496 AC3/AC4).
+- [ ] 4.4 The #4496 A relation module in `tests/support/`, with its first callers (#4496 AC1/AC2).
+- [ ] 4.5 Move CI's Cassandra from 5.0.2 to the pinned 5.0.8 (Q65: first PR of phase 4).
+- [ ] 4.6 `agent-gate.sh --reproduce-m` runs the same lanes locally.
+- [ ] 4.7 Fold or move the duplicate non-required workflows.
+
+## 5. Cutover (surface: branch protection, `premerge-assert.sh`)
+
+- [ ] 5.1 `docs/development/testing-pipeline-cutover.md`: the coverage-equivalence record over the 41
+      full-gate components and five CI tiers.
+- [ ] 5.2 Ten consecutive in-budget M runs on PRs, recorded.
+- [ ] 5.3 Switch the required context. Update `CLAUDE.md`, `gate-ops.md`, `merge-gate.md`,
+      `premerge-assert.sh` and `.github/ci-gating-tiers.yml` in one PR. Owner confirms before the
+      branch-protection change.
+
+## 6. L lanes (surface: scheduled workflows on `main`)
+
+- [ ] 6.1 Consolidate the nightly and weekly lanes under the `large` profile, ≤ 30 min nightly.
+- [ ] 6.2 A red L run opens or updates a tracking issue; the release checklist requires green L on the
+      release commit (Q31 rerun rule).
+
+## 7. Campaigns (surface: `scripts/campaign/`, freeside)
+
+- [ ] 7.1 `run.sh` with manifests and stats streams, on the dev box's reserved cores.
+- [ ] 7.2 The freeside scheduler inside the Q61 windows: purpose labels, results sync, delete at close,
+      yield under pressure, leak reconciliation.
+- [ ] 7.3 `promote.sh`: deduplicate, minimise, one issue plus one PR per signature into the M replay
+      set.
+- [ ] 7.4 Observability surface (Q64: an Artifact page).
+- [ ] 7.5 Move `fuzz.yml`'s nightly to campaigns; CI keeps only the deterministic replay. Add
+      `cargo-mutants` (#4500) as a weekly advisory campaign.
+
+## 8. Randomized burn (#4257, its own OpenSpec change)
+
+- [ ] 8.1 Activate #4257 against the campaign contract in this spec.
+
+## 9. Documentation (#4258)
+
+- [ ] 9.1 Agent doctrine page `agents-developing/testing-pipeline` (about 400 lines); `CLAUDE.md` links it.
+- [ ] 9.2 `test-oracles.md`: the write-verb rule (#4496 AC6).
+- [ ] 9.3 The public "How CQLite Is Tested" section with known blind spots; the site builds clean.
+
+## 10. Close-out
+
+- [ ] 10.1 C (spec-auditor) on each child PR against the requirements it claims.
+- [ ] 10.2 Archive this change after phases 1–7 and 9 merge (8 tracks separately).

@@ -298,6 +298,8 @@ _recert_component_domain_patterns_raw() {
       printf '%s\n' "${_RECERT_DOM_CARGO_ANY[@]}" 'scripts/ci/check-dep-duplicates.sh' 'scripts/ci/dep-duplicates-baseline.txt' ;;
     features-load-bearing)
       printf '%s\n' "${_RECERT_DOM_CARGO_ANY[@]}" "${_RECERT_DOM_RUST_ANY[@]}" 'scripts/ci/check-features-load-bearing.sh' ;;
+    test-tiers)
+      printf '%s\n' "${_RECERT_DOM_CARGO_ANY[@]}" "${_RECERT_DOM_RUST_ANY[@]}" 'scripts/ci/check_test_tiers.py' 'test-data/test-tiers.yml' '.config/nextest.toml' ;;
     tooling-tests)
       # Propagate _recert_harness_patterns's OWN exit status directly (never
       # fall through to this function's shared `return 0` below) — its

@@ -94,6 +94,7 @@ binding-unwind-profile
 pub-surface
 dep-duplicates
 features-load-bearing
+test-tiers
 tooling-tests
 minimal-build
 all-features-check

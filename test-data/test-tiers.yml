@@ -1,0 +1,825 @@
+# test-data/test-tiers.yml -- the S/M/L tier registry (issue #4259, OpenSpec change testing-pipeline, D1).
+#
+# SCHEMA (loader + checks: scripts/ci/check_test_tiers.py; gate component `test-tiers`):
+#   version: 1
+#   feature_sets:            per workspace package, named feature sets and the tiers that run them
+#     <pkg>:
+#       <set>: {tiers: [small|medium|large, ...], features: [...], no_default_features: true|false}
+#   tests:                   one entry per (test target, feature set); the target is a nextest binary id:
+#                            lib = <pkg>, integration test = <pkg>::<name>, bin = <pkg>::bin/<name>
+#     - {target: "<id>", tier: small|medium|large,
+#        feature_sets: [<set>, ...],          # optional; default = every set of the package that runs `tier`
+#        disposition: quarantined,            # optional; needs `issue:` and `expires: YYYY-MM-DD` (there is no `deleted`:
+#                                              delete the entry together with the target)
+#        provisional: true,                   # optional; the tier is an unmeasured guess (no census row)
+#        isolation_reason: "<why>"}           # optional; why the target needs its own process/binary
+#
+# A quarantined entry runs in NO nextest profile; a quarantine past `expires` fails the check.
+# `.config/nextest.toml` profiles small/medium/large are GENERATED from this file:
+#   python3 scripts/ci/check_test_tiers.py --write
+# Tiers here are DRAFTS seeded from the 2026-11 census (census-4259); phase 2 consolidation re-tiers them.
+version: 1
+feature_sets:
+  cassandra-parity:
+    default: {tiers: [small, medium]}
+  cqlite:
+    default: {tiers: [small, medium]}
+  cqlite-cli:
+    default: {tiers: [small, medium]}
+    minimal: {tiers: [small], no_default_features: true}
+    dhat-heap: {tiers: [large], features: [dhat-heap]}
+    observability: {tiers: [large], features: [observability]}
+  cqlite-core:
+    default: {tiers: [small, medium]}
+    minimal: {tiers: [small], no_default_features: true}
+    legacy-heuristics: {tiers: [medium], features: [legacy-heuristics]}
+    delta-scan: {tiers: [medium], features: [delta-scan]}
+    parquet: {tiers: [medium], features: [parquet]}
+    dhat-heap: {tiers: [large], features: [dhat-heap]}
+    observability: {tiers: [large], features: [observability]}
+  cqlite-examples:
+    default: {tiers: [small, medium]}
+  cqlite-ffi-common:
+    default: {tiers: [small, medium]}
+  cqlite-flight:
+    default: {tiers: [small, medium]}
+    minimal: {tiers: [small], no_default_features: true}
+    dhat-heap: {tiers: [large], features: [dhat-heap]}
+    observability: {tiers: [large], features: [observability]}
+  cqlite-integration-tests:
+    default: {tiers: [small, medium]}
+    minimal: {tiers: [small], no_default_features: true}
+    legacy-heuristics: {tiers: [medium], features: [legacy-heuristics]}
+  cqlite-node:
+    default: {tiers: [small, medium]}
+    minimal: {tiers: [small], no_default_features: true}
+    observability: {tiers: [large], features: [observability]}
+  cqlite-py:
+    default: {tiers: [small, medium]}
+    observability: {tiers: [large], features: [observability]}
+  cqlite-validator:
+    default: {tiers: [small, medium]}
+  flight-loadgen:
+    default: {tiers: [small, medium]}
+  format-compatibility-tests:
+    default: {tiers: [small, medium]}
+  format-validator:
+    default: {tiers: [small, medium]}
+    minimal: {tiers: [small], no_default_features: true}
+  memory-safety-runner:
+    default: {tiers: [small, medium]}
+  sstabledump-validator:
+    default: {tiers: [small, medium]}
+    minimal: {tiers: [small], no_default_features: true}
+  ws0-corpus-gen:
+    default: {tiers: [small, medium]}
+  xtask:
+    default: {tiers: [small, medium]}
+tests:
+  # --- cassandra-parity ---
+  - {target: "cassandra-parity", tier: small}  # split S:18 M:2 L:0; per-module split is phase 2.7
+  - {target: "cassandra-parity::bin/cassandra-parity", tier: small}  # split S:5 M:0 L:0; per-module split is phase 2.7
+  - {target: "cassandra-parity::corpus_audit_cli_tests", tier: medium}
+  - {target: "cassandra-parity::corpus_audit_failure_artifact_tests", tier: medium}
+  - {target: "cassandra-parity::corpus_audit_tests", tier: medium}
+  - {target: "cassandra-parity::failure_artifact_tests", tier: medium}
+  - {target: "cassandra-parity::lint_declared_versions_tests", tier: medium}
+  - {target: "cassandra-parity::lint_tests", tier: medium}
+  - {target: "cassandra-parity::report_tests", tier: medium}
+  - {target: "cassandra-parity::retention_tests", tier: medium}
+  - {target: "cassandra-parity::tier_contract_tests", tier: medium}
+  - {target: "cassandra-parity::workflow_check_tests", tier: medium}
+  # --- cqlite ---
+  - {target: "cqlite::P0_4_modern_format_tests", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::cache_metrics_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::ci_crc_corruption_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::comprehensive_component_integration_tests", tier: medium}
+  - {target: "cqlite::comprehensive_compression_crc_validation", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::compression_crc_validation_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::fixture_specific_integration_tests", tier: medium}
+  - {target: "cqlite::golden_path_get_operations_tests", tier: medium}
+  - {target: "cqlite::golden_path_partition_lookup_tests", tier: medium}
+  - {target: "cqlite::golden_path_scan_operations_tests", tier: medium}
+  - {target: "cqlite::golden_path_summary_index_integration_tests", tier: medium}
+  - {target: "cqlite::schema_discovery_integration_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::schema_discovery_simple_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::schema_integration_tests", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::schema_parity_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::security_integration_tests", tier: small, provisional: true, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::sstable_reading_validation", tier: medium, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::sstable_security_test", tier: medium, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::test_import_validation", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  - {target: "cqlite::test_query_fix", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
+  # --- cqlite-cli ---
+  - {target: "cqlite-cli", tier: small}  # split S:322 M:0 L:0; per-module split is phase 2.7
+  - {target: "cqlite-cli::bin/cqlite", tier: small}  # split S:311 M:0 L:0; per-module split is phase 2.7
+  - {target: "cqlite-cli::cli_dml_integration_tests", tier: medium}
+  - {target: "cqlite-cli::cli_schema_validation_tests", tier: medium}
+  - {target: "cqlite-cli::cli_security_tests", tier: medium}
+  - {target: "cqlite-cli::comprehensive_select_test", tier: medium}
+  - {target: "cqlite-cli::comprehensive_test_framework", tier: medium}
+  - {target: "cqlite-cli::config_discovery_tests", tier: small}
+  - {target: "cqlite-cli::config_env_edge_cases", tier: small}
+  - {target: "cqlite-cli::config_precedence_tests", tier: small}
+  - {target: "cqlite-cli::delta_export_tests", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::delta_roundtrip_tests", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::diagnose_cli_tests", tier: medium}
+  - {target: "cqlite-cli::diff_cli_tests", tier: medium}
+  - {target: "cqlite-cli::duckdb_parquet_validation", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::end_to_end_tests", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::error_handling_tests", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::exit_code_validation_tests", tier: medium}
+  - {target: "cqlite-cli::explain_cli_tests", tier: medium}
+  - {target: "cqlite-cli::export_integration_tests", tier: medium}
+  - {target: "cqlite-cli::find_cli_tests", tier: medium}
+  - {target: "cqlite-cli::graceful_shutdown_tests", tier: medium}
+  - {target: "cqlite-cli::integration_sstable_tests", tier: medium}
+  - {target: "cqlite-cli::integration_tests", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::issue_1388_compact_major_drop", tier: small}
+  - {target: "cqlite-cli::issue_1490_parquet_column_isolation", tier: medium}
+  - {target: "cqlite-cli::issue_1490_parquet_declaration_and_keys", tier: medium}
+  - {target: "cqlite-cli::issue_1490_parquet_failclosed_tests", tier: medium}
+  - {target: "cqlite-cli::issue_1490_parquet_golden_admission", tier: medium}
+  - {target: "cqlite-cli::issue_1490_parquet_harness_units", tier: medium}
+  - {target: "cqlite-cli::issue_1490_parquet_jsonl_parity", tier: medium}
+  - {target: "cqlite-cli::issue_1490_parquet_preconditions", tier: medium}
+  - {target: "cqlite-cli::issue_1490_parquet_timestamp_spelling", tier: medium}
+  - {target: "cqlite-cli::issue_1491_json_csv_golden_parity", tier: medium}
+  - {target: "cqlite-cli::issue_1506_progress_hygiene", tier: medium}
+  - {target: "cqlite-cli::issue_1581_query_stream_memory", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::issue_1581_query_stream_parity", tier: medium}
+  - {target: "cqlite-cli::issue_1695_cli_query_timeout_wiring", tier: medium}
+  - {target: "cqlite-cli::issue_1696_removed_config_keys", tier: small}
+  - {target: "cqlite-cli::issue_1702_cli_otel_feature_off_warning", tier: medium}
+  - {target: "cqlite-cli::issue_1717_read_sstable_value_formatter_parity", tier: medium}
+  - {target: "cqlite-cli::issue_3612_cli_multicell_tuple_map_key", tier: medium}
+  - {target: "cqlite-cli::issue_3629_cli_udt_json_namespace", tier: medium}
+  - {target: "cqlite-cli::issue_3644_json_decimal_unquoted", tier: medium}
+  - {target: "cqlite-cli::issue_3777_json_float_spelling", tier: small}
+  - {target: "cqlite-cli::issue_4193_explain_resolution", tier: medium}
+  - {target: "cqlite-cli::issue_4195_verify_audit_cli", tier: medium}
+  - {target: "cqlite-cli::issue_4196_salvage_publication_barrier", tier: medium}
+  - {target: "cqlite-cli::issue_4196_salvage_table_validation", tier: medium}
+  - {target: "cqlite-cli::issue_4196_salvage_write_guard", tier: medium}
+  - {target: "cqlite-cli::issue_4222_raw_sstable_view_cli_test", tier: medium}
+  - {target: "cqlite-cli::issue_4237_vortex_parquet_differential", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::issue_4237_vortex_type_coverage", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::issue_4379_default_features_write_verbs", tier: medium}
+  - {target: "cqlite-cli::issue_4498_crash_consistency", tier: large}  # long-running: fault-at-every-boundary, 2 tests ~39s each
+  - {target: "cqlite-cli::issue_4498_non_linux_notice", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::issue_4498_open_trunc_probes", tier: medium}
+  - {target: "cqlite-cli::issue_4529_atomic_publish", tier: medium}
+  - {target: "cqlite-cli::issue_4612_compaction_inputs", tier: small}
+  - {target: "cqlite-cli::issue_4612_statistics_fail_closed", tier: medium}
+  - {target: "cqlite-cli::issue_4626_compact_generations", tier: medium}
+  - {target: "cqlite-cli::issue_4626_forensics_generations", tier: medium}
+  - {target: "cqlite-cli::issue_4626_rebuild_salvage_generations", tier: medium}
+  - {target: "cqlite-cli::issue_4627_frozen_tuple_cassandra_golden", tier: medium}
+  - {target: "cqlite-cli::issue_4628_explain_cross_generation", tier: medium}
+  - {target: "cqlite-cli::issue_4666_reclaim_after_publish", tier: medium}
+  - {target: "cqlite-cli::one_shot_e2e_tests", tier: medium}
+  - {target: "cqlite-cli::one_shot_integration_test", tier: medium}
+  - {target: "cqlite-cli::one_shot_real_data_integration_tests", tier: medium}
+  - {target: "cqlite-cli::output_determinism_regression_tests", tier: small}
+  - {target: "cqlite-cli::output_format_tests", tier: small}
+  - {target: "cqlite-cli::parquet_dataset_roundtrip_tests", tier: medium}
+  - {target: "cqlite-cli::parquet_golden_tests", tier: medium}
+  - {target: "cqlite-cli::parquet_writer_tests", tier: small}
+  - {target: "cqlite-cli::read_commitlog_cli_tests", tier: medium}
+  - {target: "cqlite-cli::read_sstable_stdout_tests", tier: medium}
+  - {target: "cqlite-cli::rebuild_cli_tests", tier: medium}
+  - {target: "cqlite-cli::repl_integration_tests", tier: small}
+  - {target: "cqlite-cli::repl_real_data_tests", tier: medium}
+  - {target: "cqlite-cli::salvage_cli_tests", tier: medium}
+  - {target: "cqlite-cli::select_fallback_tests", tier: medium}
+  - {target: "cqlite-cli::sweep_cli_tests", tier: medium}
+  - {target: "cqlite-cli::table_formatter_integration", tier: small}
+  - {target: "cqlite-cli::table_snapshot_tests", tier: medium}
+  - {target: "cqlite-cli::test_helpers", tier: medium}
+  - {target: "cqlite-cli::test_runner", tier: medium}
+  - {target: "cqlite-cli::unit_tests", tier: medium}
+  - {target: "cqlite-cli::unsupported_query_tests", tier: small}
+  - {target: "cqlite-cli::verify_location_cli_tests", tier: medium}
+  - {target: "cqlite-cli::write_readback_content_tests", tier: medium}
+  # --- cqlite-core ---
+  - {target: "cqlite-core", tier: small}  # split S:4212 M:204 L:1; per-module split is phase 2.7
+  - {target: "cqlite-core::P0_4_modern_format_rejection_tests", tier: medium}
+  - {target: "cqlite-core::bench_ledger", tier: medium}
+  - {target: "cqlite-core::chunk_decode_single_plane", tier: medium}
+  - {target: "cqlite-core::collection_sstable_integration_test", tier: medium}
+  - {target: "cqlite-core::commitlog_reader_parity", tier: medium}
+  - {target: "cqlite-core::commitlog_streaming_memory", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::compact_command", tier: small}
+  - {target: "cqlite-core::compaction_integration", tier: small}
+  - {target: "cqlite-core::compile_time_heuristic_enforcement", tier: small}
+  - {target: "cqlite-core::compression_roundtrip_test", tier: small}
+  - {target: "cqlite-core::config_knob_behavior_guard", tier: small}
+  - {target: "cqlite-core::contract_stability_tests", tier: small}
+  - {target: "cqlite-core::correctness_signals_2163", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::correctness_signals_2163_verify", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::counter_type_integration_test", tier: medium}
+  - {target: "cqlite-core::crc32_header_checksum_test", tier: medium}
+  - {target: "cqlite-core::database_interface_tests", tier: medium}
+  - {target: "cqlite-core::dead_cache_delete_tests", tier: medium}
+  - {target: "cqlite-core::debug_schema_extraction", tier: medium}
+  - {target: "cqlite-core::decompressed_chunk_cache_tests", tier: medium}
+  - {target: "cqlite-core::docker_probe_timeout", tier: medium}
+  - {target: "cqlite-core::documentation_examples_validation_test", tier: medium}
+  - {target: "cqlite-core::enhanced_index_operation_tests", tier: small}
+  - {target: "cqlite-core::execution_path_parity_tests", tier: medium}
+  - {target: "cqlite-core::fixture_dir_sha256_crosslang", tier: medium}
+  - {target: "cqlite-core::generation_discovery", tier: medium}
+  - {target: "cqlite-core::generation_txn", tier: medium}
+  - {target: "cqlite-core::index_db_offset_calculation_tests", tier: medium}
+  - {target: "cqlite-core::index_db_parsing_regression_tests", tier: medium}
+  - {target: "cqlite-core::index_reader_memory_optimization_tests", tier: small}
+  - {target: "cqlite-core::index_size_zero_integration_test", tier: medium}
+  - {target: "cqlite-core::index_summary_correlation_test", tier: medium}
+  - {target: "cqlite-core::issue_1000_verifier", tier: medium}
+  - {target: "cqlite-core::issue_1001_reject_unknown_compression", tier: medium}
+  - {target: "cqlite-core::issue_1003_schema_evolution_header_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1004_primitive_codec_vectors", tier: medium}
+  - {target: "cqlite-core::issue_1005_collection_serializer_vectors", tier: medium}
+  - {target: "cqlite-core::issue_1006_null_empty_boundary_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1007_complex_type_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1008_counter_final_value_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1009_canonical_jsonl_comparator", tier: medium}
+  - {target: "cqlite-core::issue_1010_deletion_markers_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1011_ttl_local_deletion_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1012_skipped_sstable_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1013_rt_index_block_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1014_resurrection_safety_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1015_dropped_static_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1017_live_cell_compaction_byte_parity", tier: medium}
+  - {target: "cqlite-core::issue_1019_static_dropped_collection_compaction_parity", tier: medium}
+  - {target: "cqlite-core::issue_1020_udt_frozen_compaction_byte_parity", tier: medium}
+  - {target: "cqlite-core::issue_1021_repaired_metadata_compaction_parity", tier: medium}
+  - {target: "cqlite-core::issue_1027_parity_failure_bundle", tier: medium}
+  - {target: "cqlite-core::issue_1027_parity_failure_bundle_e2e", tier: medium}
+  - {target: "cqlite-core::issue_1073_statistics_max_ldt_tombstone_histogram_parity", tier: medium}
+  - {target: "cqlite-core::issue_1074_static_write_parity", tier: small}
+  - {target: "cqlite-core::issue_1082_deflate_zlib", tier: medium}
+  - {target: "cqlite-core::issue_1085_tombstones_full_scan_parity", tier: medium}
+  - {target: "cqlite-core::issue_1103_bti_identity", tier: medium}
+  - {target: "cqlite-core::issue_1104_compaction_incompressible_chunks", tier: medium}
+  - {target: "cqlite-core::issue_1143_mmap_prefetch_tail_guard", tier: medium}
+  - {target: "cqlite-core::issue_1143_scan_offload_thread", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1143_windowed_scan_straddle_parity", tier: medium}
+  - {target: "cqlite-core::issue_1184_big_promoted_read_seek", tier: medium}
+  - {target: "cqlite-core::issue_1186_promoted_index_clustering_prefix_parity", tier: small}
+  - {target: "cqlite-core::issue_1186_promoted_index_marker_bound_kind_parity", tier: small}
+  - {target: "cqlite-core::issue_1190_write_load_byte_parity", tier: medium}
+  - {target: "cqlite-core::issue_1197_crc_db_uncompressed_parity", tier: medium}
+  - {target: "cqlite-core::issue_1234_frozen_udt_compaction_dataloss", tier: small}
+  - {target: "cqlite-core::issue_1240_nested_frozen_collection_udt_parity", tier: medium}
+  - {target: "cqlite-core::issue_1283_integrity_single_source", tier: medium}
+  - {target: "cqlite-core::issue_1284_big_single_partition_seek", tier: medium}
+  - {target: "cqlite-core::issue_1293_compressed_big_reverse_seek", tier: small}
+  - {target: "cqlite-core::issue_1295_signed_collection_order_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1325_nb_rowstatistics_counts", tier: medium}
+  - {target: "cqlite-core::issue_1327_writer_estimated_histogram", tier: small}
+  - {target: "cqlite-core::issue_1333_scan_scratch_reuse", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1340_frozen_inner_udt_query_surface", tier: medium}
+  - {target: "cqlite-core::issue_1382_compaction_ttl_expiry", tier: medium}
+  - {target: "cqlite-core::issue_1383_rt_boundary_synthesis", tier: medium}
+  - {target: "cqlite-core::issue_1384_partial_compaction_zombie", tier: small}
+  - {target: "cqlite-core::issue_1385_gc_grace_boundary", tier: small}
+  - {target: "cqlite-core::issue_1386_wrapped_negative_ldt", tier: small}
+  - {target: "cqlite-core::issue_1387_tombstone_ttl_compaction_byte_parity", tier: medium}
+  - {target: "cqlite-core::issue_1388_fully_expired_drop", tier: small}
+  - {target: "cqlite-core::issue_1394_wal_double_replay_idempotence", tier: small}
+  - {target: "cqlite-core::issue_1396_uncompressed_crc_verify", tier: medium}
+  - {target: "cqlite-core::issue_1397_corrupt_query_surface", tier: medium}
+  - {target: "cqlite-core::issue_1404_memtable_invariants", tier: small}  # rand/proptest flag only; seed policy is task 1.5
+  - {target: "cqlite-core::issue_1406_compression_write_guard", tier: small}
+  - {target: "cqlite-core::issue_1494_converter_alloc_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1495_arrow_accessor_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1535_writetime_ttl_tombstones", tier: small}
+  - {target: "cqlite-core::issue_1538_ttl_cell_ldt_parity", tier: small}
+  - {target: "cqlite-core::issue_154_test", tier: medium}
+  - {target: "cqlite-core::issue_1562_perf_gate_access_path", tier: medium}
+  - {target: "cqlite-core::issue_1562_perf_gate_fixture", tier: medium}
+  - {target: "cqlite-core::issue_1566_read_work_counters", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1570_key_offset_cache", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1572_big_get_chunk_seek", tier: medium}
+  - {target: "cqlite-core::issue_1573_readat_positional", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1574_bti_single_walk", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1575_candidate_key_hash_hoist", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1576_range_short_circuit", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1577_bti_scan_stream_prefix_parity", tier: medium}
+  - {target: "cqlite-core::issue_1577_capped_fallback_branches", tier: small}
+  - {target: "cqlite-core::issue_1577_limit_decode_stop", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1577_limit_pushdown", tier: medium}
+  - {target: "cqlite-core::issue_1578_aggregate_o1_memory", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1578_limit_exempts_max_results", tier: small}
+  - {target: "cqlite-core::issue_1578_scan_stream_stitch_table_id_regression", tier: medium}
+  - {target: "cqlite-core::issue_1578_streaming_aggregate_multigen_parity", tier: small}
+  - {target: "cqlite-core::issue_1578_streaming_aggregate_parity", tier: small}
+  - {target: "cqlite-core::issue_1579_streaming_multigen_memory", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1579_streaming_multigen_order", tier: small}
+  - {target: "cqlite-core::issue_1580_scan_token_order_oracle", tier: medium}
+  - {target: "cqlite-core::issue_1581_streaming_channel_error_propagation", tier: medium}
+  - {target: "cqlite-core::issue_1582_byte_bounded_result_budget", tier: small}
+  - {target: "cqlite-core::issue_1585_read_op_per_chunk", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1587_bare_column_output_parity", tier: medium}
+  - {target: "cqlite-core::issue_1587_group_by_execute_parity", tier: medium}
+  - {target: "cqlite-core::issue_1589_window_drain_bytes", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1592_stream_channel_batch", tier: medium}
+  - {target: "cqlite-core::issue_1593_io_offload_thread", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1593_mmap_scan_parity", tier: medium}
+  - {target: "cqlite-core::issue_1594_scan_admission_bound", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1597_compression_info_one_parse", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1599_locate_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1618_parser_work_counters", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1630_blob_no_heuristics", tier: small}  # rand/proptest flag only; seed policy is task 1.5
+  - {target: "cqlite-core::issue_1642_positional_row_emit", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1643_arc_row_identity", tier: medium}
+  - {target: "cqlite-core::issue_1644_window_borrow_probe", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1647_rows_floor_walk", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1650_bti_child_lookup", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1651_same_engine_overload", tier: small}
+  - {target: "cqlite-core::issue_1663_incremental_checksums", tier: small}
+  - {target: "cqlite-core::issue_1667_budget_honesty", tier: small}
+  - {target: "cqlite-core::issue_1668_maintenance_rt_boundary", tier: small}
+  - {target: "cqlite-core::issue_1676_statistics_clone_alloc", tier: small}
+  - {target: "cqlite-core::issue_1679_bti_trie_alloc_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1694_data_safe_logging", tier: medium}
+  - {target: "cqlite-core::issue_1695_query_timeout", tier: medium}
+  - {target: "cqlite-core::issue_1696_direct_io_fraction_validation", tier: small}
+  - {target: "cqlite-core::issue_1697_config_single_source", tier: small}
+  - {target: "cqlite-core::issue_1702_observability_off_warning", tier: small}
+  - {target: "cqlite-core::issue_1703_select_info_level", tier: medium}
+  - {target: "cqlite-core::issue_1703_write_span_levels", tier: small}
+  - {target: "cqlite-core::issue_1704_scan_path_error_counts", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1707_read_phase_timings", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1714_mod_reachability", tier: small}
+  - {target: "cqlite-core::issue_1723_set_int_scalar_decode", tier: small}
+  - {target: "cqlite-core::issue_1741_singlegen_tombstone_ttl_shadow", tier: medium}
+  - {target: "cqlite-core::issue_1743_row_ttl_expiring_cell", tier: small}
+  - {target: "cqlite-core::issue_1749_sstable_freshness_refresh", tier: small}
+  - {target: "cqlite-core::issue_1750_simple_id_lookup_columns", tier: medium}
+  - {target: "cqlite-core::issue_1763_aggregate_metadata_alias", tier: medium}
+  - {target: "cqlite-core::issue_1773_compressed_offset_crc", tier: medium}
+  - {target: "cqlite-core::issue_1849_multigen_tombstone_ttl_shadow", tier: small}
+  - {target: "cqlite-core::issue_1869_big_clustering_slice_readat", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1870_float_clustering_total_order", tier: small}
+  - {target: "cqlite-core::issue_1871_aggregate_arg_projection", tier: medium}
+  - {target: "cqlite-core::issue_1872_aggregate_to_json_values", tier: medium}
+  - {target: "cqlite-core::issue_1940_decode_off_async_worker", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1940_scan_window_no_metadata_oom", tier: medium}
+  - {target: "cqlite-core::issue_1940_scan_window_substrate_allocs", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_1952_aggregate_arg_projection", tier: medium}
+  - {target: "cqlite-core::issue_1968_bti_open_lower_bound", tier: medium}
+  - {target: "cqlite-core::issue_1968_cqlite_written_bti_implicit_first", tier: small}
+  - {target: "cqlite-core::issue_2035_collection_roundtrip", tier: small}
+  - {target: "cqlite-core::issue_2038_collection_ttl_expiring_cell", tier: small}
+  - {target: "cqlite-core::issue_2058_bti_local_successor_walk", tier: medium}
+  - {target: "cqlite-core::issue_2059_global_key_cache", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2063_eager_merge_admission_bound", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2069_global_aggregate_empty_table", tier: small}
+  - {target: "cqlite-core::issue_2074_group_by_float_comparator_parity", tier: small}
+  - {target: "cqlite-core::issue_2075_row_assembly_alloc_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2096_seeking_point_merge_parity", tier: small}
+  - {target: "cqlite-core::issue_2148_statistics_toc_single_walk", tier: small}
+  - {target: "cqlite-core::issue_2202_sum_avg_result_type", tier: medium}
+  - {target: "cqlite-core::issue_2225_empty_trailing_chunk", tier: medium}
+  - {target: "cqlite-core::issue_222_select_integration_test", tier: medium}
+  - {target: "cqlite-core::issue_223_query_output_integration_test", tier: medium}
+  - {target: "cqlite-core::issue_2295_snapshot_component_completeness", tier: medium}
+  - {target: "cqlite-core::issue_2302_written_index_resolve", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2316_merge_thread_budget", tier: small}
+  - {target: "cqlite-core::issue_2316_producer_gauge", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2356_rebind_lazy_index", tier: medium}
+  - {target: "cqlite-core::issue_2370_concurrent_merge_thread_budget", tier: small}
+  - {target: "cqlite-core::issue_2372_bti_compaction_read", tier: medium}
+  - {target: "cqlite-core::issue_237_row_size_offset_regression_test", tier: medium}
+  - {target: "cqlite-core::issue_2385_index_build_growth", tier: small}
+  - {target: "cqlite-core::issue_2385_index_single_parse", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2412_interval_parse_counter", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2412_lazy_big_open", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2412_point_interval", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2412_wraparound_scan", tier: small}
+  - {target: "cqlite-core::issue_2419_egress_depth_gauge", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2419_reconcile_residual_teardown", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2436_large_cell_row_loss", tier: small}
+  - {target: "cqlite-core::issue_256_bti_index_fallback_test", tier: medium}
+  - {target: "cqlite-core::issue_2765_active_merges_gauge", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_2820_merge_fanin_batch", tier: small}
+  - {target: "cqlite-core::issue_2827_partition_access_bytes", tier: medium}
+  - {target: "cqlite-core::issue_2827_partition_access_histogram", tier: small}
+  - {target: "cqlite-core::issue_2877_scan_chunk_coalescing", tier: small}
+  - {target: "cqlite-core::issue_3002_bti_rows_root_base", tier: medium}
+  - {target: "cqlite-core::issue_3002_multipage_rows_root", tier: small}
+  - {target: "cqlite-core::issue_3032_multiclustering_clustering_slice_select", tier: medium}
+  - {target: "cqlite-core::issue_3032_multiclustering_rows_trie_shape", tier: medium}
+  - {target: "cqlite-core::issue_3094_multigen_partition_deleted_row_not_resurrected", tier: small}
+  - {target: "cqlite-core::issue_3094_partition_deleted_row_not_resurrected", tier: small}
+  - {target: "cqlite-core::issue_3109_bti_batched_scan_shadowing", tier: medium}
+  - {target: "cqlite-core::issue_3121_static_row_tombstone_no_phantom", tier: medium}
+  - {target: "cqlite-core::issue_3148_fixture_roots_contract", tier: medium}
+  - {target: "cqlite-core::issue_3220_datasets_root_resolution", tier: medium}
+  - {target: "cqlite-core::issue_3234_cqlite_written_bti_drift_control", tier: medium}
+  - {target: "cqlite-core::issue_3358_bti_query_token_bound", tier: medium}
+  - {target: "cqlite-core::issue_3493_descriptor_predicate_differential", tier: medium}
+  - {target: "cqlite-core::issue_3514_psi_report_contract", tier: small}
+  - {target: "cqlite-core::issue_3612_cell_path_key_error_surface", tier: medium}
+  - {target: "cqlite-core::issue_3612_multicell_map_composite_key", tier: medium}
+  - {target: "cqlite-core::issue_3629_core_tojson_udt_namespace", tier: medium}
+  - {target: "cqlite-core::issue_3631_structured_values_not_blobs", tier: medium}
+  - {target: "cqlite-core::issue_3634_derived_wraparound", tier: small}
+  - {target: "cqlite-core::issue_3644_decimal_zero_negative_scale", tier: small}
+  - {target: "cqlite-core::issue_3721_bti_point_read_absence", tier: medium}
+  - {target: "cqlite-core::issue_3721_column_decode_error_surface", tier: medium}
+  - {target: "cqlite-core::issue_3721_delta_scan_column_decode_variant", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_3721_range_marker_refusal_surface", tier: medium}
+  - {target: "cqlite-core::issue_3722_udt_field_type_fidelity", tier: medium}
+  - {target: "cqlite-core::issue_3747_empty_map_key", tier: medium}
+  - {target: "cqlite-core::issue_3782_corrupt_row_refusal", tier: medium}
+  - {target: "cqlite-core::issue_3790_collection_order_cassandra_golden", tier: medium}
+  - {target: "cqlite-core::issue_3790_inet_time_value_ordering", tier: small}
+  - {target: "cqlite-core::issue_3790_merged_read_time_order", tier: small}
+  - {target: "cqlite-core::issue_3805_empty_fixedwidth_map_key", tier: medium}
+  - {target: "cqlite-core::issue_3805_empty_value_sentinel", tier: small}
+  - {target: "cqlite-core::issue_3809_column_decode_row_bound", tier: medium}
+  - {target: "cqlite-core::issue_3809_tombstone_clustering_identity", tier: medium}
+  - {target: "cqlite-core::issue_3853_scan_lifetime_advice", tier: small}
+  - {target: "cqlite-core::issue_3890_point_read_column_parity_sweep", tier: medium}
+  - {target: "cqlite-core::issue_3928_corrupt_header_refusal", tier: medium}
+  - {target: "cqlite-core::issue_3928_truncated_header_refusal", tier: medium}
+  - {target: "cqlite-core::issue_3935_collection_time_byte_order", tier: small}
+  - {target: "cqlite-core::issue_3935_time_clustering_row_order", tier: small}
+  - {target: "cqlite-core::issue_4106_empty_fixedwidth_set_member", tier: medium}
+  - {target: "cqlite-core::issue_4114_vector_float_cassandra_golden", tier: medium}
+  - {target: "cqlite-core::issue_4114_vector_in_udt_and_collection", tier: medium}
+  - {target: "cqlite-core::issue_4114_vector_type_string_has_no_type_id", tier: small}
+  - {target: "cqlite-core::issue_4158_frozen_wrapper_cassandra_oracle", tier: medium}
+  - {target: "cqlite-core::issue_4159_unreadable_scan_is_err", tier: medium}
+  - {target: "cqlite-core::issue_4193_explain_vs_select", tier: medium}
+  - {target: "cqlite-core::issue_4193_review_fixes", tier: medium}
+  - {target: "cqlite-core::issue_4193_tie_rules", tier: medium}
+  - {target: "cqlite-core::issue_4193_trace_sink_zero_cost", tier: small}
+  - {target: "cqlite-core::issue_4193_traced_equals_untraced", tier: medium}
+  - {target: "cqlite-core::issue_4193_udt_registry", tier: medium}
+  - {target: "cqlite-core::issue_4193_verdict_fixtures", tier: medium}
+  - {target: "cqlite-core::issue_4194_bti_corroboration", tier: medium}
+  - {target: "cqlite-core::issue_4194_verify_location", tier: medium}
+  - {target: "cqlite-core::issue_4195_audit_pass_per_case", tier: medium}
+  - {target: "cqlite-core::issue_4195_component_audit", tier: medium}
+  - {target: "cqlite-core::issue_4196_round16_chunk_size_ceiling", tier: medium}
+  - {target: "cqlite-core::issue_4196_salvage_corruption_corpus", tier: medium}
+  - {target: "cqlite-core::issue_4196_salvage_effective_schema", tier: medium}
+  - {target: "cqlite-core::issue_4196_salvage_healthy_parity", tier: medium}
+  - {target: "cqlite-core::issue_4196_salvage_oom_bounds", tier: medium}
+  - {target: "cqlite-core::issue_4196_salvage_output_input_contracts", tier: medium}
+  - {target: "cqlite-core::issue_4196_salvage_partition_atomicity", tier: medium}
+  - {target: "cqlite-core::issue_4196_salvage_round15_bounds", tier: medium}
+  - {target: "cqlite-core::issue_4197_rebuild_baseline_provenance", tier: small}
+  - {target: "cqlite-core::issue_4197_rebuild_bti_scope", tier: medium}
+  - {target: "cqlite-core::issue_4197_rebuild_byte_parity", tier: medium}
+  - {target: "cqlite-core::issue_4197_rebuild_index_parity", tier: medium}
+  - {target: "cqlite-core::issue_4197_rebuild_memory_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_4197_rebuild_refusal", tier: medium}
+  - {target: "cqlite-core::issue_4197_rebuild_statistics_recompute", tier: medium}
+  - {target: "cqlite-core::issue_4197_rebuild_summary_classification", tier: medium}
+  - {target: "cqlite-core::issue_4201_diff_memory_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_4201_diff_resurrection", tier: medium}
+  - {target: "cqlite-core::issue_4201_diff_symmetry", tier: medium}
+  - {target: "cqlite-core::issue_4204_diagnose_cheap_tier", tier: medium}
+  - {target: "cqlite-core::issue_4204_diagnose_deep_memory_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_4204_diagnose_deep_scan", tier: medium}
+  - {target: "cqlite-core::issue_4204_diagnose_major_compaction_oracle", tier: medium}
+  - {target: "cqlite-core::issue_4204_diagnose_provenance", tier: medium}
+  - {target: "cqlite-core::issue_4204_diagnose_review_fixes", tier: medium}
+  - {target: "cqlite-core::issue_4204_diagnose_token_overlap", tier: medium}
+  - {target: "cqlite-core::issue_4205_commitlog_writetime", tier: medium}
+  - {target: "cqlite-core::issue_4205_find_corpus", tier: medium}
+  - {target: "cqlite-core::issue_4222_raw_view_bti_point_read_test", tier: medium}
+  - {target: "cqlite-core::issue_4222_raw_view_correlation_test", tier: medium}
+  - {target: "cqlite-core::issue_4222_raw_view_deltas_metadata_parity_test", tier: medium}
+  - {target: "cqlite-core::issue_4222_raw_view_full_scan_budget_test", tier: medium}
+  - {target: "cqlite-core::issue_4222_raw_view_partial_in_lowering_test", tier: medium}
+  - {target: "cqlite-core::issue_4222_raw_view_point_read_test", tier: medium}
+  - {target: "cqlite-core::issue_4222_raw_view_type_classification_test", tier: medium}
+  - {target: "cqlite-core::issue_4222_raw_view_uncompressed_failclosed_test", tier: medium}
+  - {target: "cqlite-core::issue_4237_timeuuid_column_metadata", tier: medium}
+  - {target: "cqlite-core::issue_4237_varint_type_parse", tier: small}
+  - {target: "cqlite-core::issue_4246_static_carrier_deletion_phantom", tier: small}
+  - {target: "cqlite-core::issue_4246_writer_stats_shadow_regression", tier: small}
+  - {target: "cqlite-core::issue_4279_clustering_decoded_by_schema", tier: medium}
+  - {target: "cqlite-core::issue_4309_raw_view_census_selftest", tier: medium}
+  - {target: "cqlite-core::issue_4309_raw_view_oracle_selftest", tier: medium}
+  - {target: "cqlite-core::issue_4309_raw_view_parity_sweep_deltas_test", tier: medium}
+  - {target: "cqlite-core::issue_4309_raw_view_parity_sweep_formats_test", tier: medium}
+  - {target: "cqlite-core::issue_4309_raw_view_parity_sweep_tomb_test", tier: medium}
+  - {target: "cqlite-core::issue_4360_varint_column_oracle", tier: medium}
+  - {target: "cqlite-core::issue_4482_oracle_output_independence", tier: medium}
+  - {target: "cqlite-core::issue_4497_byte_comparable_order", tier: small}  # rand/proptest flag only; seed policy is task 1.5
+  - {target: "cqlite-core::issue_4501_partition_start_helper", tier: medium}
+  - {target: "cqlite-core::issue_4524_compaction_split", tier: medium}
+  - {target: "cqlite-core::issue_4524_null_only_row", tier: medium}
+  - {target: "cqlite-core::issue_4524_rowdel_liveness", tier: medium}
+  - {target: "cqlite-core::issue_4524_static_cell_visibility", tier: medium}
+  - {target: "cqlite-core::issue_4530_equal_ts_ties_fixture", tier: medium}
+  - {target: "cqlite-core::issue_4531_clustering_key_order", tier: medium}
+  - {target: "cqlite-core::issue_4531_separator_bytes", tier: medium}
+  - {target: "cqlite-core::issue_4531_uuid_clustering_slice", tier: medium}
+  - {target: "cqlite-core::issue_4531_uuid_comparable_order", tier: small}  # rand/proptest flag only; seed policy is task 1.5
+  - {target: "cqlite-core::issue_4543_percell_cross_gen", tier: medium}
+  - {target: "cqlite-core::issue_4545_clustering_column_survives_row_deletion", tier: medium}
+  - {target: "cqlite-core::issue_4572_empty_filter_db", tier: medium}
+  - {target: "cqlite-core::issue_4573_summary_entries_size", tier: medium}
+  - {target: "cqlite-core::issue_4581_compaction_marker_rows", tier: medium}
+  - {target: "cqlite-core::issue_4581_marker_only_read_guard", tier: medium}
+  - {target: "cqlite-core::issue_4612_statistics_fail_closed", tier: medium}
+  - {target: "cqlite-core::issue_4626_forensics_core", tier: medium}
+  - {target: "cqlite-core::issue_4626_rebuild_generations", tier: medium}
+  - {target: "cqlite-core::issue_4626_stats_retention", tier: medium}
+  - {target: "cqlite-core::issue_4626_unresolved_inputs", tier: medium}
+  - {target: "cqlite-core::issue_4626_verify_generation", tier: medium}
+  - {target: "cqlite-core::issue_4626_write_engine_ids", tier: medium}
+  - {target: "cqlite-core::issue_4628_cross_generation_select", tier: medium}
+  - {target: "cqlite-core::issue_4629_ttl_tie_explain", tier: medium}
+  - {target: "cqlite-core::issue_4640_collection_assembly", tier: medium}
+  - {target: "cqlite-core::issue_4640_udt_collections", tier: medium}
+  - {target: "cqlite-core::issue_4645_single_generation_collections", tier: medium}
+  - {target: "cqlite-core::issue_548_uuid_where_tests", tier: medium}
+  - {target: "cqlite-core::issue_553_index_raw_key_lookup_tests", tier: medium}
+  - {target: "cqlite-core::issue_586_partition_key_reconstruction", tier: medium}
+  - {target: "cqlite-core::issue_587_compaction_async_bridge", tier: small}
+  - {target: "cqlite-core::issue_591_mmap_compaction_delete", tier: small}
+  - {target: "cqlite-core::issue_592_bounded_uncompressed_read", tier: medium}
+  - {target: "cqlite-core::issue_655_oa_read_gates", tier: medium}
+  - {target: "cqlite-core::issue_657_da_foundation", tier: medium}
+  - {target: "cqlite-core::issue_660_bti_end_to_end_read", tier: medium}
+  - {target: "cqlite-core::issue_672_range_tombstone_marker", tier: medium}
+  - {target: "cqlite-core::issue_680_keyspace_table_identity", tier: medium}
+  - {target: "cqlite-core::issue_693_writetime_threading", tier: medium}
+  - {target: "cqlite-core::issue_694_writetime_ttl_parity", tier: medium}
+  - {target: "cqlite-core::issue_702_static_bitmap_unit", tier: small}
+  - {target: "cqlite-core::issue_716_tombstone_cell_format", tier: small}
+  - {target: "cqlite-core::issue_717_row_tombstone_columns_subset", tier: small}
+  - {target: "cqlite-core::issue_755_bti_trie_point_lookup", tier: medium}
+  - {target: "cqlite-core::issue_758_static_columns_discovery", tier: medium}
+  - {target: "cqlite-core::issue_759_clustering_order_discovery", tier: medium}
+  - {target: "cqlite-core::issue_764_explicit_local_deletion_time", tier: small}
+  - {target: "cqlite-core::issue_766_bti_partitions_writer", tier: small}
+  - {target: "cqlite-core::issue_819_differential_compaction", tier: small}
+  - {target: "cqlite-core::issue_821_writer_byte_invariants", tier: medium}
+  - {target: "cqlite-core::issue_823_complex_column_merge", tier: small}
+  - {target: "cqlite-core::issue_824_column_subset_and_filter", tier: small}
+  - {target: "cqlite-core::issue_831_bti_reader_point_lookup", tier: medium}
+  - {target: "cqlite-core::issue_832_bti_traversal", tier: medium}
+  - {target: "cqlite-core::issue_847_dropped_column_filter", tier: small}
+  - {target: "cqlite-core::issue_848_tombstone_beats_expiring_roundtrip", tier: small}
+  - {target: "cqlite-core::issue_850_static_presence", tier: small}
+  - {target: "cqlite-core::issue_883_cross_generation_read_merge", tier: small}
+  - {target: "cqlite-core::issue_885_cross_generation_metadata_merge", tier: small}
+  - {target: "cqlite-core::issue_886_merge_entry_substrate", tier: small}
+  - {target: "cqlite-core::issue_899_per_element_survives_compaction", tier: medium}
+  - {target: "cqlite-core::issue_908_bti_canonical_write", tier: small}
+  - {target: "cqlite-core::issue_909_bti_reader_roundtrip", tier: small}
+  - {target: "cqlite-core::issue_911_bti_partition_deletion_stats", tier: large}  # live-Docker/Cassandra lane (docker_probe/docker-integration)
+  - {target: "cqlite-core::issue_911_bti_sstabledump_parity", tier: large}  # live-Docker/Cassandra lane (docker_probe/docker-integration)
+  - {target: "cqlite-core::issue_921_background_compaction_dropped_column_header", tier: small}
+  - {target: "cqlite-core::issue_921_purge_decision_consistency", tier: small}
+  - {target: "cqlite-core::issue_922_per_cell_dropped_purge", tier: small}
+  - {target: "cqlite-core::issue_933_range_tombstone_compaction", tier: small}
+  - {target: "cqlite-core::issue_947_reconcile_parity", tier: small}
+  - {target: "cqlite-core::issue_949_partition_lookup_parity", tier: medium}
+  - {target: "cqlite-core::issue_953_multichunk_cell_seek", tier: medium}
+  - {target: "cqlite-core::issue_953_multirow_seek_parity", tier: medium}
+  - {target: "cqlite-core::issue_953_seek_window_bound", tier: medium}
+  - {target: "cqlite-core::issue_953_within_sstable_seek", tier: medium}
+  - {target: "cqlite-core::issue_954_clustering_slice_seek", tier: medium}
+  - {target: "cqlite-core::issue_955_multi_partition_lookup_parity", tier: medium}
+  - {target: "cqlite-core::issue_955_multi_partition_lookup_work_bound", tier: small}
+  - {target: "cqlite-core::issue_956_uuid_literal_partition_lookup_parity", tier: medium}
+  - {target: "cqlite-core::issue_957_metadata_range_bound_parity", tier: small}
+  - {target: "cqlite-core::issue_957_streaming_materializing_parity", tier: small}
+  - {target: "cqlite-core::issue_957_streaming_range_bound_parity", tier: small}
+  - {target: "cqlite-core::issue_958_partition_lookup_work_bound", tier: small}
+  - {target: "cqlite-core::issue_960_access_path_signal", tier: medium}
+  - {target: "cqlite-core::issue_961_parameterized_partition_lookup_parity", tier: medium}
+  - {target: "cqlite-core::issue_962_metadata_partition_lookup_parity", tier: small}
+  - {target: "cqlite-core::issue_962_tombstones_honest_fallback", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::issue_990_data_db_row_framing_parity", tier: medium}
+  - {target: "cqlite-core::issue_991_static_clustering_parity", tier: medium}
+  - {target: "cqlite-core::issue_992_range_boundary_grammar", tier: medium}
+  - {target: "cqlite-core::issue_992_ttl_tombstone_parity", tier: medium}
+  - {target: "cqlite-core::issue_993_promoted_index_parity", tier: small}
+  - {target: "cqlite-core::issue_993_wide_partition_promoted_index_parity", tier: medium}
+  - {target: "cqlite-core::issue_997_compressioninfo_parity", tier: medium}
+  - {target: "cqlite-core::issue_998_inline_crc_trailers", tier: medium}
+  - {target: "cqlite-core::kit_dashboard_metric_drift", tier: small}
+  - {target: "cqlite-core::logging_facade_tracing", tier: small}
+  - {target: "cqlite-core::m1_memory_validation", tier: large}  # dhat/alloc/peak-memory budget
+  - {target: "cqlite-core::memory_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::nb_format_integration_test", tier: medium}
+  - {target: "cqlite-core::observability_correctness", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::observability_no_otel_default", tier: medium}
+  - {target: "cqlite-core::observability_read_metrics", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::parser_abstraction_tests", tier: medium}
+  - {target: "cqlite-core::parser_error_handling_tests", tier: small}
+  - {target: "cqlite-core::parser_factory_tests", tier: small}
+  - {target: "cqlite-core::parser_no_unwired_modules", tier: small}
+  - {target: "cqlite-core::parsing_improvements_test", tier: small}
+  - {target: "cqlite-core::point_vs_full_differential", tier: medium}
+  - {target: "cqlite-core::probe_3782", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::qualified_udt_schema_parse", tier: small}
+  - {target: "cqlite-core::query_correctness_tests", tier: medium}
+  - {target: "cqlite-core::query_semantics_oracle_parity", tier: medium}
+  - {target: "cqlite-core::read_path_forcing_e2e", tier: medium}
+  - {target: "cqlite-core::read_path_forcing_schemaless_1918", tier: medium}
+  - {target: "cqlite-core::reader_component_loading_tests", tier: medium}
+  - {target: "cqlite-core::reader_compression_tests", tier: medium}
+  - {target: "cqlite-core::reference_data_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::regression_guard_tests", tier: medium}
+  - {target: "cqlite-core::scan_delta_parity_test", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::schema_aggregator_integration_test", tier: medium}
+  - {target: "cqlite-core::schema_parser_property_tests", tier: small}
+  - {target: "cqlite-core::soak_resource_leak", tier: large}  # soak/leak harness
+  - {target: "cqlite-core::spec_driven_header_parsing_tests", tier: medium}
+  - {target: "cqlite-core::sstable_component_discovery_tests", tier: small}
+  - {target: "cqlite-core::sstable_component_final_tests", tier: small}
+  - {target: "cqlite-core::sstable_component_path_tests", tier: small}
+  - {target: "cqlite-core::sstable_discovery_comprehensive_tests", tier: medium}
+  - {target: "cqlite-core::sstable_discovery_negative_tests", tier: small}
+  - {target: "cqlite-core::sstable_discovery_unit_tests", tier: small}
+  - {target: "cqlite-core::sstable_header_parsing_basic_tests", tier: medium}
+  - {target: "cqlite-core::sstable_parity_compression_info_db_strict_test", tier: medium}
+  - {target: "cqlite-core::sstable_parity_compression_info_test", tier: medium}
+  - {target: "cqlite-core::sstable_parity_corruption_verify", tier: medium}
+  - {target: "cqlite-core::sstable_parity_filter_bitflip_test", tier: medium}
+  - {target: "cqlite-core::sstable_parity_filter_db_test", tier: medium}
+  - {target: "cqlite-core::sstable_parity_index_db_test", tier: medium}
+  - {target: "cqlite-core::sstable_parity_integration_test", tier: medium}
+  - {target: "cqlite-core::sstable_parity_repaired_metadata_test", tier: medium}
+  - {target: "cqlite-core::sstable_parity_statistics_db_strict_test", tier: medium}
+  - {target: "cqlite-core::sstable_parity_toc_component_test", tier: medium}
+  - {target: "cqlite-core::sstable_parity_verify_order_ldt", tier: medium}
+  - {target: "cqlite-core::sstable_performance_regression_tests", tier: small}
+  - {target: "cqlite-core::sstable_zstd_dictionary_reject_test", tier: medium}
+  - {target: "cqlite-core::sstabledump_parity_data", tier: medium}
+  - {target: "cqlite-core::sstabledump_parity_index", tier: medium}
+  - {target: "cqlite-core::sstabledump_parity_statistics", tier: medium}
+  - {target: "cqlite-core::sstabledump_parity_summary", tier: medium}
+  - {target: "cqlite-core::sstableloader_integration", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::static_composite_roundtrip_test", tier: small}
+  - {target: "cqlite-core::statistics_corrupt_hardfail_test", tier: medium}
+  - {target: "cqlite-core::statistics_db_real_file_test", tier: medium}
+  - {target: "cqlite-core::statistics_parser_no_heuristics_tests", tier: medium}
+  - {target: "cqlite-core::stats_writer_roundtrip", tier: small}
+  - {target: "cqlite-core::stcs_bucket_selection_parity", tier: medium}
+  - {target: "cqlite-core::tail_latency_harness", tier: large}  # timing/tail-latency harness (nextest timing group, retries)
+  - {target: "cqlite-core::test_issue_1046_scan_alloc_scaling", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::test_issue_1625_estimator_worklist_bound", tier: small}
+  - {target: "cqlite-core::test_issue_1649_bti_dfs_zero_clone", tier: medium}
+  - {target: "cqlite-core::test_issue_1660_write_path_allocs", tier: large}  # dhat/alloc/peak-memory budget
+  - {target: "cqlite-core::test_issue_1661_wal_replay_streaming_memory", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::test_issue_1672_serialize_value_into_allocs", tier: small}
+  - {target: "cqlite-core::test_issue_1673_row_scratch_allocs", tier: small}
+  - {target: "cqlite-core::test_issue_1683_summary_last_key_allocs", tier: small}
+  - {target: "cqlite-core::test_issue_188_select_limit_query", tier: small}
+  - {target: "cqlite-core::test_issue_192_uuid_display", tier: medium}
+  - {target: "cqlite-core::test_issue_2299_stream_readback", tier: small}
+  - {target: "cqlite-core::test_issue_2299_uncompressed_stream_memory", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::test_issue_581_streaming_limit", tier: medium}
+  - {target: "cqlite-core::test_issue_757_per_partition_limit", tier: medium}
+  - {target: "cqlite-core::test_issue_790_streaming_memory", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::test_issue_790_streaming_parity", tier: medium}
+  - {target: "cqlite-core::test_issue_827_merge_streaming_memory", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::test_issue_827_streaming_parity", tier: small}
+  - {target: "cqlite-core::toc_digest_integration_test", tier: medium}
+  - {target: "cqlite-core::type_invariant_tests", tier: medium}
+  - {target: "cqlite-core::v5_compressed_legacy_integration_test", tier: medium}
+  - {target: "cqlite-core::v5_compressed_legacy_parity_test", tier: medium}
+  - {target: "cqlite-core::v5_compressed_legacy_row_count_parity", tier: medium}
+  - {target: "cqlite-core::wal_replay_corruption", tier: small}
+  - {target: "cqlite-core::write_collection_nulls", tier: small}
+  - {target: "cqlite-core::write_concurrent", tier: small}
+  - {target: "cqlite-core::write_engine_integration_test", tier: small}
+  - {target: "cqlite-core::write_error_injection", tier: small}
+  - {target: "cqlite-core::write_integration", tier: small}
+  - {target: "cqlite-core::write_large_data", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-core::write_read_roundtrip", tier: medium}
+  - {target: "cqlite-core::write_schema_evolution", tier: small}
+  # --- cqlite-examples ---
+  - {target: "cqlite-examples", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-examples::bin/select_demo", tier: medium}  # split S:0 M:1 L:0; per-module split is phase 2.7
+  # --- cqlite-ffi-common ---
+  - {target: "cqlite-ffi-common", tier: medium}  # split S:27 M:28 L:0; per-module split is phase 2.7
+  - {target: "cqlite-ffi-common::dependency_boundary", tier: medium}
+  - {target: "cqlite-ffi-common::error_contract_table", tier: small}
+  # --- cqlite-flight ---
+  - {target: "cqlite-flight", tier: small}  # split S:422 M:1 L:0; per-module split is phase 2.7
+  - {target: "cqlite-flight::bin/cqlite-flight", tier: small}  # split S:3 M:0 L:0; per-module split is phase 2.7
+  - {target: "cqlite-flight::bin/df_spike_bench", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::bti_do_get_transport_test", tier: medium}
+  - {target: "cqlite-flight::collection_collapse_parity_test", tier: medium}
+  - {target: "cqlite-flight::compressed_do_get_transport_test", tier: medium}
+  - {target: "cqlite-flight::do_get_abort_event_test", tier: small}
+  - {target: "cqlite-flight::do_get_abort_reason_test", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::do_get_transport_test", tier: medium}
+  - {target: "cqlite-flight::issue_1494_producer_mem_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_2059_do_get_key_cache_e2e", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_2339_composite_collection_keys", tier: medium}
+  - {target: "cqlite-flight::issue_2339_ticket_keyspace_udt_metadata", tier: small}
+  - {target: "cqlite-flight::issue_2349_udt_collection_parity", tier: medium}
+  - {target: "cqlite-flight::issue_2370_concurrent_doget_test", tier: medium}
+  - {target: "cqlite-flight::issue_2370_gauge_readback_test", tier: medium}
+  - {target: "cqlite-flight::issue_2370_single_flight_test", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_2383_resolve_spin_test", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_2398_warm_scan_token_pushdown", tier: small}
+  - {target: "cqlite-flight::issue_2412_do_get_cold_warm_e2e", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_2412_do_get_cold_warm_e2e_compressed", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_2684_tables_discovered_coldstart_test", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_2684_tables_discovered_log_test", tier: small}
+  - {target: "cqlite-flight::issue_2684_warm_tables_eviction_test", tier: small}
+  - {target: "cqlite-flight::issue_2684_warm_tables_gauge_test", tier: small}
+  - {target: "cqlite-flight::issue_2819_subphase_metrics", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_2821_egress_budget_e2e", tier: medium}
+  - {target: "cqlite-flight::issue_2825_max_batch_bytes_e2e", tier: medium}
+  - {target: "cqlite-flight::issue_2827_partition_access_e2e", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_3058_bypass_path_taken", tier: small}
+  - {target: "cqlite-flight::issue_3058_forced_path_differential", tier: medium}
+  - {target: "cqlite-flight::issue_3094_cell_tombstone_null", tier: small}
+  - {target: "cqlite-flight::issue_3094_flight_core_partition_delete_agreement", tier: small}
+  - {target: "cqlite-flight::issue_3095_flight_static_columns", tier: medium}
+  - {target: "cqlite-flight::issue_3096_arrow_buffer_digest", tier: medium}
+  - {target: "cqlite-flight::issue_3096_framing_subphase", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_3106_producer_panic_fails_closed", tier: small}
+  - {target: "cqlite-flight::issue_3225_admission_provenance", tier: small}
+  - {target: "cqlite-flight::issue_3225_affinity_conformance", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_3225_derived_default", tier: small}
+  - {target: "cqlite-flight::issue_3742_zero_column_point_read_route", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::issue_3742_zero_column_projection", tier: small}
+  - {target: "cqlite-flight::issue_3997_allocator_surface", tier: medium}
+  - {target: "cqlite-flight::metrics_capture_test", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::point_read_corpus_parity_test", tier: medium}
+  - {target: "cqlite-flight::point_read_dedup_metrics_test", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::point_read_metrics_test", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::point_read_multi_metrics_test", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-flight::point_read_route", tier: small}
+  - {target: "cqlite-flight::query_semantics_flight_parity", tier: medium}
+  # --- cqlite-integration-tests ---
+  - {target: "cqlite-integration-tests", tier: large}  # soak/leak harness
+  - {target: "cqlite-integration-tests::bin/compatibility_test_runner", tier: medium}
+  - {target: "cqlite-integration-tests::bin/complex_type_validation_runner", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-integration-tests::bin/comprehensive_integration_test_runner", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-integration-tests::bin/cql_validation_test_runner", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-integration-tests::bin/integration_test_runner", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-integration-tests::bin/issue_17_real_test", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-integration-tests::bin/issue_17_simple_validator", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-integration-tests::bin/issue_17_test_runner", tier: small}
+  - {target: "cqlite-integration-tests::bin/performance_regression_test_runner", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-integration-tests::bin/performance_validator", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-integration-tests::bin/real_compatibility_test_runner", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-integration-tests::bin/real_sstable_validator", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-integration-tests::comprehensive_component_integration_tests", tier: medium}
+  - {target: "cqlite-integration-tests::fixture_specific_integration_tests", tier: medium}
+  - {target: "cqlite-integration-tests::golden_path_get_operations_tests", tier: medium}
+  - {target: "cqlite-integration-tests::golden_path_partition_lookup_tests", tier: medium}
+  - {target: "cqlite-integration-tests::golden_path_scan_operations_tests", tier: medium}
+  - {target: "cqlite-integration-tests::golden_path_summary_index_integration_tests", tier: medium}
+  - {target: "cqlite-integration-tests::index_summary_statistics_smoke", tier: small}
+  - {target: "cqlite-integration-tests::integration_e2e", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  # --- cqlite-node ---
+  - {target: "cqlite-node", tier: medium}  # split S:16 M:37 L:0; per-module split is phase 2.7
+  # --- cqlite-py ---
+  - {target: "cqlite-py", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  # --- cqlite-validator ---
+  - {target: "cqlite-validator::bin/cqlite-validator", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  # --- flight-loadgen ---
+  - {target: "flight-loadgen", tier: medium}  # split S:8 M:13 L:0; per-module split is phase 2.7
+  - {target: "flight-loadgen::bin/flight-loadgen", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  # --- format-compatibility-tests ---
+  - {target: "format-compatibility-tests::oa_format_compliance", tier: medium}
+  # --- format-validator ---
+  - {target: "format-validator", tier: medium}  # split S:1 M:7 L:0; per-module split is phase 2.7
+  - {target: "format-validator::bin/benchmark-validator", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "format-validator::bin/deviation-detector", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "format-validator::bin/format-checker", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "format-validator::bin/hex-analyzer", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  # --- memory-safety-runner ---
+  - {target: "memory-safety-runner", tier: small}  # split S:1 M:1 L:0; per-module split is phase 2.7
+  # --- sstabledump-validator ---
+  - {target: "sstabledump-validator", tier: medium}  # split S:4 M:13 L:0; per-module split is phase 2.7
+  - {target: "sstabledump-validator::bin/sstabledump-validator", tier: medium}  # split S:4 M:13 L:0; per-module split is phase 2.7
+  - {target: "sstabledump-validator::integration_tests", tier: large}  # live-Docker/Cassandra lane (docker_probe/docker-integration)
+  - {target: "sstabledump-validator::reconciliation_tests", tier: medium}
+  # --- ws0-corpus-gen ---
+  - {target: "ws0-corpus-gen", tier: small}  # split S:34 M:2 L:0; per-module split is phase 2.7
+  - {target: "ws0-corpus-gen::bin/ws0-corpus-gen", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "ws0-corpus-gen::bin/ws0-scan-bench", tier: small}  # split S:4 M:0 L:0; per-module split is phase 2.7
+  - {target: "ws0-corpus-gen::bin/ws0-verify-commands", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "ws0-corpus-gen::determinism_byte_compare", tier: small}
+  - {target: "ws0-corpus-gen::documented_verify_command_is_runnable", tier: medium}
+  - {target: "ws0-corpus-gen::identity_comparison", tier: small}
+  - {target: "ws0-corpus-gen::identity_out_not_an_input", tier: medium}
+  - {target: "ws0-corpus-gen::measurement_corpus_pin", tier: small}
+  - {target: "ws0-corpus-gen::scan_bench_ingests_exactly_one_table_dir", tier: medium}
+  - {target: "ws0-corpus-gen::verify_against_not_circular", tier: medium}
+  # --- xtask ---
+  - {target: "xtask", tier: small}  # split S:20 M:0 L:0; per-module split is phase 2.7
+  - {target: "xtask::bin/xtask", tier: small}  # split S:20 M:0 L:0; per-module split is phase 2.7
+  - {target: "xtask::oom_audit_fixtures", tier: small}
