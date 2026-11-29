@@ -79,16 +79,43 @@ fn require_live_strict() -> bool {
 const PINNED_CASSANDRA_IMAGE: &str =
     "cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5";
 
-/// Single source of truth for the Cassandra image the BTI leg validates against.
-/// The `nightly_docker` workflow sets `CASSANDRA_IMAGE` (and pulls exactly that
-/// tag) so the hard BTI leg can never validate against a DIFFERENT image than the
-/// stated pin. Defaults to the primary release pin `cassandra:5.0.8` when unset (matching
-/// docker-compose-cassandra5.yml and test-data/scripts/lib/cassandra-image.sh — NOT a second pin).
-fn pinned_cassandra_image() -> String {
-    std::env::var("CASSANDRA_IMAGE")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| PINNED_CASSANDRA_IMAGE.to_string())
+/// The Cassandra image the BTI leg validates against: ALWAYS the exact pin. The
+/// `nightly_docker` workflow exports `CASSANDRA_IMAGE` (the same pin) so the hard leg is
+/// explicit, but the variable is only ever CONFIRMED, never trusted (#4259): any other
+/// non-empty value is rejected with an `Err` naming it (strict mode panics on it,
+/// non-strict mode skips), so an override can never swap in a different image.
+fn pinned_cassandra_image() -> Result<String, String> {
+    pinned_from_override(std::env::var("CASSANDRA_IMAGE").ok().as_deref())
+}
+
+/// Pure core of [`pinned_cassandra_image`] (unit-tested without touching the process env).
+fn pinned_from_override(over: Option<&str>) -> Result<String, String> {
+    match over {
+        Some(v) if !v.trim().is_empty() && v.trim() != PINNED_CASSANDRA_IMAGE => Err(format!(
+            "CASSANDRA_IMAGE='{v}' is not the pinned image '{PINNED_CASSANDRA_IMAGE}'; \
+             overrides are rejected (#4259)"
+        )),
+        _ => Ok(PINNED_CASSANDRA_IMAGE.to_string()),
+    }
+}
+
+#[test]
+fn image_override_is_accepted_only_when_it_is_the_exact_pin() {
+    assert_eq!(pinned_from_override(None).unwrap(), PINNED_CASSANDRA_IMAGE);
+    assert_eq!(
+        pinned_from_override(Some("")).unwrap(),
+        PINNED_CASSANDRA_IMAGE
+    );
+    assert_eq!(
+        pinned_from_override(Some(PINNED_CASSANDRA_IMAGE)).unwrap(),
+        PINNED_CASSANDRA_IMAGE
+    );
+    // Built from a suffix so no floating image literal sits in the tree (#4259 pin check).
+    for suffix in [":5.0", ":5.0.8", ":5.0.2", ":latest"] {
+        let bad = format!("cassandra{suffix}");
+        let err = pinned_from_override(Some(&bad)).unwrap_err();
+        assert!(err.contains(&bad), "rejection must name '{bad}': {err}");
+    }
 }
 
 /// Return `true` if the exact image is present locally. A digest-pinned reference
@@ -118,7 +145,7 @@ fn image_present_locally(listing: &str, image: &str) -> bool {
 fn try_cassandra_5_image() -> Result<String, String> {
     use docker_probe::{bounded_probe, ProbeOutcome, DOCKER_PROBE_TIMEOUT};
 
-    let pinned = pinned_cassandra_image();
+    let pinned = pinned_cassandra_image()?;
     // 1. Docker daemon reachable? Bounded probe (issue #1819): an unresponsive
     //    daemon (`docker info` blocks forever) must surface as an `Err` reason
     //    within a few seconds, never wedge the gate. In strict mode the caller

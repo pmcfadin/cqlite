@@ -25,7 +25,8 @@
 # lib's own tuples). In cqlite-cli/tests/compatibility ONLY the deliberate multi-version
 # services cassandra:4.0 / 4.1 / 5.1 / 6.0 are allowed; its 5.0.x service is held to the pin.
 # Registry-prefixed names, quoted/bare untagged names, variable tags (`cassandra:${V}`) and
-# digest-only refs (`cassandra@sha256:..`) all count as references and must be the pin.
+# digest-only refs (`cassandra@sha256:..`) and DYNAMIC tags (`cassandra:${{ .. }}`, Rust/Python
+# `cassandra:{}` / `cassandra:{v}`) all count as references and must be the pin.
 #
 # Reports `N RECOGNISED` pinned references and FAILs on 0 (a census that matched nothing
 # proves nothing).
@@ -89,12 +90,12 @@ scan="$(
         if (F ~ /\.rs$/) sub(/[ \t]\/\/.*$/, "", line)
         rest = line
         # <optional registry/path prefix>cassandra with a tag, a variable tag, or a digest only
-        while (match(rest, /(^|[^A-Za-z0-9_.\/-])(([A-Za-z0-9._-]+(:[0-9]+)?\/)+)?cassandra(:([0-9][A-Za-z0-9._-]*|latest|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)|@sha256:)(@?sha256:[0-9a-f]*)?/)) {
+        while (match(rest, /(^|[^A-Za-z0-9_.\/-])(([A-Za-z0-9._-]+(:[0-9]+)?\/)+)?cassandra(:([0-9][A-Za-z0-9._-]*|latest|\$\{\{|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\{[^}]*\})|@sha256:)(@?sha256:[0-9a-f]*)?/)) {
           ref = substr(rest, RSTART, RLENGTH)
           if (ref !~ /^[A-Za-z0-9._-]/ ) ref = substr(ref, 2)
           rest = substr(rest, RSTART + RLENGTH)
           canon = ref; sub(/^docker\.io\/library\//, "", canon)
-          if (F ~ /^cqlite-cli\/tests\/compatibility\// && canon ~ /^cassandra:(4\.0|4\.1|5\.1|6\.0)$/) { emit("ALLOWED", ref); continue }
+          if (F ~ /^cqlite-cli\/tests\/compatibility\// && canon ~ /^cassandra:(4\.0|4\.1|5\.1|6\.0|\{[^}]*\})$/) { emit("ALLOWED", ref); continue }
           emit(canon == PIN ? "OK" : "BAD", ref)
         }
         # untagged names: image: cassandra / FROM cassandra / ancestor=cassandra (any quoting/prefix)
@@ -111,7 +112,7 @@ scan="$(
             emit("BAD", "docker run/pull/create ... " t " (untagged image)")
           }
         }
-        if (match(line, /CQLITE_CASSANDRA_RELEASE[=:][ \t]*"?[0-9][0-9.]*/)) {
+        if (match(line, /CQLITE_CASSANDRA_RELEASE[ \t]*[=:][ \t]*["\x27]?[0-9][0-9.]*/)) {
           rel = substr(line, RSTART, RLENGTH); sub(/^[^0-9]*/, "", rel)
           if (rel != "5.0.8") emit("BAD", substr(line, RSTART, RLENGTH) " (audit-only release; sanctioned solely by the lib)")
         }

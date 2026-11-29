@@ -72,6 +72,11 @@ expect_fail docker-pull-bare 'untagged image' "  image: $PIN" "  run: docker pul
 expect_fail variable-tag 'cassandra:${V}' "  image: $PIN" '  run: docker run cassandra:${V}'
 expect_fail digest-only 'cassandra@sha256:' "  image: $PIN" "  image: cassandra@sha256:$(printf '1%.0s' $(seq 64))"
 
+expect_fail gha-expression 'cassandra:${{' "  image: $PIN" '  image: cassandra:${{ env.CASSANDRA_TAG }}'
+expect_fail release-spaced 'CQLITE_CASSANDRA_RELEASE' "  image: $PIN" '  run: CQLITE_CASSANDRA_RELEASE = "5.0.2" bash gen.sh'
+expect_fail release-export 'CQLITE_CASSANDRA_RELEASE' "  image: $PIN" '  run: export CQLITE_CASSANDRA_RELEASE=5.0.2'
+expect_fail release-squote 'CQLITE_CASSANDRA_RELEASE' "  image: $PIN" "  run: CQLITE_CASSANDRA_RELEASE: '5.0.2'"
+
 # --name cassandra is a container NAME, not an image: must not false-positive.
 run "$(mk named "  image: $PIN" "  run: docker run --name cassandra -d $PIN")"
 [ "$rc" -eq 0 ] || fail "a container named cassandra was flagged: $out"
@@ -89,6 +94,8 @@ scan_other() { # <relpath> <content> <label>
 scan_other cqlite-core/tests/x.rs '        if line == "cassandra:5.0" {' rs-core
 scan_other cqlite-cli/tests/x.rs '    let i = "cassandra:latest";' rs-cli
 scan_other tools/foo/tests/x.rs '    let i = "cassandra:5.0.2";' rs-tools
+scan_other cqlite-core/tests/y.rs '    let i = format!("cassandra:{}", v);' rs-format-empty
+scan_other cqlite-cli/tests/y.rs '    let i = format!("cassandra:{ver}");' rs-format-named
 scan_other scripts/tests/x.sh 'docker run cassandra:5.0' scripts-tests
 scan_other test-data/scripts/x.py 'IMG = "cassandra:5.0"' py
 scan_other tools/foo/Dockerfile.test 'FROM cassandra:5.0' dockerfile
@@ -101,7 +108,11 @@ printf '  image: cassandra:4.1\n' > "$tmp/compat-ok/cqlite-cli/tests/compatibili
 [ "$rc" -eq 0 ] || fail "compat 4.1 service was flagged: $out"
 printf '  image: cassandra:5.0.8\n' > "$tmp/compat-ok/cqlite-cli/tests/compatibility/c.yml"; run "$tmp/compat-ok"
 [ "$rc" -ne 0 ] || fail "compat 5.0.8 without digest PASSed"
-echo "OK: compat harness allows only 4.0/4.1/5.1/6.0"
+printf '  let i = format!("cassandra:{}", v);\n' > "$tmp/compat-ok/cqlite-cli/tests/compatibility/c.rs"; run "$tmp/compat-ok"
+[ "$rc" -ne 0 ] || fail "compat 5.0.8 without digest PASSed (rc masked by c.yml)"
+printf '  image: cassandra:4.1\n' > "$tmp/compat-ok/cqlite-cli/tests/compatibility/c.yml"; run "$tmp/compat-ok"
+[ "$rc" -eq 0 ] || fail "compat format!(cassandra:{}) arm was flagged: $out"
+echo "OK: compat harness allows only 4.0/4.1/5.1/6.0 (and its dynamic fallback arm)"
 
 run "$(mk empty "  name: nothing here")"
 [ "$rc" -ne 0 ] || fail "a tree with 0 recognised references PASSed"
