@@ -1,0 +1,9 @@
+# scripts/ci/test-budgets.yml -- committed time thresholds for the S/M/L pipeline (issue #4259, OpenSpec change
+# testing-pipeline, design D4). Read by `python3 scripts/ci/check_test_tiers.py --durations <junit.xml>...`.
+# This file holds ONLY the duration thresholds for now (task 1.3); the per-tier run budgets arrive in phase 3
+# (task 3.1). Changing a value is a reviewed diff.
+version: 1
+durations:
+  small_test_max_seconds: 1        # a `small` test over this is not S
+  nonlarge_test_max_seconds: 10    # any non-`large` test over this belongs in L
+  nonlarge_binary_max_seconds: 30  # a non-`large` binary over this serial total (one feature set) belongs in L

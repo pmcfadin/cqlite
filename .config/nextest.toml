@@ -407,6 +407,10 @@ default-filter = '''
   binary_id(=xtask::oom_audit_fixtures)
 '''
 
+[profile.small.junit]
+# nextest writes target/nextest/<profile>/junit.xml; `check_test_tiers.py --durations` reads it (task 1.3).
+path = "junit.xml"
+
 [profile.medium]
 default-filter = '''
   binary_id(=cassandra-parity::corpus_audit_cli_tests) |
@@ -808,6 +812,10 @@ default-filter = '''
   binary_id(=ws0-corpus-gen::verify_against_not_circular)
 '''
 
+[profile.medium.junit]
+# nextest writes target/nextest/<profile>/junit.xml; `check_test_tiers.py --durations` reads it (task 1.3).
+path = "junit.xml"
+
 [profile.large]
 default-filter = '''
   binary_id(=cqlite-cli::issue_4498_crash_consistency) |
@@ -820,5 +828,9 @@ default-filter = '''
   binary_id(=cqlite-integration-tests) |
   binary_id(=sstabledump-validator::integration_tests)
 '''
+
+[profile.large.junit]
+# nextest writes target/nextest/<profile>/junit.xml; `check_test_tiers.py --durations` reads it (task 1.3).
+path = "junit.xml"
 
 # END GENERATED test-tiers profiles
