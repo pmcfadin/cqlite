@@ -145,23 +145,19 @@ This change fixes only the contract in the spec. The generator, the query matrix
 matrix from the #4257 design-session comment), the `tools/` crate, the live-directory mode and the
 counter burn are #4257's own OpenSpec change.
 
-## Open questions for the owner
+## Owner decisions (resolved 2026-11-29, after Seam 1)
 
-These are asked one at a time after Seam 1, each with a recommendation:
-
-1. **How strict is consolidation?** (a) All existing `issue_*` binaries fold during 0.20, and new ones
-   are refused mechanically. (b) New work only; the census's top families fold. (c) Measure after
-   step 1. *Recommendation: (a). Consolidation is where the build cost is.*
-2. **Which feature sets run, per tier?** *Recommendation:* in S, default plus `--no-default-features`
-   minimal. In M, default plus `legacy-heuristics`, `delta-scan` and `parquet`, each on only the binaries
-   whose cfg sites it changes. In L, the dhat and observability sets. That replaces 17 sets with about 6.
-3. **Where is campaign observability?** (a) A published Artifact page with live data. (b) A Wintermute
-   stack (Grafana or Prometheus). (c) Both. *Recommendation: (a) now; (b) only if Wintermute already runs
-   one for agents.*
-4. **When does CI move from Cassandra 5.0.2 to 5.0.8?** *Recommendation: at the start of 0.20, before
-   any M leg is built on it.*
-5. **Is #4496 AC4 met by D6?** D6 makes the offline-tools leg merge-gating. *Recommendation: yes; record
-   the live-cluster read as L.*
+1. **Q62 — consolidation strictness = (a).** Every existing `issue_*` binary folds during 0.20, and the
+   inventory check refuses new ones (D2 steps 1–2 cover all 377).
+2. **Q63 — feature-set matrix = about 6 sets.** S: default plus `--no-default-features` minimal. M: default
+   plus `legacy-heuristics`, `delta-scan` and `parquet`, each only on the binaries whose cfg sites it
+   changes. L: the dhat and observability sets. Replaces today's 17 (task 2.8).
+3. **Q64 — campaign observability = a published Artifact page** with live data (task 7.4). A Wintermute
+   Grafana is not used: claude-dev is not in its agents list.
+4. **Q65 — CI moves from Cassandra 5.0.2 to the pinned 5.0.8 at the start of 0.20**, as the first PR of
+   phase 4, before any M leg is built on it (task 4.5).
+5. **Q66 — D6 satisfies #4496 AC4.** The offline-tools leg is the merge-gating Cassandra-reads-output leg;
+   the live-cluster read is L.
 
 ## Risks
 

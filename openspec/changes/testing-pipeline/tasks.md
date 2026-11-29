@@ -30,7 +30,7 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
 - [ ] 2.6 Move flight memory-scaling tests and other duration-rule L tests (crash-consistency's two 39 s
       tests, `find_corpus`) to L binaries.
 - [ ] 2.7 Move fixture-reading core lib tests to M.
-- [ ] 2.8 Collapse the core-lib reruns to one run per declared feature set (open question 2).
+- [ ] 2.8 Collapse the core-lib reruns to one run per declared feature set (Q63: about 6 sets).
 
 ## 3. Budgets (surface: the `test-budget:` summary line)
 
@@ -47,7 +47,7 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
       expected rows; first wired for the existing flush/compaction writer and `rebuild`/`salvage`
       outputs (#4496 AC3/AC4).
 - [ ] 4.4 The #4496 A relation module in `tests/support/`, with its first callers (#4496 AC1/AC2).
-- [ ] 4.5 Move CI's Cassandra from 5.0.2 to the pinned 5.0.8 (open question 4).
+- [ ] 4.5 Move CI's Cassandra from 5.0.2 to the pinned 5.0.8 (Q65: first PR of phase 4).
 - [ ] 4.6 `agent-gate.sh --reproduce-m` runs the same lanes locally.
 - [ ] 4.7 Fold or move the duplicate non-required workflows.
 
@@ -73,7 +73,7 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
       yield under pressure, leak reconciliation.
 - [ ] 7.3 `promote.sh`: deduplicate, minimise, one issue plus one PR per signature into the M replay
       set.
-- [ ] 7.4 Observability surface (open question 3).
+- [ ] 7.4 Observability surface (Q64: an Artifact page).
 - [ ] 7.5 Move `fuzz.yml`'s nightly to campaigns; CI keeps only the deterministic replay. Add
       `cargo-mutants` (#4500) as a weekly advisory campaign.
 
