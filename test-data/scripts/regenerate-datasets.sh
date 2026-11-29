@@ -255,7 +255,7 @@ try:
         (UserType.serialize_safe) reads fields positionally via `val[i]`, so a
         dict raises `KeyError: 0` on the very first field and every row is
         skipped (issue #1991 — a driver-version-independent contract; observed
-        with cassandra-driver 3.30.0 against cassandra:5.0.2). The unprepared
+        with cassandra-driver 3.30.0 against Cassandra 5.0.2). The unprepared
         `%s` path used by test_oa/test_da accepts a dict via CQL-literal
         encoding, but this generic path prepares its INSERTs, so it needs a
         tuple. udt_fields_cache preserves schema field order (dict(zip(...))),

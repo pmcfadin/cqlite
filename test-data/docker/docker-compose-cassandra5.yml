@@ -9,7 +9,7 @@ services:
   #   - .github/workflows/cassandra-validation.yml (env + service image literal)
   #   - .github/workflows/nightly-docker-parity.yml and test-data/scripts/nightly-docker-parity.sh
   cassandra-5-0:
-    image: cassandra:5.0.8
+    image: cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5
     container_name: cqlite-cassandra-5-0
     hostname: cassandra-5-0
     environment:

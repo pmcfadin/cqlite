@@ -15,6 +15,7 @@ NC='\033[0m' # No Color
 # Script directory
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 PROJECT_ROOT="$( cd "$SCRIPT_DIR/.." && pwd )"
+. "$PROJECT_ROOT/../test-data/scripts/lib/cassandra-image.sh"  # the Cassandra pin (#4259)
 VALIDATOR_DIR="$PROJECT_ROOT/tools/sstabledump-validator"
 
 echo -e "${BLUE}════════════════════════════════════════════════════════${NC}"
@@ -102,7 +103,7 @@ start_docker_infrastructure() {
     local attempt=0
     
     while [ $attempt -lt $max_attempts ]; do
-        if docker exec $(docker ps --filter "ancestor=cassandra:5.0" --format "{{.ID}}") \
+        if docker exec $(docker ps --filter "ancestor=$CQLITE_CASSANDRA_IMAGE" --format "{{.ID}}") \
                cqlsh -e "SELECT cluster_name FROM system.local;" &>/dev/null; then
             echo -e "${GREEN}✓ Cassandra is ready${NC}"
             break

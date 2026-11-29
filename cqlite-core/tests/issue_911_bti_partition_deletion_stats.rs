@@ -31,7 +31,7 @@
 //! `partition_deletion_reads_back_under_cassandra5_sstabledump` runs Cassandra
 //! 5's `sstabledump` against the writer-produced SSTable and asserts the
 //! partition deletion is reflected in the dump (`partition.deletion_info`). It
-//! SKIPS CLEANLY when Docker / a `cassandra:5.0` image is absent, exactly like
+//! SKIPS CLEANLY when Docker / the pinned Cassandra 5.0.8 image is absent, exactly like
 //! the #911 / #819 e2e paths.
 
 #![cfg(feature = "write-support")]
@@ -58,23 +58,20 @@ use tempfile::TempDir;
 
 const SSTABLEDUMP: &str = "/opt/cassandra/tools/bin/sstabledump";
 
+/// The authority pin by index digest (#4259); same value as `CQLITE_CASSANDRA_IMAGE` in
+/// test-data/scripts/lib/cassandra-image.sh (scripts/ci/check-cassandra-image-pin.sh holds it).
+const PINNED_CASSANDRA_IMAGE: &str =
+    "cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5";
+
+/// The EXACT pinned image, or `None` (clean SKIP) when Docker or the pin is absent.
+/// No floating or looser tag is ever substituted (#4259).
 fn cassandra_5_image() -> Option<String> {
     // Bounded probes (issue #1819): an unresponsive Docker daemon must degrade
     // to a clean SKIP (`None`) here, never wedge the test binary — and thus the
-    // gate — the way the old unbounded `docker info` / `docker images` did.
+    // gate — the way the old unbounded `docker info` did.
     docker_probe::docker_probe(&["info"])?;
-    let listing = docker_probe::docker_probe(&["images", "--format", "{{.Repository}}:{{.Tag}}"])?;
-    let mut candidate: Option<String> = None;
-    for line in listing.lines() {
-        let line = line.trim();
-        if line == "cassandra:5.0" {
-            return Some(line.to_string());
-        }
-        if line.starts_with("cassandra:5.0.") && candidate.is_none() {
-            candidate = Some(line.to_string());
-        }
-    }
-    candidate
+    docker_probe::docker_probe(&["image", "inspect", PINNED_CASSANDRA_IMAGE])?;
+    Some(PINNED_CASSANDRA_IMAGE.to_string())
 }
 
 fn run_sstabledump(image: &str, sstable_dir: &Path, data_file: &str) -> Result<String, String> {
@@ -324,13 +321,13 @@ async fn da_stats_marks_partition_level_deletion() {
 /// reports the partition-level deletion (`partition.deletion_info` with a
 /// non-`LIVE` `marked_deleted`). This exercises the real `StatsComponent.load`
 /// path that consumes `hasPartitionLevelDeletions`. Skipped cleanly without
-/// Docker / a `cassandra:5.0` image.
+/// Docker / the pinned Cassandra 5.0.8 image.
 #[tokio::test]
 async fn partition_deletion_reads_back_under_cassandra5_sstabledump() {
     let Some(image) = cassandra_5_image() else {
         eprintln!(
             "[skip] partition_deletion_reads_back_under_cassandra5_sstabledump: Docker or a \
-             cassandra:5.0 image is not available."
+             pinned Cassandra image is not available."
         );
         return;
     };

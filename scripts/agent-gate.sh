@@ -15704,6 +15704,11 @@ run_clippy() {
 #   * test_find_no_resync_scan.sh — the same #28 class for `cqlite find`'s per-generation
 #     probe (issue #4205, spec F6): `find_probe.rs` reads only decoded structures, never a
 #     byte-pattern search. Here for the identical diff-scoping reason as the guard above.
+#   * check-cassandra-image-pin.sh — every Cassandra image reference in the executable
+#     surface is the 5.0.8 index-digest pin from test-data/scripts/lib/cassandra-image.sh
+#     (issue #4259; reports `N RECOGNISED`, FAILs on a floating/older/undigested/wrong-digest
+#     reference). Here, UNSCOPED, because a new floating tag can land in a workflow or script
+#     under ANY diff shape (its self-test, test_check_cassandra_image_pin.sh, is in tooling-tests).
 run_roborev_lints_cmd() {
   bash "$REPO_ROOT/scripts/ci/check-workflow-injection.sh" &&
     bash "$REPO_ROOT/scripts/tests/check-no-wallclock-asserts.sh" &&
@@ -15711,7 +15716,8 @@ run_roborev_lints_cmd() {
     bash "$REPO_ROOT/scripts/tests/test_roborev_guard_portability.sh" &&
     bash "$REPO_ROOT/scripts/tests/test_verify_location_no_resync_scan.sh" &&
     bash "$REPO_ROOT/scripts/tests/test_verify_audit_no_resync_scan.sh" &&
-    bash "$REPO_ROOT/scripts/tests/test_find_no_resync_scan.sh"
+    bash "$REPO_ROOT/scripts/tests/test_find_no_resync_scan.sh" &&
+    bash "$REPO_ROOT/scripts/ci/check-cassandra-image-pin.sh"
 }
 
 # check_no_unexpected_zero_tests <label> <logfile> [allowed-zero-target...]
@@ -23076,6 +23082,10 @@ run_tooling_tests() {
   _tt_add P 'lane build-dir cleanup' 'bash "$REPO_ROOT/scripts/tests/test_lane_builddir.sh"'
 
   _tt_add P 'flight Dockerfile rust-pin lockstep' 'bash "$REPO_ROOT/scripts/tests/test_check_dockerfile_rust_pin.sh"'
+
+  # Cassandra image digest pin (#4259): negative controls (floating, 5.0.2, no digest, wrong
+  # digest, bare image, audit release, 0 RECOGNISED) each shown to FAIL, plus the real tree.
+  _tt_add P 'cassandra image digest pin' 'bash "$REPO_ROOT/scripts/tests/test_check_cassandra_image_pin.sh"'
 
   # auto-loaded-skill flag-table drift guard (#3054): no python3/Docker/cargo
   # needed, always runs. Pins the row/extended/cell flag tables in

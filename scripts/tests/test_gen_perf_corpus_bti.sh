@@ -81,6 +81,8 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+. "$REPO_ROOT/test-data/scripts/lib/cassandra-image.sh"  # the Cassandra pin (#4259)
 GEN="$REPO_ROOT/test-data/scripts/gen-perf-corpus-bti.sh"
 ROWS_PY="$REPO_ROOT/test-data/scripts/gen-perf-corpus-bti-rows.py"
 MANIFEST_PY="$REPO_ROOT/test-data/scripts/write-perf-corpus-bti-manifest.py"
@@ -868,7 +870,7 @@ else
   if grep -qx '#sstable:' "$YAML_FIXTURE" \
      && grep -qx '#  selected_format: big' "$YAML_FIXTURE" \
      && grep -qx 'storage_compatibility_mode: CASSANDRA_4' "$YAML_FIXTURE"; then
-    pass "the committed cassandra:5.0.2 excerpt is in the shipped (unflipped) form"
+    pass "the committed Cassandra 5.0.2 excerpt is in the shipped (unflipped) form"
   else
     fail "the yaml excerpt fixture is no longer in the shipped form (the flip cases below would be vacuous)"
   fi
@@ -1199,7 +1201,7 @@ ACCEPTED" ]; then
   # ------------------------------------------- manifest writer fail-closed ----
   # shellcheck disable=SC2054  # the commas are inside flag VALUES (--widths/--buckets)
   man_args=(--corpus-root "$TMP" --keyspace perf_bti --table wide_multiclustering
-            --image cassandra:5.0.2 --seed 1 --rows-requested 10 --chunk-rows 10
+            --image "$CQLITE_CASSANDRA_IMAGE" --seed 1 --rows-requested 10 --chunk-rows 10
             --payload-bytes 32 --widths 200:1 --buckets alpha,bo --mode smoke
             --row-plan "$TMP/a.jsonl" --out "$TMP/manifest.json")
   out=$(python3 "$MANIFEST_PY" "${man_args[@]}" --sstable-dir "$TMP/nope" 2>&1); rc=$?
@@ -1273,7 +1275,7 @@ PY
   printf '#!/bin/sh\nexit 1\n' >"$TMP/bin/not-docker"; chmod +x "$TMP/bin/not-docker"
   # shellcheck disable=SC2054  # the commas are inside flag VALUES (--widths/--buckets)
   plancfg_args=(--corpus-root "$TMP" --keyspace perf_bti --table wide_multiclustering
-                --image cassandra:5.0.2 --seed 77 --rows-requested 1000 --chunk-rows 400
+                --image "$CQLITE_CASSANDRA_IMAGE" --seed 77 --rows-requested 1000 --chunk-rows 400
                 --payload-bytes 32 --widths 200:1 --buckets alpha,bo --mode production
                 --sstable-dir "$TMP/plancfg" --docker "$TMP/bin/not-docker"
                 --out "$TMP/plancfg-manifest.json")
@@ -1309,7 +1311,7 @@ PY
   { plan_rec 0 77:0 400; } >"$TMP/plan-cfg-ok.jsonl"
   rm -f "$TMP/plancfg-manifest.json"
   out=$(python3 "$MANIFEST_PY" --corpus-root "$TMP" --keyspace perf_bti \
-          --table wide_multiclustering --image cassandra:5.0.2 --seed 77 \
+          --table wide_multiclustering --image "$CQLITE_CASSANDRA_IMAGE" --seed 77 \
           --rows-requested 400 --chunk-rows 400 --payload-bytes 32 --widths 200:1 \
           --buckets alpha,bo --mode production --sstable-dir "$TMP/plancfg" \
           --docker "$TMP/bin/not-docker" --out "$TMP/plancfg-manifest.json" \
@@ -1342,7 +1344,7 @@ PY
     rm -f "$TMP/shapecfg-manifest.json"
     local o r
     o=$(python3 "$MANIFEST_PY" --corpus-root "$TMP" --keyspace perf_bti \
-          --table wide_multiclustering --image cassandra:5.0.2 --seed 77 \
+          --table wide_multiclustering --image "$CQLITE_CASSANDRA_IMAGE" --seed 77 \
           --rows-requested 1000 --chunk-rows 400 --payload-bytes 32 --widths 200:1 \
           --buckets alpha,bo --mode production --sstable-dir "$dir" \
           --docker "$TMP/bin/not-docker" --out "$TMP/shapecfg-manifest.json" \

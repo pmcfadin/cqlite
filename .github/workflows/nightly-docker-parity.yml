@@ -96,7 +96,7 @@ env:
   # sstabledump test honors it (CASSANDRA_IMAGE) — in strict mode it REQUIRES this
   # exact image (no fallback to a looser cassandra:5.0 tag). Matches
   # docker-compose-cassandra5.yml and lib/cassandra-image.sh (5.0.8); NOT a second pin.
-  CASSANDRA_IMAGE: cassandra:5.0.8
+  CASSANDRA_IMAGE: cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5
   # Canonical dataset pin — the SAME tag/asset/sha the other fixture-backed
   # parity lanes use (sstabledump-parity-gate.yml). The fixture-dependent HARD
   # BTI/Bloom legs require these *-Data.db / *-Filter.db / *-Index.db binaries,

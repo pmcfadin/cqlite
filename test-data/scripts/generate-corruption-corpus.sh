@@ -586,7 +586,7 @@ trap 'rm -f "$MANIFEST_TMP" "$REPORT_TMP" "$PINNED_MANIFEST_COPY"' EXIT
   echo "# Per-fixture cassandra_verdict is the ACTUAL Apache Cassandra 5.0.8"
   echo "# 'sstableverify --extended --force' outcome captured on that fixture's exact"
   echo "# bytes (issue #1236), NOT hand-encoded from Cassandra source. Capture tool:"
-  echo "# test-data/scripts/capture-cassandra-verify-verdicts.sh (cassandra:5.0.8)."
+  echo "# test-data/scripts/capture-cassandra-verify-verdicts.sh (Cassandra 5.0.8)."
   echo "schema_version: 1"
   echo "epic: 970"
   echo "issue: 999"
@@ -830,7 +830,7 @@ update verdict_captured_for_sha256 (issue #1294 Item 1)."
       # ATOMICALLY with the verdict it is bound to (they move together, exactly like the
       # dir-sha), warn, and proceed. Verdict-correctness stays fail-closed in the parity test.
       log "::notice::$name: mutated-component sha drifted on regeneration ($verdict_sha \
--> $corr_sha) — clean source re-derived from live cassandra:5.0.8 and the mutated \
+-> $corr_sha) — clean source re-derived from live Cassandra 5.0.8 and the mutated \
 component may be non-deterministic (BTI Partitions.db/Rows.db trie, Statistics.db \
 metadata). Re-capturing: verdict_captured_for_sha256 rebound to the freshly-regenerated \
 corrupted sha alongside the recorded cassandra_verdict ('$cass_verdict'). Verdict-\
@@ -940,7 +940,7 @@ verdict (capture-cassandra-verify-verdicts.sh) and update verdict_captured_for_d
       # ATOMICALLY with the verdict it is bound to (they move together), warn, and
       # proceed. Verdict-correctness stays fail-closed in the parity test.
       log "::notice::$name: full-dir hash drifted on regeneration ($verdict_dir_sha \
--> $dir_sha) — clean source re-derived from live cassandra:5.0.8 (non-deterministic \
+-> $dir_sha) — clean source re-derived from live Cassandra 5.0.8 (non-deterministic \
 siblings: Statistics.db / BTI / Summary.db). Re-capturing: verdict_captured_for_dir_sha256 \
 rebound to the freshly-regenerated dir hash alongside the recorded cassandra_verdict \
 ('$cass_verdict'). Verdict-correctness is enforced by the sstable_parity_corruption_verify \

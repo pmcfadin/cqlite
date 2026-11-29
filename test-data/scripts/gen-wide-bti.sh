@@ -14,7 +14,8 @@
 set -euo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/cassandra-image.sh"
-IMAGE="${IMAGE:-$CQLITE_CASSANDRA_IMAGE}"
+cqlite_cassandra_require_pinned "${IMAGE:-}" IMAGE || exit 1   # no inherited override (#4259)
+IMAGE="$CQLITE_CASSANDRA_IMAGE"
 CONTAINER="${CONTAINER:-cqlite-widebti}"
 OUT="${OUT:-/Users/pmcfadin/projects/cqlite/test-data/datasets}"
 KS="test_da"

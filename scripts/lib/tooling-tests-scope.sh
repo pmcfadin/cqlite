@@ -48,7 +48,9 @@
 # corpus-identity pin under `docs/reports/ws0-*-artifacts/**` (subsumed by the
 # broader `docs/*` entry below); the #2870 Dockerfile-side half of the Rust-pin
 # lockstep guard reads `cqlite-flight/Dockerfile` (the other half,
-# `rust-toolchain.toml`, was already declared); test_check_dataset_manifest.sh
+# `rust-toolchain.toml`, was already declared); the #4259 Cassandra image-pin check reads
+# `test-data/docker/*`, `trino-connector/docker/*` and the one Rust strict-mode test that
+# carries a default image; test_check_dataset_manifest.sh
 # also reads `bindings/node/__test__/**`; `test_gate_detached.sh` derives its
 # subjects from the committed `.gitignore`; test_gate_component_verdict.sh greps
 # `CLAUDE.md`, `process_improvements.md`, `docs/**` and
@@ -83,6 +85,9 @@ TOOLING_TESTS_SCOPE_PATTERNS=(
   'test-data/perf-corpus-*'
   'tools/*'
   'cqlite-flight/Dockerfile'
+  'test-data/docker/*'
+  'trino-connector/docker/*'
+  'cqlite-core/tests/issue_911_bti_sstabledump_parity.rs'
   'bindings/node/__test__/*'
 )
 

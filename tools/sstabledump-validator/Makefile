@@ -1,6 +1,9 @@
 # SSTableDump Validator Makefile
 # Zero-tolerance validation harness for CQLite SSTable compatibility
 
+# The Cassandra pin (index digest) comes from the one shared lib (#4259).
+CASSANDRA_IMAGE := $(shell bash -c '. "$(CURDIR)/../../test-data/scripts/lib/cassandra-image.sh" && printf %s "$$CQLITE_CASSANDRA_IMAGE"')
+
 .PHONY: help build test clean docker-setup validate generate-data full-validation ci-setup
 
 # Default target
@@ -87,10 +90,10 @@ extract-sstables:
 	mkdir -p test-sstables
 	
 	# Force flush in Cassandra
-	docker exec $(shell docker ps --filter "ancestor=cassandra:5.0" --format "{{.ID}}" | head -1) nodetool flush
+	docker exec $(shell docker ps --filter "ancestor=$(CASSANDRA_IMAGE)" --format "{{.ID}}" | head -1) nodetool flush
 	
 	# Copy SSTable files
-	CONTAINER_ID=$$(docker ps --filter "ancestor=cassandra" --format "{{.ID}}" | head -1); \
+	CONTAINER_ID=$$(docker ps --filter "ancestor=$(CASSANDRA_IMAGE)" --format "{{.ID}}" | head -1); \
 	if [ -n "$$CONTAINER_ID" ]; then \
 		docker cp $$CONTAINER_ID:/var/lib/cassandra/data/validator_test ./test-sstables/; \
 		echo "✅ SSTable files extracted"; \
@@ -241,8 +244,8 @@ debug: build-dev
 # Clean Docker resources
 clean-docker:
 	@echo "🐳 Cleaning Docker resources..."
-	-docker stop $$(docker ps --filter "ancestor=cassandra" --format "{{.ID}}")
-	-docker rm $$(docker ps -a --filter "ancestor=cassandra" --format "{{.ID}}")
+	-docker stop $$(docker ps --filter "ancestor=$(CASSANDRA_IMAGE)" --format "{{.ID}}")
+	-docker rm $$(docker ps -a --filter "ancestor=$(CASSANDRA_IMAGE)" --format "{{.ID}}")
 	-docker volume prune -f
 	@echo "✅ Docker resources cleaned"
 
@@ -260,8 +263,8 @@ status:
 	fi
 	
 	# Check Docker status
-	@if docker ps --filter "ancestor=cassandra" --format "{{.ID}}" > /dev/null 2>&1; then \
-		CONTAINER_COUNT=$$(docker ps --filter "ancestor=cassandra" --format "{{.ID}}" | wc -l); \
+	@if docker ps --filter "ancestor=$(CASSANDRA_IMAGE)" --format "{{.ID}}" > /dev/null 2>&1; then \
+		CONTAINER_COUNT=$$(docker ps --filter "ancestor=$(CASSANDRA_IMAGE)" --format "{{.ID}}" | wc -l); \
 		echo "✅ Docker Cassandra: $$CONTAINER_COUNT container(s) running"; \
 	else \
 		echo "❌ Docker Cassandra: No containers running"; \

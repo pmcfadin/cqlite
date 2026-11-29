@@ -11,8 +11,9 @@
 //!
 //! ## What is gated on Docker
 //!
-//! The live `sstabledump` comparison needs Docker + a `cassandra:5.0` (or
-//! `cassandra:5.0.x`) image. Exactly like the other Cassandra e2e paths in this
+//! The live `sstabledump` comparison needs Docker + the EXACT pinned image
+//! (`cassandra:5.0.8@sha256:...`, #4259; no floating or looser tag is ever substituted, so a
+//! non-strict run on a box that only has `cassandra:5.0` SKIPS). Exactly like the other Cassandra e2e paths in this
 //! repo (`issue_819_differential_compaction`'s `CQLITE_DIFFERENTIAL_CASSANDRA`
 //! switch, `test-data/scripts/e2e-cassandra-readback.sh`), the live path is
 //! SKIPPED CLEANLY when Docker or the image is absent — the test prints a skip
@@ -62,7 +63,7 @@ const SSTABLEDUMP: &str = "/opt/cassandra/tools/bin/sstabledump";
 /// Docker + pinned Cassandra image is a HARD leg" and only the provisioned nightly sets it.
 /// In strict mode (the `nightly_docker` parity lane, issue #1025) the live BTI
 /// `sstabledump` checks are a HARD leg: a run that would otherwise SKIP because
-/// Docker / the pinned `cassandra:5.0` image is unavailable must PANIC instead,
+/// Docker / the pinned Cassandra 5.0.8 image is unavailable must PANIC instead,
 /// so the HARD leg can never vacuously pass without actually exercising the real
 /// Cassandra 5 reader (issue #28 no-heuristics / #1024 fail-closed mandate).
 /// Without it a missing Docker/image is the clean SKIP, with the reason printed.
@@ -73,20 +74,61 @@ fn require_live_strict() -> bool {
     )
 }
 
-/// Single source of truth for the Cassandra image the BTI leg validates against.
-/// The `nightly_docker` workflow sets `CASSANDRA_IMAGE` (and pulls exactly that
-/// tag) so the hard BTI leg can never validate against a DIFFERENT image than the
-/// stated pin. Defaults to the primary release pin `cassandra:5.0.8` when unset (matching
-/// docker-compose-cassandra5.yml and test-data/scripts/lib/cassandra-image.sh — NOT a second pin).
-fn pinned_cassandra_image() -> String {
-    std::env::var("CASSANDRA_IMAGE")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "cassandra:5.0.8".to_string())
+/// The authority pin by index digest (#4259); same value as `CQLITE_CASSANDRA_IMAGE` in
+/// test-data/scripts/lib/cassandra-image.sh (scripts/ci/check-cassandra-image-pin.sh holds it).
+const PINNED_CASSANDRA_IMAGE: &str =
+    "cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5";
+
+/// The Cassandra image the BTI leg validates against: ALWAYS the exact pin. The
+/// `nightly_docker` workflow exports `CASSANDRA_IMAGE` (the same pin) so the hard leg is
+/// explicit, but the variable is only ever CONFIRMED, never trusted (#4259): any other
+/// non-empty value is rejected with an `Err` naming it (strict mode panics on it,
+/// non-strict mode skips), so an override can never swap in a different image.
+fn pinned_cassandra_image() -> Result<String, String> {
+    pinned_from_override(std::env::var("CASSANDRA_IMAGE").ok().as_deref())
 }
 
-/// Return `true` if the exact image tag is present locally.
+/// Pure core of [`pinned_cassandra_image`] (unit-tested without touching the process env).
+fn pinned_from_override(over: Option<&str>) -> Result<String, String> {
+    match over {
+        Some(v) if !v.trim().is_empty() && v.trim() != PINNED_CASSANDRA_IMAGE => Err(format!(
+            "CASSANDRA_IMAGE='{v}' is not the pinned image '{PINNED_CASSANDRA_IMAGE}'; \
+             overrides are rejected (#4259)"
+        )),
+        _ => Ok(PINNED_CASSANDRA_IMAGE.to_string()),
+    }
+}
+
+#[test]
+fn image_override_is_accepted_only_when_it_is_the_exact_pin() {
+    assert_eq!(pinned_from_override(None).unwrap(), PINNED_CASSANDRA_IMAGE);
+    assert_eq!(
+        pinned_from_override(Some("")).unwrap(),
+        PINNED_CASSANDRA_IMAGE
+    );
+    assert_eq!(
+        pinned_from_override(Some(PINNED_CASSANDRA_IMAGE)).unwrap(),
+        PINNED_CASSANDRA_IMAGE
+    );
+    // Built from a suffix so no floating image literal sits in the tree (#4259 pin check).
+    for suffix in [":5.0", ":5.0.8", ":5.0.2", ":latest"] {
+        let bad = format!("cassandra{suffix}");
+        let err = pinned_from_override(Some(&bad)).unwrap_err();
+        assert!(err.contains(&bad), "rejection must name '{bad}': {err}");
+    }
+}
+
+/// Return `true` if the exact image is present locally. A digest-pinned reference
+/// (`repo:tag@sha256:...`) never appears as `repo:tag` in `docker images`, so it is
+/// resolved with `docker image inspect` (which accepts the digest form) instead.
 fn image_present_locally(listing: &str, image: &str) -> bool {
+    use docker_probe::{bounded_probe, ProbeOutcome, DOCKER_PROBE_TIMEOUT};
+    if image.contains('@') {
+        return matches!(
+            bounded_probe("docker", &["image", "inspect", image], DOCKER_PROBE_TIMEOUT),
+            ProbeOutcome::Completed { success: true, .. }
+        );
+    }
     listing.lines().any(|line| line.trim() == image)
 }
 
@@ -96,15 +138,14 @@ fn image_present_locally(listing: &str, image: &str) -> bool {
 ///
 /// In strict mode (`CQLITE_REQUIRE_LIVE_CASSANDRA=1`, the `nightly_docker` HARD leg) we
 /// REQUIRE the EXACT pinned image (`CASSANDRA_IMAGE`, default `cassandra:5.0.8`):
-/// we do NOT fall back to a looser `cassandra:5.0` (or any other `5.0.*`) tag, so
+/// we do NOT fall back to a looser (`5.0`, `5.0.*`) tag, so
 /// the hard leg validates against the stated pin and never a different image that
-/// merely happens to be on the runner. Outside strict mode we keep the lenient
-/// local-tag discovery (exact pin, then `cassandra:5.0`, then any `cassandra:5.0.*`)
-/// for dev convenience.
+/// merely happens to be on the runner. Outside strict mode the same exact pin is still
+/// required (#4259): a missing pin is a clean SKIP, never a substituted looser tag.
 fn try_cassandra_5_image() -> Result<String, String> {
     use docker_probe::{bounded_probe, ProbeOutcome, DOCKER_PROBE_TIMEOUT};
 
-    let pinned = pinned_cassandra_image();
+    let pinned = pinned_cassandra_image()?;
     // 1. Docker daemon reachable? Bounded probe (issue #1819): an unresponsive
     //    daemon (`docker info` blocks forever) must surface as an `Err` reason
     //    within a few seconds, never wedge the gate. In strict mode the caller
@@ -150,32 +191,22 @@ fn try_cassandra_5_image() -> Result<String, String> {
         return Err(format!(
             "strict mode requires the EXACT pinned image '{pinned}' (CASSANDRA_IMAGE) but it is \
              not present locally; the lane must pull '{pinned}' before this leg (no fallback to a \
-             looser cassandra:5.0 tag)"
+             looser tag)"
         ));
     }
 
-    // Non-strict (dev convenience): prefer the exact pin, then "cassandra:5.0",
-    // then any "cassandra:5.0.*".
+    // Non-strict (dev convenience): still ONLY the exact pin (#4259: no floating or
+    // looser tag); a missing pin is a clean SKIP.
     if image_present_locally(&listing, &pinned) {
         return Ok(pinned);
     }
-    let mut candidate: Option<String> = None;
-    for line in listing.lines() {
-        let line = line.trim();
-        if line == "cassandra:5.0" {
-            return Ok(line.to_string());
-        }
-        if line.starts_with("cassandra:5.0.") && candidate.is_none() {
-            candidate = Some(line.to_string());
-        }
-    }
-    candidate.ok_or_else(|| {
-        format!("no usable Cassandra 5 image present locally (looked for '{pinned}', cassandra:5.0, cassandra:5.0.*)")
-    })
+    Err(format!(
+        "pinned Cassandra image '{pinned}' is not present locally (pull it to run this leg)"
+    ))
 }
 
-/// Pick a usable `cassandra:5.0*` image, or `None` if Docker is unavailable or no
-/// 5.0 image is present. Mirrors the honest gating of the other Cassandra e2e
+/// Pick the exact pinned Cassandra image, or `None` if Docker is unavailable or the
+/// pin is not present locally. Mirrors the honest gating of the other Cassandra e2e
 /// paths: a missing daemon/image is a SKIP, never a failure — EXCEPT under
 /// strict mode (`CQLITE_REQUIRE_LIVE_CASSANDRA=1`, the `nightly_docker` HARD leg, issue
 /// #1025), where an unavailable Cassandra is a FAIL (panic) so the HARD leg can
@@ -189,7 +220,7 @@ fn cassandra_5_image() -> Option<String> {
                     "CQLITE_REQUIRE_LIVE_CASSANDRA=1 (strict nightly_docker BTI leg) but the live \
                      Cassandra 5 sstabledump check cannot run: {reason}. The BTI HARD leg must \
                      not vacuously pass — the workflow must provision Docker + the pinned \
-                     cassandra:5.0.8 image before this leg (issue #1025 fail-closed mandate)."
+                     pinned Cassandra 5.0.8 image before this leg (issue #1025 fail-closed mandate)."
                 );
             }
             None
@@ -330,13 +361,13 @@ async fn write_mixed_bti(dir: &Path) -> SSTableInfo {
 /// (Statistics.db `da` `StatsMetadata`, incl. the covered-clustering `Slice`),
 /// `PartitionIndex.load` (the canonical `Partitions.db` `[firstPos|keyCount|root]`
 /// footer + first/last keys), and the BTI `Data.db` reader. Skipped cleanly when
-/// Docker / a `cassandra:5.0` image is absent.
+/// Docker / the pinned Cassandra image is absent.
 #[tokio::test]
 async fn bti_writer_output_reads_under_cassandra5_sstabledump() {
     let Some(image) = cassandra_5_image() else {
         eprintln!(
             "[skip] bti_writer_output_reads_under_cassandra5_sstabledump: Docker or a \
-             cassandra:5.0 image is not available. CI runs this via the sstabledump-validator \
+             pinned Cassandra image is not available. CI runs this via the sstabledump-validator \
              / e2e harness (see the test module docs)."
         );
         return;
@@ -448,7 +479,7 @@ async fn bti_narrow_only_writer_output_reads_under_cassandra5_sstabledump() {
     let Some(image) = cassandra_5_image() else {
         eprintln!(
             "[skip] bti_narrow_only_writer_output_reads_under_cassandra5_sstabledump: Docker / \
-             cassandra:5.0 image not available."
+             pinned Cassandra image not available."
         );
         return;
     };

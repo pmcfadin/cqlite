@@ -66,6 +66,9 @@ test-data/*.env
 test-data/perf-corpus-*
 tools/*
 cqlite-flight/Dockerfile
+test-data/docker/*
+trino-connector/docker/*
+cqlite-core/tests/issue_911_bti_sstabledump_parity.rs
 bindings/node/__test__/*'
 if [ "$declared_got" = "$declared_want" ]; then
   ok "declared harness-path set matches the #4266-issue-declared list exactly (order included)"
@@ -101,6 +104,7 @@ classify '.roborev.toml'                         RUN ".roborev.toml -> RUN"
 classify 'rust-toolchain.toml'                   RUN "rust-toolchain.toml -> RUN"
 classify 'Cargo.lock'                            RUN "Cargo.lock -> RUN"
 classify 'Cargo.toml'                            RUN "Cargo.toml (root) -> RUN"
+classify 'test-data/docker/docker-compose-cassandra5.yml' RUN "compose image pin (#4259) -> RUN"
 classify 'test-data/scripts/check-dataset-manifest.sh' RUN "test-data/scripts/* (#3493 manifest guard) -> RUN"
 classify 'tools/ws0-corpus-gen/src/measurement_corpus.rs' RUN "tools/* (ws0-corpus-gen determinism oracle) -> RUN"
 classify 'cqlite-flight/Dockerfile'              RUN "cqlite-flight/Dockerfile (#2870 rust-pin lockstep) -> RUN"

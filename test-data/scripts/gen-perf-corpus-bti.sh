@@ -81,7 +81,8 @@ MANIFEST_PY="$SCRIPT_DIR/write-perf-corpus-bti-manifest.py"
 
 # --------------------------------------------------------------- defaults ----
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/cassandra-image.sh"
-IMAGE="${IMAGE:-$CQLITE_CASSANDRA_IMAGE}"
+cqlite_cassandra_require_pinned "${IMAGE:-}" IMAGE || exit 1   # no inherited override (#4259)
+IMAGE="$CQLITE_CASSANDRA_IMAGE"
 CONTAINER="${CONTAINER:-cqlite-perf-bti-3234}"
 # docker needs sudo on the agent fleet machines; override with DOCKER=docker.
 DOCKER="${DOCKER:-sudo -n docker}"
@@ -245,7 +246,7 @@ while [ $# -gt 0 ]; do
     --table) need_arg "$@"; TBL="$2"; TBL_EXPLICIT=1; shift 2 ;;
     --dump-generations) need_arg "$@"; DUMP_GENERATIONS="$2"; shift 2 ;;
     --min-data-db-bytes) need_arg "$@"; MIN_DATA_DB_BYTES="$2"; MIN_DATA_DB_EXPLICIT=1; shift 2 ;;
-    --image) need_arg "$@"; IMAGE="$2"; shift 2 ;;
+    --image) need_arg "$@"; cqlite_cassandra_require_pinned "$2" --image || exit 1; IMAGE="$CQLITE_CASSANDRA_IMAGE"; shift 2 ;;
     --container) need_arg "$@"; CONTAINER="$2"; shift 2 ;;
     --manifest-out) need_arg "$@"; MANIFEST_OUT="$2"; MANIFEST_OUT_EXPLICIT=1; shift 2 ;;
     --publish-manifest) PUBLISH_MANIFEST=1; shift ;;

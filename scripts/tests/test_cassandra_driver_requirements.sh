@@ -187,12 +187,12 @@ lib_pins="$(sort <<<"$(printf '%s\n' "${_CQLITE_CASSANDRA_RELEASES[@]}")")"
 [ "$manifest_pins" = "$lib_pins" ] && ok "the lib's release table equals the manifest's primary + additional pins" \
   || bad "lib release table != manifest pins: lib=[$lib_pins] manifest=[$manifest_pins]"
 primary="$(python3 -c "$PINS_PY" "$ROOT/test-data/cassandra-parity-manifest.yml" | head -1)"
-sel() { CQLITE_CASSANDRA_RELEASE="$1" bash -c '. "$0/test-data/scripts/lib/cassandra-image.sh" && echo "$CQLITE_CASSANDRA_VERSION $CQLITE_CASSANDRA_REF $CQLITE_CASSANDRA_GIT_SHA $CQLITE_CASSANDRA_IMAGE"' "$ROOT" 2>/dev/null; }
+sel() { CQLITE_CASSANDRA_AUDIT_CARRIED_OVER=1 CQLITE_CASSANDRA_RELEASE="$1" bash -c '. "$0/test-data/scripts/lib/cassandra-image.sh" && echo "$CQLITE_CASSANDRA_VERSION $CQLITE_CASSANDRA_REF $CQLITE_CASSANDRA_GIT_SHA $CQLITE_CASSANDRA_IMAGE"' "$ROOT" 2>/dev/null; }
 got="$(sel 5.0.8)"
-[ "$got" = "${primary% *} cassandra-${primary% *} ${primary#* } cassandra:${primary% *}" ] \
+[ "$got" = "${primary% *} cassandra-${primary% *} ${primary#* } cassandra:${primary% *}@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5" ] \
   && ok "CQLITE_CASSANDRA_RELEASE=5.0.8 selects the coherent primary tuple (version, ref, sha, image)" || bad "5.0.8 tuple: $got"
 got="$(sel 5.0.2)"
-[ "$got" = "5.0.2 cassandra-5.0.2 f278f6774fc76465c182041e081982105c3e7dbb cassandra:5.0.2" ] \
+[ "$got" = "5.0.2 cassandra-5.0.2 f278f6774fc76465c182041e081982105c3e7dbb cassandra:5.0.2@sha256:9945dafdc759800f1e129ee871e45c9d3aa304fb5149148bde8685ae9812b81b" ] \
   && ok "CQLITE_CASSANDRA_RELEASE=5.0.2 still selects its coherent declared (additional-pin) tuple" || bad "5.0.2 tuple: $got"
 got="$(sel "")"
 [ "${got%% *}" = "$CQLITE_CASSANDRA_DEFAULT_RELEASE" ] && ok "the default release is $CQLITE_CASSANDRA_DEFAULT_RELEASE" || bad "default tuple: $got"

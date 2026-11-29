@@ -21,7 +21,8 @@ WORK_DIR="/tmp/e2e_collections"
 EXPORT_DIR="$WORK_DIR/export"
 MUTATIONS_DIR="e2e_collections"
 DOCKER_CONTAINER="cqlite-e2e-collections"
-DOCKER_IMAGE="cassandra:5.0"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/../test-data/scripts/lib" && pwd)/cassandra-image.sh"  # the Cassandra pin (#4259)
+DOCKER_IMAGE="$CQLITE_CASSANDRA_IMAGE"
 
 # Flags
 NO_DOCKER=0
