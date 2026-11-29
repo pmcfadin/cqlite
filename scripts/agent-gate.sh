@@ -22257,7 +22257,7 @@ run_test_tiers() {
     echo ">>> [$name] python3 $guard"
     if (cd "$REPO_ROOT" && python3 "$guard") >"$log" 2>&1; then
       local measured
-      measured="$(grep -m1 -E '^test-tiers: [1-9][0-9]* test targets in [1-9][0-9]* workspace packages enumerated from cargo metadata; small: [0-9]+ RECOGNISED, medium: [0-9]+ RECOGNISED, large: [0-9]+ RECOGNISED; [0-9]+ quarantined, [0-9]+ deleted; 0 problems$' "$log" || true)"
+      measured="$(grep -m1 -E '^test-tiers: [1-9][0-9]* test targets in [1-9][0-9]* workspace packages enumerated from cargo metadata; small: [0-9]+ RECOGNISED, medium: [0-9]+ RECOGNISED, large: [0-9]+ RECOGNISED; [0-9]+ quarantined, [0-9]+ provisional; 0 problems$' "$log" || true)"
       if [ -n "$measured" ]; then
         status=PASS
         grep -E '^test-tiers: ' "$log" | tail -40

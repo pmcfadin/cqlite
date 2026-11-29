@@ -3616,7 +3616,7 @@ It FAILs on: an unregistered target (naming the target and the sets that compile
 that no longer exists; two entries covering the same (target, set); a compiling set of an entry's tier that no
 entry of that tier covers; an entry that names an undeclared set or a set the matrix does not run in that
 tier; and a quarantine past its `expires` date (naming the target and its issue). `quarantined` needs
-`issue:` and `expires:`; `deleted` and `quarantined` entries run in no profile. It never SKIPs: cargo,
+`issue:` and `expires:`; `quarantined` entries run in no profile (there is no `deleted` disposition: a deleted target is gone from cargo metadata, so its entry fails as stale). It never SKIPs: cargo,
 python3 and PyYAML are mandatory.
 
 It prints `small: N RECOGNISED, medium: N RECOGNISED, large: N RECOGNISED`, so an empty tier reads
@@ -3625,11 +3625,18 @@ prints non-failing `compiled-not-executed` lines: declared features that no tier
 registered targets that compile under none of their tier's sets (phase 2.8 closes these). Executing lanes
 arrive in phase 4. Until then "executed" means the target is selected by its tier's nextest profile.
 
+Entries marked `provisional: true` (124 at seeding) have no census row, because the census could not build
+them without extra features, so their tier is an unmeasured guess (`small`). The summary line counts them as
+`N provisional`; phase 2 measures and re-tiers them. Package feature matrices are mandatory: a package with
+test targets and no `feature_sets` entry fails.
+
 **Profile sync (task 1.7): generate and verify.** The `small`, `medium` and `large` profiles in
 `.config/nextest.toml` sit between `BEGIN/END GENERATED test-tiers profiles` markers. Their `default-filter`
 is generated from the registry. After editing the registry run `python3 scripts/ci/check_test_tiers.py
 --write`. The check only reads the file, and FAILs naming `--write` when the block is stale. Do not edit the
-block by hand. The `default` profile is untouched. Self-test: `scripts/tests/test_test_tiers_inventory.sh`
+block by hand. The check compares the whole block byte for byte with a fresh regeneration, and `--write`
+refuses an invalid registry. The `default` profile is untouched. Opt-in `--verify-nextest --verify-package <pkg>`
+asks `cargo nextest list` itself whether each profile lists the registered targets; it builds, so the gate does not run it. Self-test: `scripts/tests/test_test_tiers_inventory.sh`
 (in `tooling-tests`), with a negative control for each FAIL rule.
 
 ### `features-load-bearing` — every declared feature must change something (#1698)

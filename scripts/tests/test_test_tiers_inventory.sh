@@ -96,14 +96,112 @@ import sys,re
 p=sys.argv[1]+"/nextest.toml"; s=open(p).read()
 open(p,"w").write(s.replace("binary_id(=pk::t_one)","none()"))
 PY
-NO_GEN=1 run N8 "$BASE_SETS$GOOD_TESTS"; expect_fail N8 "a stale profile" 'nextest profile `medium` is stale vs the registry'
+NO_GEN=1 run N8 "$BASE_SETS$GOOD_TESTS"; expect_fail N8 "a stale profile" 'differs from the registry \(byte-for-byte'
 # N8b profiles absent entirely
 write_nextest; NO_GEN=1 run N8b "$BASE_SETS$GOOD_TESTS"; : >"$W/nextest.toml"
 OUT="$(TEST_TIERS_TODAY=2030-01-01 python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/reg.yml" --nextest "$W/nextest.toml" 2>&1)"; RC=$?
-expect_fail N8b "missing profiles" 'has no generated default-filter'
+expect_fail N8b "missing profiles" 'exactly one BEGIN and one END marker, found 0 and 0'
 # N9 compiled-not-executed is reported but never fails
 run P9 "$BASE_SETS$GOOD_TESTS"
 grep -q 'compiled-not-executed' <<<"$OUT" && ok "P9 compiled-not-executed line reported" || bad "P9 no compiled-not-executed line"
+
+# ---- review round 1 additions ----
+# P10/N10 the generated block is verified BYTE FOR BYTE (a comment edit inside the markers has the same binary ids)
+run P10 "$BASE_SETS$GOOD_TESTS"; expect_pass "P10 fresh profiles"
+sed -i 's/^# Binary ids are nextest.s:.*/# tampered comment/' "$W/nextest.toml"
+NO_GEN=1 run N10 "$BASE_SETS$GOOD_TESTS"; expect_fail N10 "a same-ids edit inside the markers" 'differs from the registry \(byte-for-byte'
+# N11 duplicated markers
+run P11 "$BASE_SETS$GOOD_TESTS"; cp "$W/nextest.toml" "$W/dup.tmp"; cat "$W/dup.tmp" >>"$W/nextest.toml"
+NO_GEN=1 run N11 "$BASE_SETS$GOOD_TESTS"; expect_fail N11 "duplicated markers" 'exactly one BEGIN and one END marker, found 2 and 2'
+# N11b a profile defined outside the markers
+run P11b "$BASE_SETS$GOOD_TESTS"; printf '\n[profile.small]\ndefault-filter = "all()"\n' >>"$W/nextest.toml"
+NO_GEN=1 run N11b "$BASE_SETS$GOOD_TESTS"; expect_fail N11b "a profile outside the markers" 'defined outside the generated markers'
+# N12 `deleted` is not a disposition: a live target cannot be silently excluded
+run N12 "$BASE_SETS
+  - {target: \"pk\", tier: small}
+  - {target: \"pk::t_one\", tier: medium, disposition: deleted}
+  - {target: \"pk::t_opt\", tier: medium, feature_sets: [with-opt]}"; expect_fail N12 "pk::t_one deleted" 'pk::t_one: `disposition` must be `quarantined`'
+# N13 package with tests but no feature_sets entry
+run N13 "version: 1
+feature_sets:
+  other: {default: {tiers: [small]}}
+tests:
+  - {target: \"pk\", tier: small}
+  - {target: \"pk::t_one\", tier: medium}
+  - {target: \"pk::t_opt\", tier: medium}"; expect_fail N13 "package pk without a matrix" 'package pk has test targets but no feature_sets entry'
+# bin/example/bench ids and an unmapped kind
+cat >"$W/meta2.json" <<'JSON'
+{"workspace_members":["p1"],"packages":[{"id":"p1","name":"pk","features":{"default":[]},
+ "targets":[{"kind":["lib"],"name":"pk","test":true},
+            {"kind":["bin"],"name":"tool","test":true},
+            {"kind":["example"],"name":"demo","test":true},
+            {"kind":["bench"],"name":"bch","test":true},
+            {"kind":["bench"],"name":"off","test":false}]}]}
+JSON
+SETS2='version: 1
+feature_sets:
+  pk: {default: {tiers: [small]}}
+tests:'
+run_meta() { # meta registry
+  printf '%s\n' "$2" >"$W/reg.yml"; write_nextest
+  python3 "$CHECK" --metadata "$1" --registry "$W/reg.yml" --nextest "$W/nextest.toml" --write >/dev/null 2>&1
+  OUT="$(python3 "$CHECK" --metadata "$1" --registry "$W/reg.yml" --nextest "$W/nextest.toml" 2>&1)"; RC=$?
+}
+run_meta "$W/meta2.json" "$SETS2
+  - {target: \"pk\", tier: small}
+  - {target: \"pk::bin/tool\", tier: small}
+  - {target: \"pk::example/demo\", tier: small}
+  - {target: \"pk::bench/bch\", tier: small}"; expect_pass "P12 bin/example/bench ids"
+grep -q 'binary_id(=pk::bench/bch)' "$W/nextest.toml" && grep -q 'binary_id(=pk::example/demo)' "$W/nextest.toml" && ok "P12 bin/example/bench ids reach the small profile" || bad "P12 ids missing from profile"
+run_meta "$W/meta2.json" "$SETS2
+  - {target: \"pk\", tier: small}
+  - {target: \"pk::bin/tool\", tier: small}
+  - {target: \"pk::example/demo\", tier: small}"; expect_fail N12b "unregistered bench" 'unregistered target pk::bench/bch'
+sed 's/"kind":\["bench"\],"name":"bch"/"kind":["weird"],"name":"bch"/' "$W/meta2.json" >"$W/meta3.json"
+run_meta "$W/meta3.json" "$SETS2
+  - {target: \"pk\", tier: small}
+  - {target: \"pk::bin/tool\", tier: small}
+  - {target: \"pk::example/demo\", tier: small}"; expect_fail N14 "an unmapped kind" 'pk/bch has an unmapped kind'
+# P15 provisional is counted; compiled-not-executed target NAMES are printed
+run P15 "$BASE_SETS
+  - {target: \"pk\", tier: small, provisional: true}
+  - {target: \"pk::t_one\", tier: medium}
+  - {target: \"pk::t_opt\", tier: small, feature_sets: []}"; expect_pass "P15 provisional entry"
+grep -q '1 provisional' <<<"$OUT" && ok "P15 summary line counts provisional entries" || bad "P15 provisional count: $(tail -1 <<<"$OUT")"
+grep -q 'compiled-not-executed targets: 1 .*: pk::t_opt(small)' <<<"$OUT" && ok "P15 compiled-not-executed target is NAMED" || bad "P15 cne names: $(grep 'cne\|compiled-not-executed targets' <<<"$OUT")"
+# N16 malformed inputs fail cleanly (no traceback)
+clean_fail() { # name regex
+  if [ "$RC" -ne 0 ] && grep -qE "$2" <<<"$OUT" && ! grep -q Traceback <<<"$OUT"; then ok "$1 FAILs cleanly: $2"; else bad "$1 rc=$RC out=$(head -3 <<<"$OUT")"; fi
+}
+write_nextest
+OUT="$(python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/nope.yml" --nextest "$W/nextest.toml" 2>&1)"; RC=$?; clean_fail N16a 'cannot read the registry'
+printf 'version: 1\nfeature_sets: [oops\n' >"$W/bad.yml"
+OUT="$(python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/bad.yml" --nextest "$W/nextest.toml" 2>&1)"; RC=$?; clean_fail N16b 'not valid YAML'
+printf 'version: 1\nfeature_sets: [a, b]\ntests: []\n' >"$W/bad.yml"
+OUT="$(python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/bad.yml" --nextest "$W/nextest.toml" 2>&1)"; RC=$?; clean_fail N16c '`feature_sets` must be a non-empty mapping'
+printf 'version: 1\nfeature_sets: {pk: {default: {tiers: [small]}}}\ntests: [{tier: small}, 5]\n' >"$W/bad.yml"
+OUT="$(python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/bad.yml" --nextest "$W/nextest.toml" 2>&1)"; RC=$?; clean_fail N16d 'an entry needs `target`'
+OUT="$(python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/reg.yml" --nextest "$W/nope.toml" 2>&1)"; RC=$?; clean_fail N16e 'cannot read .*nope.toml'
+# N17 --write refuses on an invalid registry and leaves nextest.toml untouched
+write_nextest; cp "$W/nextest.toml" "$W/before.toml"
+OUT="$(python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/bad.yml" --nextest "$W/nextest.toml" --write 2>&1)"; RC=$?
+if [ "$RC" -ne 0 ] && grep -q 'refusing --write' <<<"$OUT" && cmp -s "$W/before.toml" "$W/nextest.toml"; then ok "N17 --write refuses an invalid registry and writes nothing"; else bad "N17 rc=$RC"; fi
+# N18 missing PyYAML (simulated by a shadowing module) is a named refusal, never a traceback
+mkdir -p "$W/noyaml"; printf 'raise ImportError("simulated")\n' >"$W/noyaml/yaml.py"
+OUT="$(PYTHONPATH="$W/noyaml" python3 "$CHECK" --metadata "$W/meta.json" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'PyYAML is a MANDATORY prerequisite' <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "N18 missing PyYAML refuses (exit 2) with the remedy" || bad "N18 rc=$RC out=$OUT"
+# N19 cargo metadata failing is a named failure
+mkdir -p "$W/shim"; printf '#!/bin/sh\necho "error: simulated metadata failure" >&2\nexit 101\n' >"$W/shim/cargo"; chmod +x "$W/shim/cargo"
+OUT="$(PATH="$W/shim:$PATH" python3 "$CHECK" --registry "$W/reg.yml" --nextest "$W/nextest.toml" 2>&1)"; RC=$?
+[ "$RC" -ne 0 ] && grep -q 'cargo metadata --no-deps --locked. failed: error: simulated metadata failure' <<<"$OUT" && ok "N19 failing cargo metadata FAILs naming the cause" || bad "N19 rc=$RC out=$OUT"
+# N20 --verify-nextest (opt-in) FAILs when nextest does not list a registered target; passes when it does
+run P20 "$BASE_SETS$GOOD_TESTS"
+mkdir -p "$W/nx"; printf '#!/bin/sh\necho "{\\"rust-binaries\\":{}}"\n' >"$W/nx/cargo"; chmod +x "$W/nx/cargo"
+OUT="$(PATH="$W/nx:$PATH" python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/reg.yml" --nextest "$W/nextest.toml" --verify-nextest --verify-package pk 2>&1)"; RC=$?
+[ "$RC" -ne 0 ] && grep -q 'does not list registered target pk::t_one' <<<"$OUT" && ok "N20 --verify-nextest FAILs naming an unlisted target" || bad "N20 rc=$RC out=$OUT"
+printf '#!/bin/sh\necho "{\\"rust-binaries\\":{\\"a\\":{\\"binary-id\\":\\"pk\\"},\\"b\\":{\\"binary-id\\":\\"pk::t_one\\"},\\"c\\":{\\"binary-id\\":\\"pk::t_opt\\"}}}"\n' >"$W/nx/cargo"
+OUT="$(PATH="$W/nx:$PATH" python3 "$CHECK" --metadata "$W/meta.json" --registry "$W/reg.yml" --nextest "$W/nextest.toml" --verify-nextest --verify-package pk 2>&1)"; RC=$?
+[ "$RC" -eq 0 ] && ok "P20 --verify-nextest PASSes when nextest lists the targets" || bad "P20 rc=$RC out=$(grep FAIL <<<"$OUT" | head -2)"
 # real tree
 if command -v cargo >/dev/null 2>&1; then
   ROUT="$(cd "$ROOT" && python3 "$CHECK" 2>&1)"; RRC=$?

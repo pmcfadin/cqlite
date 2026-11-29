@@ -92,7 +92,7 @@ filter = 'binary(docker_probe_timeout) | test(/under_cassandra5_sstabledump/)'
 test-group = 'docker'
 
 # BEGIN GENERATED test-tiers profiles (scripts/ci/check_test_tiers.py --write; do not edit by hand)
-# Each tier's default-filter selects exactly the registry entries of that tier (dispositioned entries run nowhere).
+# Each tier's default-filter selects exactly the registry entries of that tier (quarantined entries run nowhere).
 # Binary ids are nextest's: lib = <pkg>, test = <pkg>::<name>, bin = <pkg>::bin/<name>.
 [profile.small]
 default-filter = '''

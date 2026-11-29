@@ -13,10 +13,13 @@ INPUTS
     `default-filter` is GENERATED from the registry between the BEGIN/END markers.
 
 PROFILE-SYNC APPROACH (task 1.7): GENERATE + VERIFY. `--write` regenerates the marked block
-in `.config/nextest.toml` from the registry; the default mode READS the file and FAILs when
-the block is stale ("run --write"). The check never mutates a file. A registered target that
+in `.config/nextest.toml` from the registry (and refuses on an invalid registry); the default
+mode READS the file and compares the whole block BYTE FOR BYTE with a fresh in-memory
+regeneration, FAILing when it differs or the markers are missing/duplicated. Opt-in
+`--verify-nextest --verify-package P` additionally asks `cargo nextest list` (which BUILDS) and
+is not part of the gate. A registered target that
 is selected by no profile (the block lacks it) therefore fails as a stale block. Dispositioned
-entries (`quarantined`, `deleted`) are deliberately selected by NO profile.
+entries (`quarantined`) are deliberately selected by NO profile.
 
 NEXTEST BINARY IDS are the registry key: lib = `<pkg>`, integration test = `<pkg>::<name>`,
 bin = `<pkg>::bin/<name>`, example = `<pkg>::example/<name>`.
@@ -25,7 +28,8 @@ FEATURE SETS are declared per crate with the tiers that compile and run them. A 
 "compiles under" a set when its `required-features` are within the set's feature closure
 (default features included unless `no_default_features`). An entry with no `feature_sets`
 covers every declared set of the crate that lists the entry's tier. Rules (all FAIL):
-  unregistered target; stale entry (target gone); unknown feature set; entry tier not run
+  unregistered target; package with tests but no matrix; stale entry (target gone, also the only way
+  a deleted target is handled: there is no `deleted` disposition); unmapped target kind; unknown feature set; entry tier not run
   by a named set; a compiling set of the entry's tier left uncovered by every entry of that
   tier; two entries covering the same (target, set); expired quarantine; malformed entry.
 NON-FAILING reports: `compiled-not-executed` (declared features no tier's matrix enables;
@@ -52,7 +56,7 @@ except ImportError:  # a verdict that was not measured is not a verdict
 TIERS = ("small", "medium", "large")
 BEGIN = "# BEGIN GENERATED test-tiers profiles (scripts/ci/check_test_tiers.py --write; do not edit by hand)"
 END = "# END GENERATED test-tiers profiles"
-ENTRY_KEYS = {"target", "tier", "feature_sets", "disposition", "issue", "expires", "isolation_reason"}
+ENTRY_KEYS = {"target", "tier", "feature_sets", "disposition", "issue", "expires", "isolation_reason", "provisional"}
 SET_KEYS = {"tiers", "features", "no_default_features"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -69,12 +73,14 @@ def target_id(pkg, t):
         return f"{pkg}::bin/{t['name']}"
     if "example" in kinds:
         return f"{pkg}::example/{t['name']}"
+    if "bench" in kinds:
+        return f"{pkg}::bench/{t['name']}"
     if any(k in ("lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro") for k in kinds):
         return pkg
     return None
 
 
-def enumerate_targets(meta):
+def enumerate_targets(meta, problems):
     """-> ({id: required_features}, {pkg: declared features map}); testable targets only."""
     ws = set(meta["workspace_members"])
     targets, feats = {}, {}
@@ -87,6 +93,7 @@ def enumerate_targets(meta):
                 continue
             tid = target_id(p["name"], t)
             if tid is None:
+                problems.append(f"testable target {p['name']}/{t['name']} has an unmapped kind {t['kind']}; map it in target_id() rather than dropping it")
                 continue
             targets[tid] = list(t.get("required-features") or [])
     return targets, feats
@@ -113,26 +120,47 @@ def pkg_of(tid):
 
 
 def load_registry(path, problems):
-    with open(path) as fh:
-        doc = yaml.safe_load(fh)
+    try:
+        with open(path) as fh:
+            doc = yaml.safe_load(fh)
+    except OSError as e:
+        problems.append(f"cannot read the registry {path}: {e.strerror}")
+        return {}, []
+    except yaml.YAMLError as e:
+        problems.append(f"the registry {path} is not valid YAML: {str(e).splitlines()[0] if str(e) else 'parse error'}")
+        return {}, []
     if not isinstance(doc, dict) or doc.get("version") != 1:
         problems.append(f"{path}: top level must be a mapping with `version: 1`")
         return {}, []
-    sets = doc.get("feature_sets") or {}
-    entries = doc.get("tests") or []
-    for crate, by in sets.items():
-        if not isinstance(by, dict):
+    sets = doc.get("feature_sets")
+    entries = doc.get("tests")
+    if not isinstance(sets, dict) or not sets:
+        problems.append("`feature_sets` must be a non-empty mapping of package -> named sets")
+        sets = {}
+    if not isinstance(entries, list):
+        problems.append("`tests` must be a list of entries")
+        entries = []
+    for crate, by in list(sets.items()):
+        if not isinstance(by, dict) or not by:
             problems.append(f"feature_sets.{crate}: must map set name -> definition")
+            sets[crate] = {}
             continue
         for name, d in by.items():
-            d = d or {}
+            if d is None:
+                d = by[name] = {}
+            if not isinstance(d, dict):
+                problems.append(f"feature_sets.{crate}.{name}: must be a mapping")
+                by[name] = {"tiers": []}
+                continue
             bad = set(d) - SET_KEYS
-            if bad or not d.get("tiers") or any(t not in TIERS for t in d["tiers"]):
-                problems.append(f"feature_sets.{crate}.{name}: needs `tiers` (subset of {TIERS}); unknown keys {sorted(bad)}")
+            tiers = d.get("tiers")
+            if bad or not isinstance(tiers, list) or not tiers or any(t not in TIERS for t in tiers):
+                problems.append(f"feature_sets.{crate}.{name}: needs `tiers` (non-empty subset of {TIERS}); unknown keys {sorted(bad)}")
+                d["tiers"] = []
     return sets, entries
 
 
-def validate_entries(entries, today, problems):
+def validate_entries(entries, problems):
     out = []
     for i, e in enumerate(entries):
         where = f"tests[{i}]"
@@ -146,23 +174,40 @@ def validate_entries(entries, today, problems):
         if e.get("tier") not in TIERS:
             problems.append(f"{where}: `tier` must be one of {TIERS}")
             continue
+        if "feature_sets" in e and not isinstance(e["feature_sets"], list):
+            problems.append(f"{where}: `feature_sets` must be a list")
+            e["feature_sets"] = []
+        if "provisional" in e and e["provisional"] is not True:
+            problems.append(f"{where}: `provisional` is either `true` or absent")
         disp = e.get("disposition")
-        if disp not in (None, "quarantined", "deleted"):
-            problems.append(f"{where}: `disposition` must be quarantined or deleted")
+        # `deleted` is deliberately NOT a disposition: a deleted target is gone from cargo metadata, so its
+        # entry is a stale entry and fails; keeping an entry for a live target as "deleted" would be a silent
+        # permanent exclusion from every tier.
+        if disp not in (None, "quarantined"):
+            problems.append(f"{where}: `disposition` must be `quarantined` (or absent); delete the entry when the target is deleted")
         if disp == "quarantined":
             exp = str(e.get("expires", ""))
-            if not isinstance(e.get("issue"), int) or not DATE_RE.match(exp):
+            if isinstance(e.get("issue"), bool) or not isinstance(e.get("issue"), int) or not DATE_RE.match(exp):
                 problems.append(f"{where}: a quarantine needs an integer `issue` and `expires: YYYY-MM-DD`")
             else:
                 try:
-                    if datetime.date.fromisoformat(exp) < today:
-                        problems.append(f"{where}: QUARANTINE EXPIRED {exp} (issue #{e['issue']}); fix, delete or re-quarantine with a reviewed new date")
+                    datetime.date.fromisoformat(exp)
                 except ValueError:
                     problems.append(f"{where}: `expires` {exp} is not a calendar date")
         elif disp is None and ("issue" in e or "expires" in e):
             problems.append(f"{where}: `issue`/`expires` belong to a quarantine only")
         out.append(e)
     return out
+
+
+def check_expiry(entries, today, problems):
+    for e in entries:
+        if e.get("disposition") == "quarantined" and DATE_RE.match(str(e.get("expires", ""))):
+            try:
+                if datetime.date.fromisoformat(str(e["expires"])) < today:
+                    problems.append(f"entry {e['target']}: QUARANTINE EXPIRED {e['expires']} (issue #{e['issue']}); fix, delete or re-quarantine with a reviewed new date")
+            except ValueError:
+                pass
 
 
 def check(targets, feats, sets, entries, problems):
@@ -173,7 +218,7 @@ def check(targets, feats, sets, entries, problems):
     for tid in sorted(by_target):
         if tid not in targets:
             problems.append(f"stale entry: {tid} names a target that does not exist")
-    cne_targets, covered = [], {}
+    cne_targets, covered, nomatrix = [], {}, set()
     for crate, by in sets.items():
         feat_map = feats.get(crate)
         if feat_map is None:
@@ -189,6 +234,9 @@ def check(targets, feats, sets, entries, problems):
         crate = pkg_of(tid)
         es = by_target.get(tid, [])
         csets = sets.get(crate, {})
+        if not csets and crate not in nomatrix:
+            nomatrix.add(crate)
+            problems.append(f"package {crate} has test targets but no feature_sets entry; declare its matrix (at least `default`)")
         if not es:
             compiling = [n for n, d in csets.items()
                          if set(targets[tid]) <= closure(feats.get(crate, {}), d.get("features") or [], bool(d.get("no_default_features")))]
@@ -227,7 +275,7 @@ def check(targets, feats, sets, entries, problems):
 def profile_block(entries):
     sel = {t: sorted({e["target"] for e in entries if e["tier"] == t and not e.get("disposition")}) for t in TIERS}
     lines = [BEGIN,
-             "# Each tier's default-filter selects exactly the registry entries of that tier (dispositioned entries run nowhere).",
+             "# Each tier's default-filter selects exactly the registry entries of that tier (quarantined entries run nowhere).",
              "# Binary ids are nextest's: lib = <pkg>, test = <pkg>::<name>, bin = <pkg>::bin/<name>."]
     for t in TIERS:
         body = " |\n  ".join(f"binary_id(={x})" for x in sel[t]) or "none()"
@@ -236,20 +284,44 @@ def profile_block(entries):
     return "\n".join(lines) + "\n", sel
 
 
-def split_nextest(text):
-    if BEGIN in text and END in text:
-        head, rest = text.split(BEGIN, 1)
-        _, tail = rest.split(END, 1)
-        return head, tail.lstrip("\n")
-    return None, None
+def marker_span(text):
+    """-> (start, end_exclusive) of the generated block, or an error string (missing / duplicated markers)."""
+    if text.count(BEGIN) != 1 or text.count(END) != 1:
+        return f"expected exactly one BEGIN and one END marker, found {text.count(BEGIN)} and {text.count(END)}"
+    i, j = text.index(BEGIN), text.index(END)
+    if j < i:
+        return "END marker precedes BEGIN marker"
+    return i, j + len(END) + (1 if text[j + len(END):j + len(END) + 1] == "\n" else 0)
 
 
-def parse_profile_ids(text):
-    got = {}
-    for t in TIERS:
-        m = re.search(rf"\[profile\.{t}\]\s*\ndefault-filter = '''(.*?)'''", text, re.S)
-        got[t] = None if not m else sorted(re.findall(r"binary_id\(=([^)]+)\)", m.group(1)))
-    return got
+def outside_profiles(text):
+    return [t for t in TIERS if re.search(rf"^\[profile\.{t}\]", text, re.M)]
+
+
+def verify_nextest(entries, targets, feats, sets, packages, problems):
+    """Opt-in: ask nextest itself which binaries each tier profile selects (needs a build)."""
+    for tier in TIERS:
+        for pkg in packages:
+            r = subprocess.run(["cargo", "nextest", "list", "-p", pkg, "--profile", tier, "--list-type", "binaries-only",
+                                "--message-format", "json"], cwd=repo_root(), capture_output=True, text=True)
+            if r.returncode != 0:
+                problems.append(f"`cargo nextest list -p {pkg} --profile {tier}` failed: {r.stderr.strip().splitlines()[-1] if r.stderr.strip() else r.returncode}")
+                continue
+            try:
+                listed = {v["binary-id"] for v in json.loads(r.stdout)["rust-binaries"].values()}
+            except (ValueError, KeyError):
+                problems.append(f"`cargo nextest list -p {pkg} --profile {tier}` printed unparseable JSON")
+                continue
+            dflt = sets.get(pkg, {}).get("default")
+            for e in entries:
+                if e["target"] not in targets or pkg_of(e["target"]) != pkg or e["tier"] != tier or e.get("disposition"):
+                    continue
+                if dflt is None or tier not in dflt["tiers"]:
+                    continue
+                if not set(targets[e["target"]]) <= closure(feats.get(pkg, {}), dflt.get("features") or [], bool(dflt.get("no_default_features"))):
+                    continue  # not built under the default set: nextest cannot list it there
+                if e["target"] not in listed:
+                    problems.append(f"nextest profile `{tier}` does not list registered target {e['target']} (verified by cargo nextest)")
 
 
 def main():
@@ -259,47 +331,85 @@ def main():
     ap.add_argument("--nextest", default=os.path.join(root, ".config/nextest.toml"))
     ap.add_argument("--metadata", help="cargo metadata JSON file (default: run `cargo metadata --no-deps`)")
     ap.add_argument("--write", action="store_true", help="regenerate the nextest profile block from the registry")
+    ap.add_argument("--verify-nextest", action="store_true",
+                    help="opt-in (BUILDS test binaries): ask `cargo nextest list` whether each tier profile lists the registered targets of --verify-package")
+    ap.add_argument("--verify-package", action="append", default=[], help="package to verify with --verify-nextest (repeatable)")
     a = ap.parse_args()
-    today = datetime.date.fromisoformat(os.environ["TEST_TIERS_TODAY"]) if os.environ.get("TEST_TIERS_TODAY") else datetime.date.today()
+    try:
+        today = datetime.date.fromisoformat(os.environ["TEST_TIERS_TODAY"]) if os.environ.get("TEST_TIERS_TODAY") else datetime.date.today()
+    except ValueError:
+        print("test-tiers: FAIL: TEST_TIERS_TODAY is not YYYY-MM-DD")
+        return 2
     if a.metadata:
-        with open(a.metadata) as fh:
-            meta = json.load(fh)
-    else:
-        r = subprocess.run(["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"], cwd=root, capture_output=True, text=True)
-        if r.returncode != 0:
-            print("test-tiers: `cargo metadata --no-deps` failed:\n" + r.stderr, file=sys.stderr)
+        try:
+            with open(a.metadata) as fh:
+                meta = json.load(fh)
+        except (OSError, ValueError) as e:
+            print(f"test-tiers: FAIL: cannot read cargo metadata file {a.metadata}: {e}")
             return 2
-        meta = json.loads(r.stdout)
-    targets, feats = enumerate_targets(meta)
+    else:
+        try:
+            r = subprocess.run(["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"], cwd=root, capture_output=True, text=True)
+        except OSError as e:
+            print(f"test-tiers: FAIL: cannot run cargo: {e}")
+            return 2
+        if r.returncode != 0:
+            print("test-tiers: FAIL: `cargo metadata --no-deps --locked` failed: " + (r.stderr.strip().splitlines() or ["no stderr"])[-1])
+            return 2
+        try:
+            meta = json.loads(r.stdout)
+        except ValueError:
+            print("test-tiers: FAIL: `cargo metadata` printed unparseable JSON")
+            return 2
     problems = []
+    targets, feats = enumerate_targets(meta, problems)
     sets, raw = load_registry(a.registry, problems)
-    entries = validate_entries(raw, today, problems)
+    entries = validate_entries(raw, problems)
+    if a.write and problems:
+        for p in problems:
+            print(f"test-tiers: FAIL: {p}")
+        print("test-tiers: FAIL: refusing --write: the registry/metadata is invalid (fix the problems above first)")
+        return 1
+    check_expiry(entries, today, problems)
     cne_targets, covered = check(targets, feats, sets, entries, problems)
 
     block, sel = profile_block(entries)
-    with open(a.nextest) as fh:
-        text = fh.read()
-    head, tail = split_nextest(text)
+    try:
+        with open(a.nextest) as fh:
+            text = fh.read()
+    except OSError as e:
+        print(f"test-tiers: FAIL: cannot read {a.nextest}: {e.strerror}")
+        return 2
+    span = marker_span(text)
     if a.write:
-        if head is None:
-            head, tail = text.rstrip("\n") + "\n\n", ""
+        if isinstance(span, str):
+            if text.count(BEGIN) or text.count(END):
+                print(f"test-tiers: FAIL: refusing --write: {span}")
+                return 1
+            new = text.rstrip("\n") + "\n\n" + block
+        else:
+            new = text[:span[0]] + block + text[span[1]:]
         with open(a.nextest, "w") as fh:
-            fh.write(head + block + (("\n" + tail) if tail else ""))
+            fh.write(new)
         print(f"test-tiers: wrote profiles small/medium/large to {a.nextest}")
     else:
-        got = parse_profile_ids(text)
-        for t in TIERS:
-            if got[t] is None:
-                problems.append(f"nextest profile `{t}` has no generated default-filter; run: python3 scripts/ci/check_test_tiers.py --write")
-            elif got[t] != sel[t]:
-                missing, extra = sorted(set(sel[t]) - set(got[t])), sorted(set(got[t]) - set(sel[t]))
-                problems.append(f"nextest profile `{t}` is stale vs the registry (selected by no profile: {missing[:5]}; selected but unregistered: {extra[:5]}); run: python3 scripts/ci/check_test_tiers.py --write")
-        if head is not None and parse_profile_ids(head + tail) != {t: None for t in TIERS}:
-            problems.append("a profile.small/medium/large block exists outside the generated markers; delete it")
+        regen = "run: python3 scripts/ci/check_test_tiers.py --write"
+        if isinstance(span, str):
+            problems.append(f"{a.nextest}: generated profile block: {span}; {regen}")
+        else:
+            if text[span[0]:span[1]] != block:
+                got = set(re.findall(r"binary_id\(=([^)]+)\)", text[span[0]:span[1]]))
+                want = {x for v in sel.values() for x in v}
+                problems.append(f"nextest generated profile block differs from the registry (byte-for-byte; selected by no profile: {sorted(want - got)[:5]}; selected but unregistered: {sorted(got - want)[:5]}); {regen}")
+            rest = text[:span[0]] + text[span[1]:]
+            if outside_profiles(rest):
+                problems.append(f"profile(s) {outside_profiles(rest)} defined outside the generated markers; delete them")
+        if a.verify_nextest:
+            verify_nextest(entries, targets, feats, sets, a.verify_package, problems)
 
     counts = {t: len({e["target"] for e in entries if e["tier"] == t}) for t in TIERS}
     nq = len([e for e in entries if e.get("disposition") == "quarantined"])
-    nd = len([e for e in entries if e.get("disposition") == "deleted"])
+    npv = len([e for e in entries if e.get("provisional")])
     for p in problems:
         print(f"test-tiers: FAIL: {p}")
     # compiled-not-executed (non-failing): declared features no tier's matrix enables
@@ -309,10 +419,12 @@ def main():
         miss = sorted(f for f in feats[crate] if f != "default" and f not in covered.get(crate, set()))
         if miss:
             print(f"test-tiers: compiled-not-executed features {crate}: {len(miss)} not enabled by any tier's matrix: {', '.join(miss)}")
-    print(f"test-tiers: compiled-not-executed targets: {len(cne_targets)} registered target(s) compile under none of their tier's feature sets")
+    names = [f"{t}({tier})" for t, tier, _ in cne_targets]
+    more = f", +{len(names) - 40} more" if len(names) > 40 else ""
+    print(f"test-tiers: compiled-not-executed targets: {len(cne_targets)} registered target(s) compile under none of their tier's feature sets" + (": " + ", ".join(names[:40]) + more if names else ""))
     print(f"test-tiers: {len(targets)} test targets in {len(feats)} workspace packages enumerated from cargo metadata; "
           + ", ".join(f"{t}: {counts[t]} RECOGNISED" for t in TIERS)
-          + f"; {nq} quarantined, {nd} deleted; {len(problems)} problems")
+          + f"; {nq} quarantined, {npv} provisional; {len(problems)} problems")
     return 1 if problems else 0
 
 

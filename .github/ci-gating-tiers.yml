@@ -243,7 +243,7 @@ tiers:
       The gate job reports the aggregate of the classifier and a four-group
       matrix, each running `scripts/agent-gate.sh --only <list>` and requiring
       every listed component's own line to read PASS. lint: file-size, clippy,
-      roborev-lints, pub-surface, features-load-bearing, oom-audit,
+      roborev-lints, pub-surface, features-load-bearing, test-tiers, oom-audit,
       parity-report, kit-dashboard-drift, binding-unwind-profile,
       operator-metrics-doc. guards: tombstones-scan, scan-offload-guard,
       work-counters-guard, byte-budget-guard, arrow-parity-guard, memory-budget,
