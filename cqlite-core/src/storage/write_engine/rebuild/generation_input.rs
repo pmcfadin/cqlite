@@ -52,7 +52,8 @@ pub(super) fn resolve_input(data_db_path: &Path) -> Result<Generation> {
         .ok_or_else(|| Error::InvalidPath(format!("Invalid SSTable path: {data_db_path:?}")))?;
     let listing = list_generations(dir, &Scope::Live, TocPolicy::Accept).map_err(listing_error)?;
     let is_this = |g: &Generation| format!("{}-Data.db", g.base_name()) == file;
-    if let Some(found) = listing.live.iter().find(|g| is_this(g)) {
+    let found = listing.live.iter().find(|g| is_this(g)); // no-resync-scan-allow:find — the generation listing, not Data.db bytes
+    if let Some(found) = found {
         check_floor(found)?;
         return Ok(found.clone());
     }
@@ -62,11 +63,11 @@ pub(super) fn resolve_input(data_db_path: &Path) -> Result<Generation> {
              does not rebuild it"
         )));
     }
-    if let Some(hidden) = listing
+    let hidden = listing
         .hidden
         .iter()
-        .find(|h| h.path.file_name().and_then(|n| n.to_str()) == Some(file))
-    {
+        .find(|h| h.path.file_name().and_then(|n| n.to_str()) == Some(file)); // no-resync-scan-allow:find — the generation listing, not Data.db bytes
+    if let Some(hidden) = hidden {
         return Err(Error::InvalidInput(format!(
             "{file} is hidden by transaction log {} and is not part of the live set; rebuild \
              does not rebuild it",
@@ -95,10 +96,12 @@ pub(super) fn statistics_source(
     // A file renamed aside has no `Data.db` beside it: the listing returns it as an Orphan, which
     // still carries its components and the trusted-metadata accessor.
     let listing = list_generations(listing_dir(aside)?, &Scope::Live, TocPolicy::Accept).ok()?;
-    listing.live.into_iter().chain(listing.orphans).find(|g| {
+    let names_aside = |g: &Generation| {
         g.component_path("Statistics.db")
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
             == Some(name)
-    })
+    };
+    let mut candidates = listing.live.into_iter().chain(listing.orphans);
+    candidates.find(|g| names_aside(g)) // no-resync-scan-allow:find — the generation listing, not Data.db bytes
 }

@@ -25,7 +25,27 @@ fi
 
 PATTERNS=("memchr" ".windows(" "find(|" "position(|")
 
+# Per-pattern waiver KEY (issue #4685), ported verbatim from
+# test_find_no_resync_scan.sh (roborev jobs 102/108). A guard that constrains
+# SYNTAX rather than behaviour needs a visible escape hatch: since #4673 rebuild
+# resolves its input through the generation module, and `Iterator::find` over a
+# generation listing has nothing to do with scanning `Data.db` bytes. A marker
+# `no-resync-scan-allow:<key>` on the SAME line waives only the one pattern it
+# names, and every waived line is still counted and reported. A `case` function,
+# not `declare -A`, so the guard stays bash 3.2 (macOS) compatible.
+pattern_key() {
+  case "$1" in
+    "memchr") printf 'memchr' ;;
+    ".windows(") printf 'windows' ;;
+    "find(|") printf 'find' ;;
+    "position(|") printf 'position' ;;
+    # An unmapped pattern must NOT become waivable-by-empty-marker.
+    *) printf 'UNMAPPED-PATTERN' ;;
+  esac
+}
+
 hits=0
+allowed=0
 scanned=0
 while IFS= read -r -d '' file; do
   case "$file" in
@@ -62,6 +82,11 @@ while IFS= read -r -d '' file; do
     fi
     for pat in "${PATTERNS[@]}"; do
       if [[ "$line" == *"$pat"* ]]; then
+        key="$(pattern_key "$pat")"
+        if [[ "$line" == *"no-resync-scan-allow:$key"* ]]; then
+          allowed=$((allowed + 1))
+          continue
+        fi
         echo "FAIL - byte-pattern search primitive '$pat' outside tests: $file:$line_no: $line"
         hits=$((hits + 1))
       fi
@@ -87,5 +112,5 @@ if [ "$hits" -gt 0 ]; then
 fi
 
 echo "ok   - $scanned production file(s) scanned, 0 byte-pattern-search hit(s) RECOGNISED in \
-$REBUILD_DIR outside tests (spec R2.3)"
+$REBUILD_DIR outside tests, $allowed line(s) RECOGNISED as no-resync-scan-allow (spec R2.3)"
 exit 0
