@@ -16,11 +16,16 @@
 # is the parity manifest's `cassandra_source.carried_over` (#4482); any other assignment of
 # CQLITE_CASSANDRA_RELEASE in the scanned surface FAILs too.
 #
-# Scanned (sh / yml / yaml / Makefile, plus the one Rust strict-mode test that carries a
-# default image): .github, scripts (not scripts/tests, whose fixtures are deliberately fake),
-# test-data/scripts, test-data/docker, tools, trino-connector/docker. NOT scanned, by design:
-# cqlite-cli/tests/compatibility (a multi-version harness that exercises 4.x/5.1/6.0 on
-# purpose) and Rust unit-test strings that exercise the provenance parser.
+# Scanned (sh/yml/yaml/Makefile/py/toml/json/Dockerfile*): .github, scripts (including
+# scripts/tests), test-data/scripts, test-data/docker, tools, trino-connector/docker,
+# cqlite-cli/tests/compatibility; plus every .rs under cqlite-core/tests, cqlite-cli/tests and
+# tools/*/tests. Exempt: this guard, its self-test, scripts/tests/fixtures/, the provenance-
+# parser data tests tools/cassandra-parity/tests/corpus_audit*.rs, and the compatibility
+# scripts/tests/{cassandra_image_lib_smoke,test_cassandra_driver_requirements}.sh (they test the
+# lib's own tuples). In cqlite-cli/tests/compatibility ONLY the deliberate multi-version
+# services cassandra:4.0 / 4.1 / 5.1 / 6.0 are allowed; its 5.0.x service is held to the pin.
+# Registry-prefixed names, quoted/bare untagged names, variable tags (`cassandra:${V}`) and
+# digest-only refs (`cassandra@sha256:..`) all count as references and must be the pin.
 #
 # Reports `N RECOGNISED` pinned references and FAILs on 0 (a census that matched nothing
 # proves nothing).
@@ -47,16 +52,29 @@ PIN="cassandra:5.0.8@$digest"
 
 files="$(
   cd "$ROOT"
-  for d in .github scripts test-data/scripts test-data/docker tools trino-connector/docker; do
-    [ -d "$d" ] && find "$d" -type f \( -name '*.sh' -o -name '*.yml' -o -name '*.yaml' -o -name 'Makefile' \) \
-      -not -path 'scripts/tests/*' -not -path '*/node_modules/*' -not -path '*/target/*' \
-      -not -path 'test-data/scripts/lib/cassandra-image.sh' -not -path 'scripts/ci/check-cassandra-image-pin.sh'
+  for d in .github scripts test-data/scripts test-data/docker tools trino-connector/docker cqlite-cli/tests/compatibility; do
+    [ -d "$d" ] && find "$d" -type f \( -name '*.sh' -o -name '*.yml' -o -name '*.yaml' -o -name 'Makefile' \
+      -o -name '*.py' -o -name '*.toml' -o -name '*.json' -o -name 'Dockerfile*' -o -name '*.dockerfile' \) \
+      -not -path '*/node_modules/*' -not -path '*/target/*' \
+      -not -path 'test-data/scripts/lib/cassandra-image.sh' \
+      -not -path 'scripts/ci/check-cassandra-image-pin.sh' \
+      -not -path 'scripts/tests/test_check_cassandra_image_pin.sh' \
+      -not -path 'scripts/tests/cassandra_image_lib_smoke.sh' \
+      -not -path 'scripts/tests/test_cassandra_driver_requirements.sh' \
+      -not -path 'scripts/tests/fixtures/*'
   done
-  f=cqlite-core/tests/issue_911_bti_sstabledump_parity.rs
-  [ -f "$f" ] && echo "$f"
+  # Rust integration tests that can start a container: every .rs under these test dirs.
+  # tools/cassandra-parity/tests/corpus_audit*.rs deliberately feed the provenance parser
+  # fake images (5.0.3, 6.6.6, ...) as DATA, so they are the one dedicated fixture exemption.
+  for d in cqlite-core/tests cqlite-cli/tests; do
+    [ -d "$d" ] && find "$d" -type f -name '*.rs'
+  done
+  for d in tools/*/tests; do
+    [ -d "$d" ] && find "$d" -type f -name '*.rs' -not -path 'tools/cassandra-parity/tests/corpus_audit*'
+  done
   true
 )"
-files="$(printf '%s\n' "$files" | LC_ALL=C sort)"
+files="$(printf '%s\n' "$files" | LC_ALL=C sort -u)"
 
 scan="$(
   cd "$ROOT"
@@ -67,19 +85,32 @@ scan="$(
       {
         line = $0
         if (line ~ /^[ \t]*(#|\/\/)/) next
-        sub(/[ \t]#.*$/, "", line)
+        if (F !~ /\.json$/) sub(/[ \t]#.*$/, "", line)
         if (F ~ /\.rs$/) sub(/[ \t]\/\/.*$/, "", line)
         rest = line
-        while (match(rest, /(^|[^A-Za-z0-9_.\/-])(docker\.io\/library\/)?cassandra:([0-9][A-Za-z0-9._-]*|latest)(@sha256:[0-9a-f]*)?/)) {
+        # <optional registry/path prefix>cassandra with a tag, a variable tag, or a digest only
+        while (match(rest, /(^|[^A-Za-z0-9_.\/-])(([A-Za-z0-9._-]+(:[0-9]+)?\/)+)?cassandra(:([0-9][A-Za-z0-9._-]*|latest|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)|@sha256:)(@?sha256:[0-9a-f]*)?/)) {
           ref = substr(rest, RSTART, RLENGTH)
-          if (ref !~ /^(docker|cassandra)/) ref = substr(ref, 2)
+          if (ref !~ /^[A-Za-z0-9._-]/ ) ref = substr(ref, 2)
           rest = substr(rest, RSTART + RLENGTH)
           canon = ref; sub(/^docker\.io\/library\//, "", canon)
-          if (F ~ /\.rs$/ && canon !~ /@sha256:/) continue   # Rust: prose/messages mention tags; only digest refs count
+          if (F ~ /^cqlite-cli\/tests\/compatibility\// && canon ~ /^cassandra:(4\.0|4\.1|5\.1|6\.0)$/) { emit("ALLOWED", ref); continue }
           emit(canon == PIN ? "OK" : "BAD", ref)
         }
-        if (F !~ /\.rs$/ && (match(line, /image:[ \t]*"?cassandra"?[ \t]*$/) || match(line, /FROM[ \t]+cassandra([ \t]|$)/) || match(line, /ancestor=cassandra([^:A-Za-z0-9_.@-]|$)/)))
+        # untagged names: image: cassandra / FROM cassandra / ancestor=cassandra (any quoting/prefix)
+        if (match(line, /image:[ \t]*["\x27]?([A-Za-z0-9._-]+(:[0-9]+)?\/)*cassandra["\x27]?[ \t]*$/) || match(line, /FROM[ \t]+([A-Za-z0-9._-]+(:[0-9]+)?\/)*cassandra([ \t]|$)/) || match(line, /ancestor=([A-Za-z0-9._-]+\/)*cassandra([^:A-Za-z0-9_.@-]|$)/))
           emit("BAD", substr(line, RSTART, RLENGTH))
+        # bare `docker|podman ... run|pull|create ... cassandra` (untagged image token)
+        if (line ~ /(docker|podman|ENGINE[A-Za-z_}"\]\[@]*)[ \t]+(run|pull|create)[ \t]/) {
+          n = split(line, tok, /[ \t]+/)
+          for (i = 2; i <= n; i++) {
+            t = tok[i]; gsub(/["\x27;)]/, "", t)
+            if (t !~ /(^|\/)cassandra$/) continue
+            pv = tok[i-1]
+            if (pv ~ /^(--name|-n|--hostname|-h|-e|--env|--network|--net|-u|--user|-l|--label|-v|--volume|--entrypoint|-w|--workdir)$/) continue
+            emit("BAD", "docker run/pull/create ... " t " (untagged image)")
+          }
+        }
         if (match(line, /CQLITE_CASSANDRA_RELEASE[=:][ \t]*"?[0-9][0-9.]*/)) {
           rel = substr(line, RSTART, RLENGTH); sub(/^[^0-9]*/, "", rel)
           if (rel != "5.0.8") emit("BAD", substr(line, RSTART, RLENGTH) " (audit-only release; sanctioned solely by the lib)")
@@ -91,7 +122,9 @@ scan="$(
 ok=0; bad=0; okfiles=""
 while IFS=$'\t' read -r kind loc ref; do
   [ -n "$kind" ] || continue
-  if [ "$kind" = OK ]; then
+  if [ "$kind" = ALLOWED ]; then
+    continue   # deliberate multi-version service of the compatibility harness
+  elif [ "$kind" = OK ]; then
     ok=$((ok + 1)); okfiles="$okfiles${loc%%:*}"$'\n'
   else
     bad=$((bad + 1))

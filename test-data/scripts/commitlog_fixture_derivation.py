@@ -473,7 +473,7 @@ class CommitLogFixtureDerivationTests(unittest.TestCase):
             )
             self.assertNotEqual(stale_run.returncode, 0)
             self.assertIn("CommitLog output already exists:", stale_run.stderr)
-            self.assertNotIn("Starting cassandra:5.0.2", stale_run.stdout)
+            self.assertNotIn("Starting ", stale_run.stdout)  # no container started
             self.assertEqual(ground_truth_path.read_bytes(), b"ground-truth sentinel")
 
         with tempfile.TemporaryDirectory(

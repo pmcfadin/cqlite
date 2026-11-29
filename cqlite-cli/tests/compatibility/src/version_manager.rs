@@ -257,7 +257,7 @@ impl CassandraVersionManager {
         match version {
             "4.0" => "cassandra:4.0".to_string(),
             "4.1" => "cassandra:4.1".to_string(),
-            "5.0" => "cassandra:5.0".to_string(),
+            "5.0" => "cassandra:5.0.8@sha256:259578bbeac315a7326c2a99e60eab86f3415e9e895207bf2a032af4de8c16b5".to_string(),
             "5.1" => "cassandra:5.1".to_string(),
             "6.0" => "cassandra:6.0".to_string(),
             _ => format!("cassandra:{}", version),

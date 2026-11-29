@@ -63,6 +63,46 @@ expect_fail latest 'cassandra:latest' "  image: $PIN" "  run: docker pull cassan
 expect_fail bare-image 'image: cassandra' "  image: $PIN" "  image: cassandra"
 expect_fail audit-release 'CQLITE_CASSANDRA_RELEASE=5.0.2' "  image: $PIN" "  run: CQLITE_CASSANDRA_RELEASE=5.0.2 bash gen.sh"
 
+expect_fail docker-io-prefix 'docker.io/cassandra:5.0' "  image: $PIN" "  image: docker.io/cassandra:5.0"
+expect_fail ghcr-prefix 'ghcr.io/x/cassandra:5.0' "  image: $PIN" "  image: ghcr.io/x/cassandra:5.0"
+expect_fail mirror-latest 'mirror/cassandra:latest' "  image: $PIN" "  run: docker pull mirror/cassandra:latest"
+expect_fail single-quoted "image: 'cassandra'" "  image: $PIN" "  image: 'cassandra'"
+expect_fail docker-run-bare 'untagged image' "  image: $PIN" "  run: docker run --name c1 -d cassandra"
+expect_fail docker-pull-bare 'untagged image' "  image: $PIN" "  run: docker pull cassandra"
+expect_fail variable-tag 'cassandra:${V}' "  image: $PIN" '  run: docker run cassandra:${V}'
+expect_fail digest-only 'cassandra@sha256:' "  image: $PIN" "  image: cassandra@sha256:$(printf '1%.0s' $(seq 64))"
+
+# --name cassandra is a container NAME, not an image: must not false-positive.
+run "$(mk named "  image: $PIN" "  run: docker run --name cassandra -d $PIN")"
+[ "$rc" -eq 0 ] || fail "a container named cassandra was flagged: $out"
+echo "OK: --name cassandra is not an image reference"
+
+# Rust tests / scripts/tests / .py / Dockerfile / .toml / .json are scanned too.
+scan_other() { # <relpath> <content> <label>
+  local root; root="$(mk "other-$3" "  image: $PIN")"
+  mkdir -p "$root/$(dirname "$1")"; printf '%s\n' "$2" > "$root/$1"
+  run "$root"
+  [ "$rc" -ne 0 ] || fail "$3: floating tag in $1 PASSed"
+  case "$out" in *"$1:1"*) ;; *) fail "$3: no file:line for $1: $out" ;; esac
+  echo "OK: $3 is scanned"
+}
+scan_other cqlite-core/tests/x.rs '        if line == "cassandra:5.0" {' rs-core
+scan_other cqlite-cli/tests/x.rs '    let i = "cassandra:latest";' rs-cli
+scan_other tools/foo/tests/x.rs '    let i = "cassandra:5.0.2";' rs-tools
+scan_other scripts/tests/x.sh 'docker run cassandra:5.0' scripts-tests
+scan_other test-data/scripts/x.py 'IMG = "cassandra:5.0"' py
+scan_other tools/foo/Dockerfile.test 'FROM cassandra:5.0' dockerfile
+scan_other tools/foo/Dockerfile.bare 'FROM cassandra' dockerfile-bare
+scan_other tools/foo/x.toml 'image = "cassandra:5.0"' toml
+scan_other tools/foo/x.json '{"image": "cassandra:latest"}' json
+# compat harness: only the deliberate multi-version services pass.
+run "$(mk compat-ok "  image: $PIN")"; mkdir -p "$tmp/compat-ok/cqlite-cli/tests/compatibility"
+printf '  image: cassandra:4.1\n' > "$tmp/compat-ok/cqlite-cli/tests/compatibility/c.yml"; run "$tmp/compat-ok"
+[ "$rc" -eq 0 ] || fail "compat 4.1 service was flagged: $out"
+printf '  image: cassandra:5.0.8\n' > "$tmp/compat-ok/cqlite-cli/tests/compatibility/c.yml"; run "$tmp/compat-ok"
+[ "$rc" -ne 0 ] || fail "compat 5.0.8 without digest PASSed"
+echo "OK: compat harness allows only 4.0/4.1/5.1/6.0"
+
 run "$(mk empty "  name: nothing here")"
 [ "$rc" -ne 0 ] || fail "a tree with 0 recognised references PASSed"
 case "$out" in *"0 RECOGNISED"*) ;; *) fail "0-recognised run did not say '0 RECOGNISED': $out" ;; esac

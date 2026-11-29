@@ -41,11 +41,10 @@ _CQLITE_CASSANDRA_DIGESTS=(
   "5.0.2 sha256:9945dafdc759800f1e129ee871e45c9d3aa304fb5149148bde8685ae9812b81b"
 )
 
-# CQLITE_CASSANDRA_RELEASE selects the release (default 5.0.8). Workflows and scripts that
-# AUDIT or COMPARE regenerated output against COMMITTED-fixture evidence (still 5.0.2) set
-# it to 5.0.2 until the #4482 fixture-regeneration stage moves fixtures and evidence
-# together; every such site is listed on issue #4482. Anything else is rejected, so a typo
-# can never select a release the manifest does not declare.
+# CQLITE_CASSANDRA_RELEASE selects the release (default 5.0.8). 5.0.2 is kept for an explicit
+# audit of carried-over fixtures (manifest `cassandra_source.carried_over`); no caller in tree
+# as of 2026-11-29. Anything else is rejected, so a typo can never select a release the
+# manifest does not declare.
 CQLITE_CASSANDRA_RELEASE="${CQLITE_CASSANDRA_RELEASE:-$CQLITE_CASSANDRA_DEFAULT_RELEASE}"
 CQLITE_CASSANDRA_VERSION=""
 for _cqlite_rel in "${_CQLITE_CASSANDRA_RELEASES[@]}"; do

@@ -22,6 +22,8 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=/dev/null
+. "$REPO_ROOT/test-data/scripts/lib/cassandra-image.sh"  # the Cassandra pin (#4259)
 GEN="$REPO_ROOT/test-data/scripts/gen-perf-corpus-3068.sh"
 MANIFEST_PY="$REPO_ROOT/test-data/scripts/write-perf-corpus-manifest.py"
 
@@ -79,7 +81,7 @@ done
 # ------------------------------------------- manifest writer: empty --table ----
 if command -v python3 >/dev/null 2>&1; then
   out=$(python3 "$MANIFEST_PY" --corpus-root "$TMP" --keyspace perf_3068 \
-          --image cassandra:5.0.2 --out "$TMP/should-not-exist.json" 2>&1); rc=$?
+          --image "$CQLITE_CASSANDRA_IMAGE" --out "$TMP/should-not-exist.json" 2>&1); rc=$?
   if [ "$rc" -ne 0 ] && grep -q "empty" <<<"$out" && [ ! -e "$TMP/should-not-exist.json" ]; then
     pass "manifest writer refuses an empty --table list (writes no file)"
   else
@@ -87,7 +89,7 @@ if command -v python3 >/dev/null 2>&1; then
   fi
 
   out=$(python3 "$MANIFEST_PY" --corpus-root "$TMP" --keyspace perf_3068 \
-          --image cassandra:5.0.2 --table "medium_700b" \
+          --image "$CQLITE_CASSANDRA_IMAGE" --table "medium_700b" \
           --out "$TMP/should-not-exist2.json" 2>&1); rc=$?
   if [ "$rc" -ne 0 ] && grep -q "malformed" <<<"$out"; then
     pass "manifest writer refuses a --table without a directory"
