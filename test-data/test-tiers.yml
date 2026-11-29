@@ -164,6 +164,7 @@ tests:
   - {target: "cqlite-cli::issue_4222_raw_sstable_view_cli_test", tier: medium}
   - {target: "cqlite-cli::issue_4237_vortex_parquet_differential", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-cli::issue_4237_vortex_type_coverage", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::issue_4259_tier_admission", tier: medium, isolation_reason: "spawns its own test binary and the CLI with CQLITE_TIER set on the child"}
   - {target: "cqlite-cli::issue_4379_default_features_write_verbs", tier: medium}
   - {target: "cqlite-cli::issue_4498_crash_consistency", tier: large}  # long-running: fault-at-every-boundary, 2 tests ~39s each
   - {target: "cqlite-cli::issue_4498_non_linux_notice", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
@@ -290,7 +291,7 @@ tests:
   - {target: "cqlite-core::issue_1394_wal_double_replay_idempotence", tier: small}
   - {target: "cqlite-core::issue_1396_uncompressed_crc_verify", tier: medium}
   - {target: "cqlite-core::issue_1397_corrupt_query_surface", tier: medium}
-  - {target: "cqlite-core::issue_1404_memtable_invariants", tier: small}  # rand/proptest flag only; seed policy is task 1.5
+  - {target: "cqlite-core::issue_1404_memtable_invariants", tier: small}  # rand/proptest flag only; seeded by support/proptest_cfg.rs (task 1.5)
   - {target: "cqlite-core::issue_1406_compression_write_guard", tier: small}
   - {target: "cqlite-core::issue_1494_converter_alloc_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1495_arrow_accessor_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
@@ -331,7 +332,7 @@ tests:
   - {target: "cqlite-core::issue_1597_compression_info_one_parse", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1599_locate_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1618_parser_work_counters", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
-  - {target: "cqlite-core::issue_1630_blob_no_heuristics", tier: small}  # rand/proptest flag only; seed policy is task 1.5
+  - {target: "cqlite-core::issue_1630_blob_no_heuristics", tier: small}  # rand/proptest flag only; seeded by support/proptest_cfg.rs (task 1.5)
   - {target: "cqlite-core::issue_1642_positional_row_emit", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1643_arc_row_identity", tier: medium}
   - {target: "cqlite-core::issue_1644_window_borrow_probe", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
@@ -505,6 +506,7 @@ tests:
   - {target: "cqlite-core::issue_4237_varint_type_parse", tier: small}
   - {target: "cqlite-core::issue_4246_static_carrier_deletion_phantom", tier: small}
   - {target: "cqlite-core::issue_4246_writer_stats_shadow_regression", tier: small}
+  - {target: "cqlite-core::issue_4259_tier_admission", tier: medium, isolation_reason: "spawns its own test binary with CQLITE_TIER set on the child"}
   - {target: "cqlite-core::issue_4279_clustering_decoded_by_schema", tier: medium}
   - {target: "cqlite-core::issue_4309_raw_view_census_selftest", tier: medium}
   - {target: "cqlite-core::issue_4309_raw_view_oracle_selftest", tier: medium}
@@ -513,7 +515,7 @@ tests:
   - {target: "cqlite-core::issue_4309_raw_view_parity_sweep_tomb_test", tier: medium}
   - {target: "cqlite-core::issue_4360_varint_column_oracle", tier: medium}
   - {target: "cqlite-core::issue_4482_oracle_output_independence", tier: medium}
-  - {target: "cqlite-core::issue_4497_byte_comparable_order", tier: small}  # rand/proptest flag only; seed policy is task 1.5
+  - {target: "cqlite-core::issue_4497_byte_comparable_order", tier: small}  # rand/proptest flag only; seeded by support/proptest_cfg.rs (task 1.5)
   - {target: "cqlite-core::issue_4501_partition_start_helper", tier: medium}
   - {target: "cqlite-core::issue_4524_compaction_split", tier: medium}
   - {target: "cqlite-core::issue_4524_null_only_row", tier: medium}
@@ -523,7 +525,7 @@ tests:
   - {target: "cqlite-core::issue_4531_clustering_key_order", tier: medium}
   - {target: "cqlite-core::issue_4531_separator_bytes", tier: medium}
   - {target: "cqlite-core::issue_4531_uuid_clustering_slice", tier: medium}
-  - {target: "cqlite-core::issue_4531_uuid_comparable_order", tier: small}  # rand/proptest flag only; seed policy is task 1.5
+  - {target: "cqlite-core::issue_4531_uuid_comparable_order", tier: small}  # rand/proptest flag only; seeded by support/proptest_cfg.rs (task 1.5)
   - {target: "cqlite-core::issue_4543_percell_cross_gen", tier: medium}
   - {target: "cqlite-core::issue_4545_clustering_column_survives_row_deletion", tier: medium}
   - {target: "cqlite-core::issue_4572_empty_filter_db", tier: medium}

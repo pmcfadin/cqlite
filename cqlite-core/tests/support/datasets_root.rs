@@ -128,7 +128,9 @@ pub const CHECKOUT_SSTABLES_ROOT_OVERRIDE_ENV: &str = "CQLITE_TEST_CHECKOUT_SSTA
 /// other — the fetched corpus carries keyspaces the checkout does not, and the
 /// checkout carries committed parity fixtures the fetched corpus does not — so any
 /// fixed preference between them is wrong for one set of tables (#3104).
+#[track_caller]
 pub fn sstables_root_candidates() -> Vec<PathBuf> {
+    fixture_roots::tier_guard::refuse_under_small("datasets_root::sstables_root_candidates");
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(env_root) = fixture_roots::datasets_root_if_present() {
         candidates.push(env_root.join("sstables"));
@@ -221,7 +223,9 @@ pub fn table_has_data(root: &Path, keyspace: &str, table: &str) -> bool {
 /// `Err` rather than a panic so each caller keeps its own diagnostic — but no
 /// caller may turn it into a SKIP: "no usable generation" means the corpus this
 /// lane measures is not there, which is a fail-closed condition (#3220).
+#[track_caller]
 pub fn resolve_table_generation_dir(keyspace: &str, table: &str) -> Result<PathBuf, String> {
+    fixture_roots::tier_guard::refuse_under_small("datasets_root::resolve_table_generation_dir");
     let Some(root) = sstables_root_for_table(keyspace, table) else {
         return Err(describe_search(keyspace, table));
     };
@@ -250,7 +254,9 @@ pub fn resolve_table_generation_dir(keyspace: &str, table: &str) -> Result<PathB
 /// TABLE-granular BY CONTRACT: selecting on the keyspace alone is the #3220 defect —
 /// it commits to a root that may not hold the table and reports a fixture that exists
 /// in the checkout as absent.
+#[track_caller]
 pub fn sstables_root_for_table(keyspace: &str, table: &str) -> Option<PathBuf> {
+    fixture_roots::tier_guard::refuse_under_small("datasets_root::sstables_root_for_table");
     first_root_with_table(&sstables_root_candidates(), keyspace, table).map(Path::to_path_buf)
 }
 
@@ -274,7 +280,9 @@ pub fn first_root_with_table<'a>(
 
 /// A diagnostic naming every candidate root, for callers whose fixture lookup is not
 /// `<keyspace>/<table>-*` shaped (e.g. the oracle's `fixture_dir_prefix` form).
+#[track_caller]
 pub fn describe_roots() -> String {
+    fixture_roots::tier_guard::refuse_under_small("datasets_root::describe_roots");
     let roots = sstables_root_candidates()
         .iter()
         .map(|r| r.display().to_string())
@@ -288,7 +296,9 @@ pub fn describe_roots() -> String {
 /// "absent" (issue #3220: the previous message named neither the table nor the roots,
 /// which is what made the same absence read as a confusing hard FAIL in one lane and a
 /// silent SKIP in another).
+#[track_caller]
 pub fn describe_search(keyspace: &str, table: &str) -> String {
+    fixture_roots::tier_guard::refuse_under_small("datasets_root::describe_search");
     let roots = sstables_root_candidates()
         .iter()
         .map(|r| r.display().to_string())
