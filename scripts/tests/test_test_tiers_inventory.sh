@@ -264,6 +264,62 @@ type_fail N23h "version: 1
 feature_sets:
   5: {default: {tiers: [small]}}
 tests: []" 'package key 5 must be a string'
+# ---- duration mode (task 1.3): `--durations <junit.xml>...`, advisory unless --strict ----
+printf '%s\n' "$BASE_SETS$GOOD_TESTS
+  - {target: \"pk::t_big\", tier: large}" >"$W/dreg.yml"
+printf 'version: 1\ndurations:\n  small_test_max_seconds: 1\n  nonlarge_test_max_seconds: 10\n  nonlarge_binary_max_seconds: 30\n' >"$W/budgets.yml"
+junit() { # file then classname|name|time ...
+  local f="$1"; shift; { echo '<?xml version="1.0" encoding="UTF-8"?><testsuites name="nextest-run">'; local c
+    for t in "$@"; do IFS="|" read -r c n s <<<"$t"; echo "<testsuite name=\"$c\"><testcase name=\"$n\" classname=\"$c\" time=\"$s\"/></testsuite>"; done; echo '</testsuites>'; } >"$f"
+}
+dur() { # args = extra flags; sets OUT RC
+  OUT="$(python3 "$CHECK" --registry "$W/dreg.yml" --budgets "$W/budgets.yml" "$@" 2>&1)"; RC=$?
+}
+junit "$W/ok.xml" "pk|fast|0.2" "pk::t_one|medium_ok|9.9" "pk::t_big|long_but_large|600"
+dur --durations "$W/ok.xml"; [ "$RC" -eq 0 ] && grep -q 'duration: 0 breach(es) RECOGNISED' <<<"$OUT" && ok "D1 clean JUnit: 0 breach(es) RECOGNISED" || bad "D1 rc=$RC: $OUT"
+dur --strict --durations "$W/ok.xml"; [ "$RC" -eq 0 ] && ok "D1s clean JUnit passes --strict (L is exempt)" || bad "D1s rc=$RC: $OUT"
+junit "$W/s15.xml" "pk|slow_small|1.5"
+dur --durations "$W/s15.xml"; [ "$RC" -eq 0 ] && grep -qE 'BREACH small test pk slow_small took 1\.500s > 1s \(registered tier: small' <<<"$OUT" && grep -q 'duration: 1 breach(es) RECOGNISED' <<<"$OUT" && ok "D2 small test at 1.5s is reported (advisory: rc 0)" || bad "D2 rc=$RC: $OUT"
+dur --strict --durations "$W/s15.xml"; [ "$RC" -eq 1 ] && grep -q 'slow_small' <<<"$OUT" && ok "D2s small test at 1.5s FAILs --strict naming the test" || bad "D2s rc=$RC: $OUT"
+junit "$W/m11.xml" "pk::t_one|slow_medium|11"
+dur --durations "$W/m11.xml"; [ "$RC" -eq 0 ] && grep -qE 'BREACH non-large test pk::t_one slow_medium took 11\.000s > 10s \(registered tier: medium' <<<"$OUT" && ok "D3 medium test at 11s is reported" || bad "D3 rc=$RC: $OUT"
+dur --strict --durations "$W/m11.xml"; [ "$RC" -eq 1 ] && ok "D3s medium test at 11s FAILs --strict" || bad "D3s rc=$RC: $OUT"
+junit "$W/b31.xml" "pk::t_one|a|8" "pk::t_one|b|8" "pk::t_one|c|8" "pk::t_one|d|7"
+dur --durations "$W/b31.xml"; [ "$RC" -eq 0 ] && grep -qE 'BREACH non-large binary pk::t_one totals 31\.000s serial > 30s \(registered tier: medium' <<<"$OUT" && ok "D4 binary totalling 31s is reported" || bad "D4 rc=$RC: $OUT"
+dur --strict --durations "$W/b31.xml"; [ "$RC" -eq 1 ] && ok "D4s binary totalling 31s FAILs --strict" || bad "D4s rc=$RC: $OUT"
+printf '<testsuites><testsuite name="pk"><testcase name="x" classname="pk" time="0.1"></testsuite>' >"$W/bad.xml"
+dur --durations "$W/bad.xml"; [ "$RC" -eq 1 ] && grep -q 'malformed JUnit file' <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "D5 malformed JUnit is a clean FAIL (no traceback)" || bad "D5 rc=$RC: $OUT"
+: >"$W/empty.xml"
+dur --durations "$W/empty.xml"; [ "$RC" -eq 0 ] && grep -q '0 tests in 0 binaries across 1 JUnit file(s) RECOGNISED' <<<"$OUT" && grep -q 'duration: 0 breach(es) RECOGNISED' <<<"$OUT" && ok "D6 empty file reports 0 RECOGNISED" || bad "D6 rc=$RC: $OUT"
+dur --strict --durations "$W/empty.xml"; [ "$RC" -eq 1 ] && grep -q 'measured nothing' <<<"$OUT" && ok "D6s empty file FAILs --strict (a vacuous run is not a verdict)" || bad "D6s rc=$RC: $OUT"
+dur --durations "$W/nonexistent.xml"; [ "$RC" -eq 1 ] && grep -q 'cannot read JUnit file' <<<"$OUT" && ok "D7 missing JUnit file is a clean FAIL" || bad "D7 rc=$RC: $OUT"
+printf '<html/>' >"$W/html.xml"
+dur --durations "$W/html.xml"; [ "$RC" -eq 1 ] && grep -q 'root element must be <testsuites> or <testsuite>, got <html>' <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "D14 well-formed non-JUnit XML (<html/>) is a clean FAIL" || bad "D14 rc=$RC: $OUT"
+printf '<testsuite name="pk"><testcase name="x" classname="pk" time="0.1"/></testsuite>' >"$W/single.xml"
+dur --durations "$W/single.xml"; [ "$RC" -eq 0 ] && grep -q '1 tests in 1 binaries' <<<"$OUT" && ok "D15 a bare <testsuite> root is accepted" || bad "D15 rc=$RC: $OUT"
+# partial / invalid thresholds and bad times: clean FAIL, never a traceback (review round 1)
+printf 'version: 1\ndurations:\n  small_test_max_seconds: 1\n' >"$W/b_partial.yml"
+OUT="$(python3 "$CHECK" --registry "$W/dreg.yml" --budgets "$W/b_partial.yml" --durations "$W/s15.xml" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q 'nonlarge_test_max_seconds must be' <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "D10 partial thresholds FAIL cleanly (no KeyError)" || bad "D10 rc=$RC: $OUT"
+printf 'version: 1\ndurations:\n  small_test_max_seconds: -1\n  nonlarge_test_max_seconds: .inf\n  nonlarge_binary_max_seconds: 30\n  typo_seconds: 3\n' >"$W/b_bad.yml"
+OUT="$(python3 "$CHECK" --registry "$W/dreg.yml" --budgets "$W/b_bad.yml" --durations "$W/s15.xml" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q 'small_test_max_seconds must be a finite positive' <<<"$OUT" && grep -q 'nonlarge_test_max_seconds must be a finite positive' <<<"$OUT" && grep -q "unknown durations key 'typo_seconds'" <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "D11 negative/inf/unknown threshold keys FAIL cleanly" || bad "D11 rc=$RC: $OUT"
+for tv in nan inf -1 abc; do
+  junit "$W/t.xml" "pk|x|$tv"
+  dur --durations "$W/t.xml"; [ "$RC" -eq 1 ] && grep -q 'finite non-negative `time`' <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "D12 JUnit time '$tv' FAILs cleanly" || bad "D12 '$tv' rc=$RC: $OUT"
+done
+# a target registered in two tiers (disjoint sets) is judged by the strictest: small, so 1.5s breaches
+printf '%s\n' "$BASE_SETS
+  - {target: \"pk\", tier: medium, feature_sets: [with-opt]}
+  - {target: \"pk\", tier: small, feature_sets: [default]}" >"$W/dreg2.yml"
+OUT="$(python3 "$CHECK" --registry "$W/dreg2.yml" --budgets "$W/budgets.yml" --durations "$W/s15.xml" 2>&1)"
+grep -q 'registered tier: small' <<<"$OUT" && ok "D13 multi-tier target uses the strictest tier (order-independent)" || bad "D13: $OUT"
+
+# generated profiles carry the junit path (task 1.3), byte-for-byte verified like the rest of the block
+grep -q '^\[profile.small.junit\]' "$ROOT/.config/nextest.toml" && grep -q '^path = "junit.xml"' "$ROOT/.config/nextest.toml" && ok "D8 generated profiles enable JUnit output" || bad "D8 junit block missing"
+# the committed thresholds file parses (the real budgets, the real registry)
+dur --budgets "$ROOT/scripts/ci/test-budgets.yml" --registry "$ROOT/test-data/test-tiers.yml" --durations "$W/ok.xml"; [ "$RC" -eq 0 ] && ok "D9 committed test-budgets.yml parses" || bad "D9 rc=$RC: $OUT"
+
 # real tree
 if command -v cargo >/dev/null 2>&1; then
   ROUT="$(cd "$ROOT" && python3 "$CHECK" 2>&1)"; RRC=$?

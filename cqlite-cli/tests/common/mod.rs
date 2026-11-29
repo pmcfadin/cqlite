@@ -12,21 +12,29 @@ use std::path::PathBuf;
 
 pub mod golden_snapshots;
 
-/// Crate root (`cqlite-cli/`).
+/// S-tier admission guard (#4259): the fixture helpers below refuse under `CQLITE_TIER=small`.
+#[path = "../../../test-data/support/tier_guard.rs"]
+pub mod tier_guard;
+
+/// Crate root (`cqlite-cli/`). NOT guarded: a path BASE only (it reads nothing); S may read the source tree.
 pub fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 /// Resolve the datasets root honoring `CQLITE_DATASETS_ROOT` (the CI/agent
 /// convention), falling back to the in-repo `test-data/datasets`.
+#[track_caller]
 pub fn datasets_root() -> PathBuf {
+    tier_guard::refuse_under_small("cli common::datasets_root");
     std::env::var("CQLITE_DATASETS_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|_| crate_root().parent().unwrap().join("test-data/datasets"))
 }
 
 /// Directory holding the `.cql` schemas (`test-data/schemas`).
+#[track_caller]
 pub fn schemas_dir() -> PathBuf {
+    tier_guard::refuse_under_small("cli common::schemas_dir");
     crate_root().parent().unwrap().join("test-data/schemas")
 }
 
@@ -34,7 +42,9 @@ pub fn schemas_dir() -> PathBuf {
 /// and the optional `sstables/` layer. Prefers the canonical `nb` generation,
 /// then falls back to any `*-Data.db`. Returns `None` (→ graceful skip) when the
 /// binary fixtures are not present.
+#[track_caller]
 pub fn find_simple_table_data_db() -> Option<PathBuf> {
+    tier_guard::refuse_under_small("cli common::find_simple_table_data_db");
     let root = datasets_root();
     let keyspace_dir = {
         let with_sstables = root.join("sstables").join("test_basic");

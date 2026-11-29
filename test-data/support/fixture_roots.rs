@@ -93,6 +93,10 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+/// S-tier admission guard (#4259): the env-reading dataset helpers below refuse under `CQLITE_TIER=small`.
+#[path = "tier_guard.rs"]
+pub mod tier_guard;
+
 /// Environment override for the **fetched** dataset corpus.
 pub const DATASETS_ROOT_ENV: &str = "CQLITE_DATASETS_ROOT";
 
@@ -219,7 +223,9 @@ pub fn checkout_test_data_dir() -> PathBuf {
 
 /// The **fetched** dataset corpus root — infallible shape. See the module docs for
 /// the contract; prefer [`datasets_root_if_present`] in a SKIP-gated test.
+#[track_caller]
 pub fn datasets_root() -> PathBuf {
+    tier_guard::refuse_under_small("fixture_roots::datasets_root");
     resolve_datasets_root(env_os(DATASETS_ROOT_ENV).as_deref())
 }
 
@@ -246,7 +252,9 @@ pub fn resolve_datasets_root(raw: Option<&OsStr>) -> PathBuf {
 /// has **no** checkout fallback: a test that skips when the corpus is unavailable must
 /// not instead run against a checkout that carries only committed byte-parity
 /// references and report a vacuous 0-row pass.
+#[track_caller]
 pub fn datasets_root_if_present() -> Option<PathBuf> {
+    tier_guard::refuse_under_small("fixture_roots::datasets_root_if_present");
     resolve_datasets_root_if_present(env_os(DATASETS_ROOT_ENV).as_deref())
 }
 
@@ -261,7 +269,9 @@ pub fn resolve_datasets_root_if_present(raw: Option<&OsStr>) -> Option<PathBuf> 
 }
 
 /// The `sstables/` subtree of the dataset corpus.
+#[track_caller]
 pub fn sstables_root() -> PathBuf {
+    tier_guard::refuse_under_small("fixture_roots::sstables_root");
     datasets_root().join("sstables")
 }
 
@@ -346,7 +356,9 @@ pub fn resolve_schemas_root(
 /// Reads `CQLITE_SCHEMAS_ROOT` and applies [`resolve_schemas_root`]. Panics on a
 /// REJECTED override (a relative path) — fail-closed is the point: silently resolving it
 /// is what would let the gate certify a root the run never used.
+#[track_caller]
 pub fn schemas_root_resolved() -> (PathBuf, SchemasRootSource) {
+    tier_guard::refuse_under_small("fixture_roots::schemas_root_resolved");
     match resolve_schemas_root(env_os(SCHEMAS_ROOT_ENV).as_deref()) {
         Ok(v) => v,
         Err(e) => panic!("{e}"),
@@ -356,7 +368,9 @@ pub fn schemas_root_resolved() -> (PathBuf, SchemasRootSource) {
 /// The **committed** schema-fixture root (`test-data/schemas`).
 ///
 /// NEVER derived from [`datasets_root`] — see the module docs (#3148 AC (h)).
+#[track_caller]
 pub fn schemas_root() -> PathBuf {
+    tier_guard::refuse_under_small("fixture_roots::schemas_root");
     schemas_root_resolved().0
 }
 
@@ -366,7 +380,9 @@ pub fn schemas_root() -> PathBuf {
 /// root was chosen, and the remedy — never a bare `Path does not exist:` from deep
 /// inside ingestion, which is the diagnosis-free failure #3148 was filed for. Test
 /// and bench code may panic; this file is never compiled into the library.
+#[track_caller]
 pub fn schema_path(schema_file: &str) -> PathBuf {
+    tier_guard::refuse_under_small("fixture_roots::schema_path");
     let (root, source) = schemas_root_resolved();
     match resolve_schema_path(&root, source, schema_file) {
         Ok(p) => p,

@@ -12,10 +12,11 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
       tiers.
 - [x] 1.2 An inventory check: every compiled test binary per feature set is registered, executed by a
       lane or has a disposition; expired quarantines fail; it reports `0 RECOGNISED`, never a bare 0.
-- [ ] 1.3 A duration check from nextest JUnit (S ≤ 1 s, L > 10 s per test or > 30 s per binary).
-- [ ] 1.4 S isolation: fixture and spawn helpers refuse under `CQLITE_TIER=small`; S lane runs under
+- [x] 1.3 A duration check from nextest JUnit (S ≤ 1 s, L > 10 s per test or > 30 s per binary). Advisory
+      today (`check_test_tiers.py --durations`); the strict check is turned on in phase 2.
+- [x] 1.4 S isolation: fixture and spawn helpers refuse under `CQLITE_TIER=small`; S lane runs under
       `unshare -n` where available.
-- [ ] 1.5 Determinism: `proptest_cfg.rs` uses committed seeds outside `large` or `campaign`; seed and
+- [x] 1.5 Determinism: `proptest_cfg.rs` uses committed seeds outside `large` or `campaign`; seed and
       case-count overrides are refused in M.
 - [ ] 1.6 Cassandra pin check: every image reference is the 5.0.8 digest. (Moved to the 5.0.8 PR, task 4.5:
       today's CI uses 5.0.2, so the check would fail main until that switch lands.)

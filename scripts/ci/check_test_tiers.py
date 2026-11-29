@@ -37,15 +37,27 @@ targets compiled under none of their tier's sets).
 
 Counts always print as `N RECOGNISED`, so an empty tier reads `0 RECOGNISED`, never a bare 0.
 
+DURATION MODE (task 1.3): `--durations <junit.xml>...` reads nextest JUnit output (one file per profile run =
+one feature set) and checks it against the thresholds committed in `scripts/ci/test-budgets.yml` (`durations:`
+block) and each binary's registered tier: a `small` test over 1 s, ANY non-`large` test over 10 s, and a
+non-`large` binary whose tests total over 30 s serial in one run. It prints `duration: N breach(es) RECOGNISED`
+and one `duration: BREACH ...` line per breach (test, time, threshold, tier). It is ADVISORY (exit 0 on
+breaches) until phase 2 moves the breaching tests; `--strict` makes breaches, and a run that measured zero
+tests, FAIL. A malformed JUnit file always FAILs (exit 1). An empty file is zero tests: `0 RECOGNISED`.
+It needs no cargo and no nextest.toml; only the registry (for tiers). A target registered in several tiers
+(disjoint feature sets) is judged by its STRICTEST tier. A NaN, infinite or negative `time` FAILs.
+
 Exit: 0 PASS, 1 FAIL, 2 usage / environment. python3 + PyYAML are mandatory (no SKIP).
 """
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 try:
     import yaml
@@ -296,7 +308,9 @@ def profile_block(entries):
              "# Binary ids are nextest's: lib = <pkg>, test = <pkg>::<name>, bin = <pkg>::bin/<name>."]
     for t in TIERS:
         body = " |\n  ".join(f"binary_id(={x})" for x in sel[t]) or "none()"
-        lines += [f"[profile.{t}]", "default-filter = '''", f"  {body}", "'''", ""]
+        lines += [f"[profile.{t}]", "default-filter = '''", f"  {body}", "'''", "",
+                  f"[profile.{t}.junit]", "# nextest writes target/nextest/<profile>/junit.xml; `check_test_tiers.py --durations` reads it (task 1.3).",
+                  'path = "junit.xml"', ""]
     lines.append(END)
     return "\n".join(lines) + "\n", sel
 
@@ -341,6 +355,121 @@ def verify_nextest(entries, targets, feats, sets, packages, problems):
                     problems.append(f"nextest profile `{tier}` does not list registered target {e['target']} (verified by cargo nextest)")
 
 
+BUDGETS_REL = "scripts/ci/test-budgets.yml"
+DURATION_KEYS = ("small_test_max_seconds", "nonlarge_test_max_seconds", "nonlarge_binary_max_seconds")
+
+
+def load_duration_thresholds(path, problems):
+    """-> {key: float seconds} from the `durations:` block of the budgets file (phase 3 adds the budgets)."""
+    try:
+        with open(path) as fh:
+            doc = yaml.safe_load(fh)
+    except OSError as e:
+        problems.append(f"cannot read the thresholds file {path}: {e.strerror}")
+        return {}
+    except yaml.YAMLError:
+        problems.append(f"{path} is not valid YAML")
+        return {}
+    d = doc.get("durations") if isinstance(doc, dict) else None
+    if not isinstance(d, dict):
+        problems.append(f"{path}: needs a `durations:` mapping with {', '.join(DURATION_KEYS)}")
+        return {}
+    n0 = len(problems)
+    for k in sorted(set(d) - set(DURATION_KEYS), key=str):
+        problems.append(f"{path}: unknown durations key {k!r} (valid: {', '.join(DURATION_KEYS)})")
+    out = {}
+    for k in DURATION_KEYS:
+        v = d.get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not v > 0:
+            problems.append(f"{path}: durations.{k} must be a finite positive number of seconds, got {v!r}")
+        else:
+            out[k] = float(v)
+    # A partial or invalid mapping yields NO thresholds (and the problems above FAIL the run): a half-checked
+    # duration verdict is not a verdict.
+    return out if len(problems) == n0 else {}
+
+
+def read_junit(path, problems):
+    """-> [(binary_id, test_name, seconds)] from one nextest JUnit file; an empty file is zero tests."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError as e:
+        problems.append(f"cannot read JUnit file {path}: {e.strerror}")
+        return []
+    if not data.strip():
+        return []
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as e:
+        problems.append(f"malformed JUnit file {path}: {e}")
+        return []
+    if root.tag not in ("testsuites", "testsuite"):
+        problems.append(f"malformed JUnit file {path}: the root element must be <testsuites> or <testsuite>, got <{root.tag}>")
+        return []
+    rows = []
+    for ts in root.iter("testsuite"):
+        for tc in ts.iter("testcase"):
+            try:
+                secs = float(tc.get("time", ""))
+            except ValueError:
+                secs = math.nan
+            if not math.isfinite(secs) or secs < 0:
+                problems.append(f"malformed JUnit file {path}: testcase {tc.get('name')!r} has no finite non-negative `time` (got {tc.get('time')!r})")
+                continue
+            rows.append((tc.get("classname") or ts.get("name") or "?", tc.get("name") or "?", secs))
+    return rows
+
+
+def check_durations(junit_paths, registry, budgets, strict):
+    problems, breaches, unregistered = [], [], set()
+    sets, raw = load_registry(registry, problems)
+    entries = validate_entries(raw, problems)
+    th = load_duration_thresholds(budgets, problems)
+    # A target can legitimately carry entries in DIFFERENT tiers (disjoint `feature_sets`); a JUnit file does not
+    # say which set it ran, so the verdict uses the STRICTEST registered tier (small < medium < large),
+    # deterministic and never more lenient than any entry.
+    rank = {t: i for i, t in enumerate(TIERS)}
+    tier_of = {}
+    for e in entries:
+        cur = tier_of.get(e["target"])
+        if cur is None or rank[e["tier"]] < rank[cur]:
+            tier_of[e["target"]] = e["tier"]
+    ntests, nbin = 0, 0
+    for jp in junit_paths:
+        rows = read_junit(jp, problems)
+        ntests += len(rows)
+        totals = {}
+        for binary, name, secs in rows:
+            tier = tier_of.get(binary)
+            if tier is None:
+                unregistered.add(binary)
+            totals[binary] = totals.get(binary, 0.0) + secs
+            if tier == "large" or not th:
+                continue
+            if tier == "small" and secs > th["small_test_max_seconds"]:
+                breaches.append(f"small test {binary} {name} took {secs:.3f}s > {th['small_test_max_seconds']:g}s (registered tier: small; {jp})")
+            elif secs > th["nonlarge_test_max_seconds"]:
+                breaches.append(f"non-large test {binary} {name} took {secs:.3f}s > {th['nonlarge_test_max_seconds']:g}s (registered tier: {tier or 'unregistered'}; {jp})")
+        nbin += len(totals)
+        for binary, tot in sorted(totals.items()):
+            if tier_of.get(binary) != "large" and th and tot > th["nonlarge_binary_max_seconds"]:
+                breaches.append(f"non-large binary {binary} totals {tot:.3f}s serial > {th['nonlarge_binary_max_seconds']:g}s (registered tier: {tier_of.get(binary) or 'unregistered'}; {jp})")
+    if strict and ntests == 0 and not problems:
+        problems.append("--strict: the JUnit input held zero tests; a duration verdict that measured nothing is not a verdict")
+    for p in problems:
+        print(f"duration: FAIL: {p}")
+    for b in breaches:
+        print(f"duration: BREACH {b}")
+    if unregistered:
+        print(f"duration: {len(unregistered)} binary id(s) in the JUnit input are not in the registry (checked as non-large): {', '.join(sorted(unregistered)[:10])}")
+    print(f"duration: {ntests} tests in {nbin} binaries across {len(junit_paths)} JUnit file(s) RECOGNISED")
+    print(f"duration: {len(breaches)} breach(es) RECOGNISED" + (" (ADVISORY: not failing until phase 2 moves them; --strict fails)" if breaches and not strict else ""))
+    if problems:
+        return 1
+    return 1 if (strict and breaches) else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     root = repo_root()
@@ -351,7 +480,15 @@ def main():
     ap.add_argument("--verify-nextest", action="store_true",
                     help="opt-in (BUILDS test binaries): ask `cargo nextest list` whether each tier profile lists the registered targets of --verify-package")
     ap.add_argument("--verify-package", action="append", default=[], help="package to verify with --verify-nextest (repeatable)")
+    ap.add_argument("--durations", nargs="+", metavar="JUNIT_XML", help="duration mode (task 1.3): check nextest JUnit file(s); advisory unless --strict")
+    ap.add_argument("--strict", action="store_true", help="with --durations: breaches (and a zero-test input) FAIL")
+    ap.add_argument("--budgets", default=os.path.join(root, BUDGETS_REL), help="thresholds file for --durations")
     a = ap.parse_args()
+    if a.durations:
+        return check_durations(a.durations, a.registry, a.budgets, a.strict)
+    if a.strict:
+        print("test-tiers: FAIL: --strict only applies to --durations")
+        return 2
     try:
         today = datetime.date.fromisoformat(os.environ["TEST_TIERS_TODAY"]) if os.environ.get("TEST_TIERS_TODAY") else datetime.date.today()
     except ValueError:

@@ -407,6 +407,10 @@ default-filter = '''
   binary_id(=xtask::oom_audit_fixtures)
 '''
 
+[profile.small.junit]
+# nextest writes target/nextest/<profile>/junit.xml; `check_test_tiers.py --durations` reads it (task 1.3).
+path = "junit.xml"
+
 [profile.medium]
 default-filter = '''
   binary_id(=cassandra-parity::corpus_audit_cli_tests) |
@@ -480,6 +484,7 @@ default-filter = '''
   binary_id(=cqlite-cli::table_snapshot_tests) |
   binary_id(=cqlite-cli::test_helpers) |
   binary_id(=cqlite-cli::test_runner) |
+  binary_id(=cqlite-cli::tier_admission) |
   binary_id(=cqlite-cli::unit_tests) |
   binary_id(=cqlite-cli::verify_location_cli_tests) |
   binary_id(=cqlite-cli::write_readback_content_tests) |
@@ -757,6 +762,7 @@ default-filter = '''
   binary_id(=cqlite-core::test_issue_581_streaming_limit) |
   binary_id(=cqlite-core::test_issue_757_per_partition_limit) |
   binary_id(=cqlite-core::test_issue_790_streaming_parity) |
+  binary_id(=cqlite-core::tier_admission) |
   binary_id(=cqlite-core::toc_digest_integration_test) |
   binary_id(=cqlite-core::type_invariant_tests) |
   binary_id(=cqlite-core::v5_compressed_legacy_integration_test) |
@@ -808,6 +814,10 @@ default-filter = '''
   binary_id(=ws0-corpus-gen::verify_against_not_circular)
 '''
 
+[profile.medium.junit]
+# nextest writes target/nextest/<profile>/junit.xml; `check_test_tiers.py --durations` reads it (task 1.3).
+path = "junit.xml"
+
 [profile.large]
 default-filter = '''
   binary_id(=cqlite-cli::issue_4498_crash_consistency) |
@@ -820,5 +830,9 @@ default-filter = '''
   binary_id(=cqlite-integration-tests) |
   binary_id(=sstabledump-validator::integration_tests)
 '''
+
+[profile.large.junit]
+# nextest writes target/nextest/<profile>/junit.xml; `check_test_tiers.py --durations` reads it (task 1.3).
+path = "junit.xml"
 
 # END GENERATED test-tiers profiles

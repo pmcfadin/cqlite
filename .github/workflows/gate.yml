@@ -430,7 +430,7 @@ jobs:
   # core-tests components; this job re-runs the SAME tests with PROPTEST_CASES raised, on
   # the existing nightly schedule (no new workflow). Every property prints its seed
   # (`[name] seed=N cases=C`), so a red night is reproducible with
-  # `LAWS_SEED=N PROPTEST_CASES=C cargo test ...`. `#[ignore]`d tests are KNOWN findings
+  # `CQLITE_TIER=large LAWS_SEED=N PROPTEST_CASES=C cargo test ...`. `#[ignore]`d tests are KNOWN findings
   # (tracked by #4530 and #4531) and are deliberately not run here.
   property-laws-sweep:
     name: Property laws sweep (reconcile + byte-comparable, high volume)
@@ -442,6 +442,10 @@ jobs:
     env:
       CARGO_BUILD_JOBS: '2'
       CARGO_INCREMENTAL: '0'
+      # #4259: proptest_cfg.rs uses committed seeds unless CQLITE_TIER is large/campaign; a fresh seed per
+      # night (the run id, numeric) keeps the sweep exploring new cases, and it is printed for reproduction.
+      CQLITE_TIER: large
+      LAWS_SEED: ${{ github.run_id }}
       PROPTEST_CASES: '20000'
     steps:
       - name: Checkout

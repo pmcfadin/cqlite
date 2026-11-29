@@ -16,6 +16,10 @@ use tempfile::TempDir;
 /// - File and directory management
 /// - Performance measurement tools
 
+/// S-tier admission guard (#4259): the spawn helpers below refuse under `CQLITE_TIER=small`.
+#[path = "../../test-data/support/tier_guard.rs"]
+pub mod tier_guard;
+
 #[allow(dead_code)]
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -26,12 +30,16 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// features the test invocation selected). Using it avoids spawning a nested
 /// `cargo run` per test, which re-locks the build graph and can rebuild
 /// mid-test-run.
+#[track_caller]
 pub fn cqlite_bin() -> &'static str {
+    tier_guard::refuse_under_small("cli test_helpers::cqlite_bin");
     env!("CARGO_BIN_EXE_cqlite")
 }
 
 /// Execute CLI command with arguments
+#[track_caller]
 pub fn run_cli(args: &[&str]) -> Result<Output> {
+    tier_guard::refuse_under_small("cli test_helpers::run_cli");
     Command::new(cqlite_bin())
         .args(args)
         .output()
@@ -40,7 +48,9 @@ pub fn run_cli(args: &[&str]) -> Result<Output> {
 
 /// Execute CLI command with timeout (basic implementation)
 #[allow(dead_code)]
+#[track_caller]
 pub fn run_cli_with_timeout(args: &[&str], _timeout: Duration) -> Result<Output> {
+    tier_guard::refuse_under_small("cli test_helpers::run_cli_with_timeout");
     // For now, this is the same as run_cli
     // In a full implementation, this would use process timeout mechanisms
     run_cli(args)
