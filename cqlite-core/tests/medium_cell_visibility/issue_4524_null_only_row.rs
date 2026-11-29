@@ -1,16 +1,19 @@
-//! Issue #4524 (roborev job 307) — a primary-key LIVENESS marker must not survive a ROW DELETION
-//! that covers it, on every read surface. Cassandra 5.0.8 `DeletionTime.deletes(ts)` is
-//! `ts <= markedForDeleteAt`, and `BTreeRow.filter`/`Row.Merger` empty a covered `LivenessInfo`:
-//! an older marker, or one with an EQUAL timestamp, is deleted; a strictly newer one survives.
+//! Issue #4524 — a `SELECT` must return a row that has live primary-key LIVENESS but no live
+//! regular cell (a primary-key-only `INSERT`, an explicit `null`, a cell deleted over a live
+//! insert) and must NOT return a row with no liveness whose only cell is deleted.
 //!
-//! The decisive shape is a row deletion PLUS a later cell tombstone: the tombstone keeps data in
-//! the SSTable, so a reader that tests only the marker's TTL resurrects the deleted row as an
-//! all-null row. Oracle: Cassandra's own `cqlsh SELECT *` captured beside each Cassandra-written
-//! SSTable (`test-data/fixtures/issue_4524/test_rowdel`, generator
-//! `generate-issue-4524-rowdel-liveness.sh`, which documents every row); the expected key set is
-//! PARSED from that file. Both generation orders are covered (marker in the older / newer
-//! SSTable). Note: on the FLAT tables `DELETE FROM` is a PARTITION deletion; the CLUSTERED tables
-//! carry the true ROW deletion.
+//! Oracle: CASSANDRA 5.0.8's own `cqlsh SELECT *` output, committed verbatim as
+//! `cqlsh-select.txt` beside each Cassandra-written SSTable
+//! (`test-data/fixtures/issue_4524`, generator `generate-issue-4524-null-only-row.sh`; the
+//! statement and expected outcome of every row are documented in the generator). The expected
+//! key set is PARSED FROM THAT FILE, never authored here, and never from a CQLite output
+//! (CLAUDE.md, #3042).
+//!
+//! Physical-dump parity (the `*-Data.db.jsonl` goldens) cannot see this defect: the dump lists
+//! the dropped rows AND the wrongly-kept row. This target compares the post-reconciliation
+//! result, through every read surface: a full scan (auto and forced-full), a per-partition point
+//! read (auto, forced-point and forced-full), a multi-partition `IN`, and the streaming
+//! executor. The `query_semantics_oracle_parity` cases `null_only_row__*` pin the full scan too.
 
 #![cfg(all(feature = "state_machine", feature = "cli-helpers", feature = "lz4"))]
 
@@ -24,13 +27,12 @@ use cqlite_core::query::StreamingConfig;
 use cqlite_core::types::Value;
 use cqlite_core::{Config, Database};
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
+use crate::datasets_root;
 
-const KEYSPACE: &str = "test_rowdel";
-const SCHEMA: &str = "issue-4524-rowdel-liveness.cql";
-/// Partition keys written by the generator (1..=6).
-const PARTITION_KEYS: std::ops::RangeInclusive<i64> = 1..=6;
+const KEYSPACE: &str = "test_nullrow";
+const SCHEMA: &str = "issue-4524-null-only-row.cql";
+/// Partition keys written by the generator (1..=8): 5 and 7 are the NEGATIVE controls.
+const PARTITION_KEYS: std::ops::RangeInclusive<i64> = 1..=8;
 
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -198,26 +200,20 @@ async fn check_table(table: &str, clustered: bool, min_null_rows: usize) {
 }
 
 #[tokio::test]
-async fn single_generation_flat_table_marker_vs_partition_deletion() {
-    check_table("single_rows", false, 1).await;
+async fn flat_table_returns_null_only_rows_and_hides_the_deleted_ones() {
+    check_table("flat_rows", false, 4).await;
 }
 
-/// ONE SSTable whose row header carries BOTH a liveness marker and a row deletion (pk 2: marker
-/// newer, visible) or a deletion alone (pks 1 and 3: marker older / equal, dropped by Cassandra).
 #[tokio::test]
-async fn single_generation_clustered_table_marker_vs_row_deletion() {
-    check_table("clustered_single", true, 1).await;
+async fn clustered_table_returns_null_only_rows_and_hides_the_deleted_ones() {
+    check_table("clustered_rows", true, 4).await;
 }
 
-/// Marker in the OLDER SSTable, deletion (+ later cell tombstone) in the newer one, and the
-/// reverse order. This is the roborev job 307 resurrection on the partition path.
+/// Two generations (`nb-1`, `nb-2`): the row's liveness and its cells live in DIFFERENT
+/// SSTables, so the k-way merge arm must reconcile them — gen-1 liveness survives a gen-2 cell
+/// tombstone (id 1 -> ROW null), an older cell survives a newer liveness-only INSERT (id 5 ->
+/// 'x'), and a gen-2 row deletion shadows gen-1 liveness (id 4 -> no row).
 #[tokio::test]
-async fn two_generation_flat_table_marker_vs_partition_deletion_both_orders() {
-    check_table("multigen_rows", false, 2).await;
-}
-
-/// Same on a clustered table: a true ROW deletion carried across generations.
-#[tokio::test]
-async fn two_generation_clustered_table_marker_vs_row_deletion_both_orders() {
-    check_table("clustered_multigen", true, 2).await;
+async fn two_generation_table_reconciles_liveness_and_cells_across_sstables() {
+    check_table("multigen_rows", false, 1).await;
 }

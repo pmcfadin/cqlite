@@ -34,8 +34,7 @@ use cqlite_core::query::StreamingConfig;
 use cqlite_core::types::Value;
 use cqlite_core::{Config, Database};
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
+use crate::datasets_root;
 
 const KEYSPACE: &str = "test_staticrow";
 const TABLE: &str = "static_multigen";

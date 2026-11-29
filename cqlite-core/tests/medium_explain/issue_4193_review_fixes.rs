@@ -29,8 +29,7 @@ use cqlite_core::storage::write_engine::merge::{
 use cqlite_core::types::Value;
 use cqlite_core::Config;
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
+use crate::datasets_root;
 
 fn load_table_schema(cql_path: &Path, keyspace: &str, table: &str) -> TableSchema {
     let content = std::fs::read_to_string(cql_path).expect("read schema");

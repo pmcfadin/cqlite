@@ -14,8 +14,7 @@ use cqlite_core::storage::write_engine::merge::trace::RecordingSink;
 use cqlite_core::storage::write_engine::merge::{KWayMerger, MergeEntry, MergeStep};
 use cqlite_core::storage::write_engine::mutation::DecoratedKey;
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
+use crate::datasets_root;
 
 /// A far-future evaluation instant shared by BOTH the traced and untraced run
 /// of every table below, so any table carrying a TTL or a purgeable

@@ -42,8 +42,7 @@
 
 #![cfg(all(feature = "state_machine", feature = "cli-helpers"))]
 
-#[path = "support/raw_view_synthetic.rs"]
-mod synthetic;
+use crate::synthetic;
 
 use raw_view_parity::golden::SHAPE_TOKENS;
 use raw_view_parity::golden::{build_expectations, Fact, RowIdentity};

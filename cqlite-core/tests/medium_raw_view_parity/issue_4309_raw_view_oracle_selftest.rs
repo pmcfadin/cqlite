@@ -34,8 +34,7 @@
 
 #![cfg(all(feature = "state_machine", feature = "cli-helpers"))]
 
-#[path = "support/raw_view_synthetic.rs"]
-mod synthetic;
+use crate::synthetic;
 
 use cqlite_core::query::result::ColumnInfo;
 use cqlite_core::types::Value;

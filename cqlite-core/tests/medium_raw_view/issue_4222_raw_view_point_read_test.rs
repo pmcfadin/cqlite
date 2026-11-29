@@ -52,10 +52,8 @@
 
 #![cfg(all(feature = "state_machine", feature = "cli-helpers"))]
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
-#[path = "support/partition_start.rs"]
-mod partition_start;
+use crate::datasets_root;
+use crate::partition_start;
 
 use chrono::DateTime;
 use cqlite_core::query::result::QueryRow;

@@ -20,8 +20,7 @@ use cqlite_core::storage::write_engine::merge::{
 use cqlite_core::types::Value;
 use cqlite_core::{Config, Database};
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
+use crate::datasets_root;
 
 const KS: &str = "test_collections";
 const TABLE: &str = "collections_with_udts";

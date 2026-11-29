@@ -12,8 +12,7 @@
 
 #![cfg(all(feature = "state_machine", feature = "cli-helpers"))]
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
+use crate::datasets_root;
 
 use cqlite_core::query::result::QueryRow;
 use cqlite_core::types::Value;

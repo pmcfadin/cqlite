@@ -87,8 +87,7 @@ use cqlite_core::ingestion::{ingest, IngestionConfig};
 use cqlite_core::schema::{ClusteringColumn, ClusteringOrder, Column, KeyColumn, TableSchema};
 use cqlite_core::{Config, Database, Error};
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
+use crate::datasets_root;
 
 use datasets_root::{describe_search, sstables_root_for_table};
 

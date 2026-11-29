@@ -28,8 +28,7 @@ use cqlite_core::storage::write_engine::merge::{
     compact_sstables, KWayMerger, MergeEntry, MergeStep, RowData,
 };
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
+use crate::datasets_root;
 
 const KEYSPACE: &str = "test_nullrow";
 const SCHEMA: &str = "issue-4524-null-only-row.cql";

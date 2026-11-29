@@ -46,8 +46,7 @@
 
 #![cfg(all(feature = "state_machine", feature = "cli-helpers"))]
 
-#[path = "support/raw_view_parity.rs"]
-mod raw_view_parity;
+use crate::raw_view_parity;
 
 use raw_view_parity::{assert_raw_view_matches_golden, Discipline, FixtureSpec};
 

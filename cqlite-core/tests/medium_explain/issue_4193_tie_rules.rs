@@ -29,8 +29,7 @@ use cqlite_core::storage::write_engine::merge::{
 use cqlite_core::storage::write_engine::ClusteringKey;
 use cqlite_core::types::Value;
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
+use crate::datasets_root;
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

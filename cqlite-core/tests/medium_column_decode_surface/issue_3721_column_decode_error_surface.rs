@@ -57,8 +57,7 @@ use cqlite_core::schema::parse_cql_schema;
 use cqlite_core::storage::sstable::SSTableReader;
 use cqlite_core::{Config, Database, Error, Platform};
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
+use crate::datasets_root;
 
 use datasets_root::{describe_search, sstables_root_for_table};
 

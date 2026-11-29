@@ -28470,9 +28470,7 @@ dispatch_component() {
     byte-budget-guard) run_component byte-budget-guard cargo test --package cqlite-core \
       --features write-support,cli-helpers,state_machine \
       --test issue_1582_byte_bounded_result_budget \
-      --test issue_1578_streaming_aggregate_parity \
-      --test issue_1578_limit_exempts_max_results \
-      --test issue_1578_streaming_aggregate_multigen_parity \
+      --test small_streaming_aggregate \
       --test issue_2069_global_aggregate_empty_table ;;
     arrow-parity-guard) run_component arrow-parity-guard run_arrow_parity_guard_cmd ;;
     memory-budget)
