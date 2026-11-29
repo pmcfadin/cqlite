@@ -28,8 +28,9 @@ fi
 unset CQLITE_DATASETS_ROOT
 reason=""
 ns=""
-if [ "$(uname -s)" != Linux ]; then
-  reason="not Linux"
+# RUN_TIER_UNAME overrides `uname -s` so the self-test is hermetic on any host OS.
+if [ "${RUN_TIER_UNAME:-$(uname -s)}" != Linux ]; then
+  reason="not linux"
 elif ! command -v unshare >/dev/null 2>&1; then
   reason="unshare not installed"
 elif unshare -n true >/dev/null 2>&1; then

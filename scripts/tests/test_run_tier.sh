@@ -31,7 +31,8 @@ echo "FAKE-UNSHARE: $flags"
 exec "$@"
 SH
 chmod +x "$W/bin/unshare"
-run() { OUT="$(env "$@" 2>&1)"; RC=$?; }
+# RUN_TIER_UNAME=Linux by default: the self-test must not depend on the host OS (macOS has no netns).
+run() { OUT="$(env RUN_TIER_UNAME=Linux "$@" 2>&1)"; RC=$?; }
 P="$W/bin:$PATH"
 
 run PATH="$P" CQLITE_DATASETS_ROOT=/some/root "$RUN" small -p cqlite-core
@@ -66,5 +67,7 @@ run PATH="$P" "$RUN" huge
 [ "$RC" -eq 2 ] && grep -q usage <<<"$OUT" && ok "S9 an unknown tier is a usage error (exit 2)" || bad "S9 rc=$RC: $OUT"
 run PATH="$P" "$RUN"
 [ "$RC" -eq 2 ] && ok "S10 no tier is a usage error (exit 2)" || bad "S10 rc=$RC"
+run PATH="$P" RUN_TIER_UNAME=Darwin "$RUN" small
+[ "$RC" -eq 0 ] && grep -q '^isolation: none (not linux)$' <<<"$OUT" && ! grep -q FAKE-UNSHARE <<<"$OUT" && grep -q 'CARGO-ARGS: nextest run --profile small' <<<"$OUT" && ok "S11 non-Linux uname prints 'isolation: none (not linux)' and runs without a namespace" || bad "S11 rc=$RC: $OUT"
 echo "run-tier self-test: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]

@@ -404,6 +404,9 @@ def read_junit(path, problems):
     except ET.ParseError as e:
         problems.append(f"malformed JUnit file {path}: {e}")
         return []
+    if root.tag not in ("testsuites", "testsuite"):
+        problems.append(f"malformed JUnit file {path}: the root element must be <testsuites> or <testsuite>, got <{root.tag}>")
+        return []
     rows = []
     for ts in root.iter("testsuite"):
         for tc in ts.iter("testcase"):

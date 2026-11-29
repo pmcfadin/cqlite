@@ -293,6 +293,10 @@ dur --durations "$W/bad.xml"; [ "$RC" -eq 1 ] && grep -q 'malformed JUnit file' 
 dur --durations "$W/empty.xml"; [ "$RC" -eq 0 ] && grep -q '0 tests in 0 binaries across 1 JUnit file(s) RECOGNISED' <<<"$OUT" && grep -q 'duration: 0 breach(es) RECOGNISED' <<<"$OUT" && ok "D6 empty file reports 0 RECOGNISED" || bad "D6 rc=$RC: $OUT"
 dur --strict --durations "$W/empty.xml"; [ "$RC" -eq 1 ] && grep -q 'measured nothing' <<<"$OUT" && ok "D6s empty file FAILs --strict (a vacuous run is not a verdict)" || bad "D6s rc=$RC: $OUT"
 dur --durations "$W/nonexistent.xml"; [ "$RC" -eq 1 ] && grep -q 'cannot read JUnit file' <<<"$OUT" && ok "D7 missing JUnit file is a clean FAIL" || bad "D7 rc=$RC: $OUT"
+printf '<html/>' >"$W/html.xml"
+dur --durations "$W/html.xml"; [ "$RC" -eq 1 ] && grep -q 'root element must be <testsuites> or <testsuite>, got <html>' <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "D14 well-formed non-JUnit XML (<html/>) is a clean FAIL" || bad "D14 rc=$RC: $OUT"
+printf '<testsuite name="pk"><testcase name="x" classname="pk" time="0.1"/></testsuite>' >"$W/single.xml"
+dur --durations "$W/single.xml"; [ "$RC" -eq 0 ] && grep -q '1 tests in 1 binaries' <<<"$OUT" && ok "D15 a bare <testsuite> root is accepted" || bad "D15 rc=$RC: $OUT"
 # partial / invalid thresholds and bad times: clean FAIL, never a traceback (review round 1)
 printf 'version: 1\ndurations:\n  small_test_max_seconds: 1\n' >"$W/b_partial.yml"
 OUT="$(python3 "$CHECK" --registry "$W/dreg.yml" --budgets "$W/b_partial.yml" --durations "$W/s15.xml" 2>&1)"; RC=$?
