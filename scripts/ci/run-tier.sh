@@ -17,7 +17,7 @@ set -u
 tier="${1:-}"
 case "$tier" in
   small|medium|large) shift ;;
-  *) echo "usage: run-tier.sh small|medium|large [nextest run args...]" >&2; exit 2 ;;
+  *) echo "usage: run-tier.sh <small, medium or large> [nextest run args...]" >&2; exit 2 ;;
 esac
 export CQLITE_TIER="$tier"
 cmd=(cargo nextest run --profile "$tier" "$@")
