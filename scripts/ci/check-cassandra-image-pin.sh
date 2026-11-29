@@ -74,11 +74,11 @@ files="$(
   done
   true
 )"
-files="$(printf '%s\n' "$files" | LC_ALL=C sort -u)"
+files="$(LC_ALL=C sort -u <<<"$files")"
 
 scan="$(
   cd "$ROOT"
-  printf '%s\n' "$files" | while IFS= read -r f; do
+  while IFS= read -r f; do
     [ -n "$f" ] || continue
     awk -v F="$f" -v PIN="$PIN" '
       function emit(kind, ref) { printf "%s\t%s:%d\t%s\n", kind, F, NR, ref }
@@ -116,7 +116,7 @@ scan="$(
           if (rel != "5.0.8") emit("BAD", substr(line, RSTART, RLENGTH) " (audit-only release; sanctioned solely by the lib)")
         }
       }' "$f"
-  done
+  done <<<"$files"
 )"
 
 ok=0; bad=0; okfiles=""
@@ -132,7 +132,8 @@ while IFS=$'\t' read -r kind loc ref; do
   fi
 done <<<"$scan"
 
-nfiles="$(printf '%s' "$okfiles" | sort -u | grep -c . || true)"
+nfiles="$(sort -u <<<"$okfiles" | wc -l)"
+nfiles=$((nfiles - 1))   # the here-string always carries one trailing empty record
 echo "check-cassandra-image-pin: $ok RECOGNISED pinned references in $nfiles files; $bad violations (pin $PIN)"
 if [ "$bad" -ne 0 ]; then
   echo "         Source test-data/scripts/lib/cassandra-image.sh (\$CQLITE_CASSANDRA_IMAGE) or use the full literal; workflows/compose files that cannot source the lib carry the literal." >&2
