@@ -164,28 +164,18 @@ fn try_cassandra_5_image() -> Result<String, String> {
         return Err(format!(
             "strict mode requires the EXACT pinned image '{pinned}' (CASSANDRA_IMAGE) but it is \
              not present locally; the lane must pull '{pinned}' before this leg (no fallback to a \
-             looser cassandra:5.0 tag)"
+             looser tag)"
         ));
     }
 
-    // Non-strict (dev convenience): prefer the exact pin, then "cassandra:5.0",
-    // then any "cassandra:5.0.*".
+    // Non-strict (dev convenience): still ONLY the exact pin (#4259: no floating or
+    // looser tag); a missing pin is a clean SKIP.
     if image_present_locally(&listing, &pinned) {
         return Ok(pinned);
     }
-    let mut candidate: Option<String> = None;
-    for line in listing.lines() {
-        let line = line.trim();
-        if line == "cassandra:5.0" {
-            return Ok(line.to_string());
-        }
-        if line.starts_with("cassandra:5.0.") && candidate.is_none() {
-            candidate = Some(line.to_string());
-        }
-    }
-    candidate.ok_or_else(|| {
-        format!("no usable Cassandra 5 image present locally (looked for '{pinned}', cassandra:5.0, cassandra:5.0.*)")
-    })
+    Err(format!(
+        "pinned Cassandra image '{pinned}' is not present locally (pull it to run this leg)"
+    ))
 }
 
 /// Pick a usable `cassandra:5.0*` image, or `None` if Docker is unavailable or no
