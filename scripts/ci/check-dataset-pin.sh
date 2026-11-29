@@ -83,7 +83,10 @@ for f in "${PIN_CONSUMERS[@]}"; do
     if [[ "$tok" != "$DATASET_SHA256" ]]; then
       err "${f#"$REPO_ROOT"/}: stray dataset-like sha '${tok}' != tracked pin '${DATASET_SHA256}'"
     fi
-  done < <(grep -hoE '[0-9a-f]{64}' "$f" || true)
+  # A Cassandra image digest (`cassandra:<tag>@sha256:<64-hex>`, #4259) is an
+  # image pin, not a dataset sha: drop exactly that form before the scan. Any
+  # other 64-hex token, including a bare `sha256:<hex>`, is still checked.
+  done < <(sed -E 's/cassandra:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}//g' "$f" | grep -oE '[0-9a-f]{64}' || true)
 done
 
 # 3) The fetch helper + restore action + pre-merge defaults must name the pin's
