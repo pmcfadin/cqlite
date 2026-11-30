@@ -43,13 +43,13 @@ None of the 39 had a `[[test]]` entry, so no `required-features` differ inside a
 - Process-global counters or allocator, or timing: `issue_1663_incremental_checksums`,
   `issue_2096_seeking_point_merge_parity`, `issue_1284_big_single_partition_seek` (`work_counters` resets and
   reads), `issue_1940_scan_window_no_metadata_oom` (global allocator), `issue_1143_mmap_prefetch_tail_guard`
-  (p99 tail timing). Registry entries record an `isolation_reason` where one is not yet present.
+  (p99 tail timing). Registry entries carry an `isolation_reason` naming the global state.
 - Named by a dedicated gate component or CI workflow with its own feature set, so folding would change what the
-  component runs: `issue_1085_tombstones_full_scan_parity` (`tombstones-scan`, feature `tombstones`),
+  component runs. Not folded yet (pending, not an isolation case, so no registry reason; each needs its component repointed in the same PR): `issue_1085_tombstones_full_scan_parity` (`tombstones-scan`, feature `tombstones`),
   `issue_1593_mmap_scan_parity` (`scan-offload-guard`, `scan-offload-probe`),
   `issue_3032_multiclustering_clustering_slice_select` (`bti-multiclustering`, fail-closed with its sibling).
 - Cited by the Cassandra parity manifest by file path or `--test` command (a path change needs a manifest and
-  report regeneration, its own PR): `issue_1073_statistics_max_ldt_tombstone_histogram_parity`,
+  report regeneration, its own PR). Not folded yet (pending, not isolation, so no registry reason): `issue_1073_statistics_max_ldt_tombstone_histogram_parity`,
   `issue_1082_deflate_zlib`, `issue_1104_compaction_incompressible_chunks`,
   `issue_921_background_compaction_dropped_column_header`.
 - The rest (`required-features`, `delta-scan`, `docker`, large tier, the #4195-era fixtures) follow in part B.

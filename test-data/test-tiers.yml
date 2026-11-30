@@ -262,14 +262,14 @@ tests:
   - {target: "cqlite-core::issue_1085_tombstones_full_scan_parity", tier: medium}
   - {target: "cqlite-core::issue_1103_bti_identity", tier: medium}
   - {target: "cqlite-core::issue_1104_compaction_incompressible_chunks", tier: medium}
-  - {target: "cqlite-core::issue_1143_mmap_prefetch_tail_guard", tier: medium}
+  - {target: "cqlite-core::issue_1143_mmap_prefetch_tail_guard", tier: medium, isolation_reason: "asserts a p99 read-latency tail with a spinning background thread; sibling tests in one process would perturb the timing"}
   - {target: "cqlite-core::issue_1143_scan_offload_thread", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1184_big_promoted_read_seek", tier: medium}
   - {target: "cqlite-core::issue_1190_write_load_byte_parity", tier: medium}
   - {target: "cqlite-core::issue_1197_crc_db_uncompressed_parity", tier: medium}
   - {target: "cqlite-core::issue_1234_frozen_udt_compaction_dataloss", tier: small}
   - {target: "cqlite-core::issue_1240_nested_frozen_collection_udt_parity", tier: medium}
-  - {target: "cqlite-core::issue_1284_big_single_partition_seek", tier: medium}
+  - {target: "cqlite-core::issue_1284_big_single_partition_seek", tier: medium, isolation_reason: "resets and reads the process-global work_counters (partitions_decoded)"}
   - {target: "cqlite-core::issue_1293_compressed_big_reverse_seek", tier: small}
   - {target: "cqlite-core::issue_1295_signed_collection_order_parity", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1327_writer_estimated_histogram", tier: small}
@@ -318,7 +318,7 @@ tests:
   - {target: "cqlite-core::issue_1647_rows_floor_walk", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1650_bti_child_lookup", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1651_same_engine_overload", tier: small}
-  - {target: "cqlite-core::issue_1663_incremental_checksums", tier: small}
+  - {target: "cqlite-core::issue_1663_incremental_checksums", tier: small, isolation_reason: "resets and reads the process-global work_counters (data_db_checksum_full_reads)"}
   - {target: "cqlite-core::issue_1668_maintenance_rt_boundary", tier: small}
   - {target: "cqlite-core::issue_1676_statistics_clone_alloc", tier: small}
   - {target: "cqlite-core::issue_1679_bti_trie_alloc_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
@@ -342,7 +342,7 @@ tests:
   - {target: "cqlite-core::issue_1870_float_clustering_total_order", tier: small}
   - {target: "cqlite-core::issue_1872_aggregate_to_json_values", tier: medium}
   - {target: "cqlite-core::issue_1940_decode_off_async_worker", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
-  - {target: "cqlite-core::issue_1940_scan_window_no_metadata_oom", tier: medium}
+  - {target: "cqlite-core::issue_1940_scan_window_no_metadata_oom", tier: medium, isolation_reason: "installs a #[global_allocator] with process-global ARMED/PEAK_SINGLE_ALLOC statics"}
   - {target: "cqlite-core::issue_1940_scan_window_substrate_allocs", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-core::issue_1952_aggregate_arg_projection", tier: medium}
   - {target: "cqlite-core::issue_1968_bti_open_lower_bound", tier: medium}
@@ -353,7 +353,7 @@ tests:
   - {target: "cqlite-core::issue_2069_global_aggregate_empty_table", tier: small}
   - {target: "cqlite-core::issue_2074_group_by_float_comparator_parity", tier: small}
   - {target: "cqlite-core::issue_2075_row_assembly_alloc_budget", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
-  - {target: "cqlite-core::issue_2096_seeking_point_merge_parity", tier: small}
+  - {target: "cqlite-core::issue_2096_seeking_point_merge_parity", tier: small, isolation_reason: "resets and reads the process-global work_counters (merge_run_entries_decoded); #[serial(work_counters)] only orders within its own binary"}
   - {target: "cqlite-core::issue_2148_statistics_toc_single_walk", tier: small}
   - {target: "cqlite-core::issue_2202_sum_avg_result_type", tier: medium}
   - {target: "cqlite-core::issue_222_select_integration_test", tier: medium}
