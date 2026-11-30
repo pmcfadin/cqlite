@@ -446,6 +446,7 @@ default-filter = '''
   binary_id(=cqlite-cli::issue_4195_verify_audit_cli) |
   binary_id(=cqlite-cli::issue_4222_raw_sstable_view_cli_test) |
   binary_id(=cqlite-cli::issue_4379_default_features_write_verbs) |
+  binary_id(=cqlite-cli::issue_4498_crash_consistency) |
   binary_id(=cqlite-cli::issue_4498_open_trunc_probes) |
   binary_id(=cqlite-cli::issue_4529_atomic_publish) |
   binary_id(=cqlite-cli::issue_4612_statistics_fail_closed) |
@@ -763,7 +764,7 @@ path = "junit.xml"
 
 [profile.large]
 default-filter = '''
-  binary_id(=cqlite-cli::issue_4498_crash_consistency) |
+  binary_id(=cqlite-cli::large_crash_consistency) |
   binary_id(=cqlite-core::issue_911_bti_partition_deletion_stats) |
   binary_id(=cqlite-core::issue_911_bti_sstabledump_parity) |
   binary_id(=cqlite-core::m1_memory_validation) |

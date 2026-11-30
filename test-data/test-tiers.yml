@@ -157,7 +157,7 @@ tests:
   - {target: "cqlite-cli::issue_4237_vortex_parquet_differential", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-cli::issue_4237_vortex_type_coverage", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-cli::issue_4379_default_features_write_verbs", tier: medium}
-  - {target: "cqlite-cli::issue_4498_crash_consistency", tier: large}  # long-running: fault-at-every-boundary, 2 tests ~39s each
+  - {target: "cqlite-cli::issue_4498_crash_consistency", tier: medium}  # the fast cases (<5 s each); the sweeps moved to large_crash_consistency (task 2.6)
   - {target: "cqlite-cli::issue_4498_non_linux_notice", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   - {target: "cqlite-cli::issue_4498_open_trunc_probes", tier: medium}
   - {target: "cqlite-cli::issue_4529_atomic_publish", tier: medium}
@@ -167,6 +167,7 @@ tests:
   - {target: "cqlite-cli::issue_4627_frozen_tuple_cassandra_golden", tier: medium}
   - {target: "cqlite-cli::issue_4628_explain_cross_generation", tier: medium}
   - {target: "cqlite-cli::issue_4666_reclaim_after_publish", tier: medium}
+  - {target: "cqlite-cli::large_crash_consistency", tier: large}  # the two full fault sweeps (~23 s each) and the release-build hook scan (task 2.6)
   - {target: "cqlite-cli::one_shot_e2e_tests", tier: medium}
   - {target: "cqlite-cli::one_shot_integration_test", tier: medium}
   - {target: "cqlite-cli::one_shot_real_data_integration_tests", tier: medium}

@@ -912,7 +912,7 @@ cargo run --package cqlite-cli -- \
 
 ## Crash-consistency harness for the write verbs (issue #4498, epic #4192)
 
-`cqlite-cli/tests/issue_4498_crash_consistency.rs` runs the shipped `cqlite` binary under an
+`cqlite-cli/tests/issue_4498_crash_consistency.rs` (M: fast cases; the two full sweeps and `shipped_cli_contains_no_fault_hook` are L, in `large_crash_consistency.rs`, both over `tests/support/crash_consistency_harness.rs`) runs the shipped `cqlite` binary under an
 `LD_PRELOAD` shim (`tests/support/crash_fault_shim.c`, compiled with `cc` at test time) that
 interposes every `write`/`pwrite`/`copy_file_range`/`fsync`/`rename`/`open(O_CREAT)`/`unlink`/`mkdir`
 under the run's work directory. A counting run enumerates the boundaries; one run per
