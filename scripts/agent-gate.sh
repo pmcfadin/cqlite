@@ -25494,14 +25494,14 @@ run_scoped_tests() {
 
 # aggregate_lite_components (issue #2121): the --lite OVERALL aggregator, mirroring
 # the full gate's per-component reconstruction (see the `for _c in "${COMPONENTS[@]}"`
-# loop) and run_delta's (the `for c in file-size fmt` loop). file-size + fmt + clippy
+# loop) and run_delta's (the `for c in file-size fmt` loop). file-size + fmt + clippy + complexity (#4042)
 # run in the FOREGROUND under --lite and record ONLY to their per-component `.result`
 # files — run_component/run_file_size are display-only, they never touch OVERALL, the
 # same single-source contract the full gate relies on. run_lite previously iterated
 # NAMES directly, but NAMES held ONLY the scoped-tests entry run_scoped_tests appended,
 # so a fmt/clippy/file-size FAIL neither appeared in the block NOR flipped OVERALL — a
 # false-green lite report (the #2121 bug). This rebuilds NAMES/STATUSES/TIMES in
-# canonical order (file-size fmt clippy, then the scoped-tests entry) and sets
+# canonical order (file-size fmt clippy complexity roborev-lints, then the scoped-tests entry) and sets
 # OVERALL=FAIL on ANY of those components that FAILED.
 #
 # PRESENT-ONLY (not fail-closed on a missing result): a component that did not run is
@@ -28150,7 +28150,7 @@ if [ "$LITE_AGG_SELFTEST" -eq 1 ]; then
   aggregate_lite_components
   declare -a SUMMARY_META=()
   SUMMARY_META+=("commit: selftest branch: selftest dirty: no")
-  SUMMARY_META+=("lite-scope: file-size fmt clippy scoped-tests (aggregate selftest)")
+  SUMMARY_META+=("lite-scope: file-size fmt clippy complexity roborev-lints scoped-tests (aggregate selftest)")
   SUMMARY_META+=("$(accelerators_line)")
   SUMMARY_META+=("$(cpu_budget_line)")
   # #2926: synthetic tree identity (no git state needed for the aggregation self-test).

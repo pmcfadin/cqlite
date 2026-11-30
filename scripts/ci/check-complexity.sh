@@ -28,8 +28,14 @@
 #
 # FUNCTION IDENTITY — stable under line moves
 #   `<repo-relative path>::<fn name>`. The name is the identifier under the diagnostic's primary
-#   span. Two functions with the same name in one file (different impls) get `#2`, `#3` suffixes in
-#   source order, which is stable unless one is reordered or removed (then regenerate). Renaming or
+#   span. The `#k` suffix is the ORDINAL of the definition among ALL `fn <name>` definitions in that
+#   file, in source order, found by a plain source scan (clippy scores only the over-threshold ones,
+#   so counting those alone would let a function dropping under the threshold renumber its
+#   neighbour). k=1 has no suffix. The scan is textual (comments and strings are not stripped), so
+#   a `fn name` inside a comment shifts later ordinals: a conscious `--regenerate`, never a silent
+#   pass. DECLARED LIMITATION: a function the scan cannot place (macro-generated, closure, or a
+#   span whose line has no `fn <name>`) is keyed `<unscanned-NAME>` with an ordinal among the
+#   unscanned diagnostics of the file, and the guard prints a `NOTE` line for each. Renaming or
 #   moving a listed function shows as one NEW + one stale: regenerate, deliberately. Scores are
 #   deduplicated across the matrix passes by (file, line) and the MAX is kept.
 #
@@ -75,6 +81,11 @@ LINT_FLAGS=(-W warnings -W clippy::cognitive_complexity)
 CORE_FEATURES="all-compression,arrow,bench-internals,benchmarks,cli-helpers,deflate,delta-scan,dhat-heap,docker-integration,enhanced-index-validation,experimental,extended-index-validation,fuzz,legacy-heuristics,lz4,parquet,pest,result-corruption-injection,scan-offload-probe,snappy,state_machine,test-infrastructure,tombstones,work-counters,write-support,zstd"
 CLI_FEATURES="benchmarks,cli-helpers,delta-export,experimental,integration-tests,state_machine,tui,write-support"
 
+# Packages carved out of arm 1 and the arm-4 selection; pinned against run_clippy by the self-test.
+EXCLUDES=(cqlite-core cqlite-cli cqlite-flight cqlite-py cqlite-node)
+ARM4_PACKAGES=(cqlite-flight cqlite-py cqlite-node)
+ARM4_FEATURES="cqlite-node/write-support"
+
 MODE=check
 JSON_FILES=()
 
@@ -85,7 +96,7 @@ usage() {
 while [ $# -gt 0 ]; do
   case "$1" in
     --regenerate) MODE=regenerate ;;
-    --print-flags) printf '%s\n' "${LINT_FLAGS[*]}"; printf 'core-features=%s\ncli-features=%s\n' "$CORE_FEATURES" "$CLI_FEATURES"; exit 0 ;;
+    --print-flags) printf '%s\n' "${LINT_FLAGS[*]}"; printf 'core-features=%s\ncli-features=%s\nexcludes=%s\narm4-packages=%s\narm4-features=%s\n' "$CORE_FEATURES" "$CLI_FEATURES" "${EXCLUDES[*]}" "${ARM4_PACKAGES[*]}" "$ARM4_FEATURES"; exit 0 ;;
     --baseline) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --baseline needs a path" >&2; exit 2; }; BASELINE="$1" ;;
     --repo-root) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --repo-root needs a path" >&2; exit 2; }; REPO_ROOT="$1" ;;
     --clippy-toml) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --clippy-toml needs a path" >&2; exit 2; }; CLIPPY_TOML="$1" ;;
@@ -123,11 +134,12 @@ if [ "${#JSON_FILES[@]}" -eq 0 ]; then
     fi
     JSON_FILES+=("$out")
   }
-  run_pass --workspace --all-features \
-    --exclude cqlite-core --exclude cqlite-cli --exclude cqlite-flight --exclude cqlite-py --exclude cqlite-node
+  ex_args=(); for e in "${EXCLUDES[@]}"; do ex_args+=(--exclude "$e"); done
+  a4_args=(); for e in "${ARM4_PACKAGES[@]}"; do a4_args+=(-p "$e"); done
+  run_pass --workspace --all-features "${ex_args[@]}"
   run_pass -p cqlite-core --features "$CORE_FEATURES"
   run_pass -p cqlite-cli --features "$CLI_FEATURES"
-  run_pass -p cqlite-flight -p cqlite-py -p cqlite-node --features cqlite-node/write-support
+  run_pass "${a4_args[@]}" --features "$ARM4_FEATURES"
 fi
 
 python3 -I - "$MODE" "$BASELINE" "$CLIPPY_TOML" "$BASELINE_REL" "$REGEN_CMD" "$REPO_ROOT" "${JSON_FILES[@]}" <<'PY'
@@ -158,7 +170,8 @@ threshold = int(m.group(1))
 units = set()
 by_site = {}  # (file, line) -> [name, score]
 diag_count = 0
-for path in json_files:
+for idx, path in enumerate(json_files, 1):
+    stream_units = set()
     try:
         fh = open(path, encoding="utf-8", errors="replace")
     except OSError as e:
@@ -170,8 +183,11 @@ for path in json_files:
                 continue
             try:
                 msg = json.loads(raw)
-            except ValueError:
-                continue
+            except ValueError as e:
+                # A line that LOOKS like a JSON record but does not parse is a truncated or corrupt
+                # stream: dropping it could drop a diagnostic and read as "clean". Refuse.
+                refuse("json-malformed", "stream %d (%s): a line starting with `{` is not valid JSON "
+                       "(%s); the stream is truncated or corrupt" % (idx, os.path.basename(path), e))
             reason = msg.get("reason")
             if reason == "compiler-artifact":
                 tgt = msg.get("target", {})
@@ -179,7 +195,9 @@ for path in json_files:
                 src = tgt.get("src_path", "")
                 if kinds & SKIP_KINDS or not src.startswith(repo_root + os.sep):
                     continue
-                units.add((msg.get("package_id"), tgt.get("name"), tuple(sorted(kinds))))
+                u = (msg.get("package_id"), tgt.get("name"), tuple(sorted(kinds)))
+                units.add(u)
+                stream_units.add(u)
             elif reason == "compiler-message":
                 body = msg.get("message", {})
                 code = (body.get("code") or {}).get("code")
@@ -211,19 +229,49 @@ for path in json_files:
                 prev = by_site.get(site)
                 if prev is None or score > prev[1]:
                     by_site[site] = [name, score]
+    if not stream_units:
+        refuse("zero-units-checked", "clippy stream %d (%s) reported no workspace unit, so its (empty) "
+               "diagnostic stream would read as 'nothing over the threshold' without anything having "
+               "been measured" % (idx, os.path.basename(path)))
 
 if not units:
     refuse("zero-units-checked", "no workspace unit was reported by cargo, so an empty diagnostic stream "
            "would read as 'nothing over the threshold' without anything having been measured")
 
-# identity: path::name, `#k` suffix for repeats in source order
+# identity: path::name, `#k` = ordinal among ALL `fn <name>` definitions in the file (source scan)
+FN_CACHE = {}
+
+
+def fn_lines(fname, name):
+    key = (fname, name)
+    if key not in FN_CACHE:
+        try:
+            with open(os.path.join(repo_root, fname), encoding="utf-8", errors="replace") as fh:
+                src = fh.read().split("\n")
+        except OSError as e:
+            refuse("source-unreadable", "%s: %s — the identity ordinal needs the source" % (fname, e))
+        pat = re.compile(r"(?<![A-Za-z0-9_])fn\s+%s(?![A-Za-z0-9_])" % re.escape(name))
+        out = []
+        for n, text in enumerate(src, 1):
+            out.extend([n] * len(pat.findall(text)))
+        FN_CACHE[key] = out
+    return FN_CACHE[key]
+
+
 measured = {}
-seen = {}
+unscanned_seen = {}
 for (fname, line) in sorted(by_site):
     name, score = by_site[(fname, line)]
-    base = "%s::%s" % (fname, name)
-    seen[base] = seen.get(base, 0) + 1
-    key = base if seen[base] == 1 else "%s#%d" % (base, seen[base])
+    placed = fn_lines(fname, name) if name != "<closure>" else []
+    if line in placed:
+        k = placed.index(line) + 1
+        key = "%s::%s" % (fname, name) + ("" if k == 1 else "#%d" % k)
+    else:
+        ub = "%s::<unscanned-%s>" % (fname, name.strip("<>"))
+        unscanned_seen[ub] = unscanned_seen.get(ub, 0) + 1
+        key = ub if unscanned_seen[ub] == 1 else "%s#%d" % (ub, unscanned_seen[ub])
+        print("complexity: NOTE %s (line %d) has no `fn %s` on that line (macro-generated or closure); "
+              "keyed by ordinal among the file's unscanned diagnostics" % (key, line, name))
     measured[key] = score
 
 print("complexity: MEASURED %d workspace unit(s) checked across %d clippy stream(s); %d diagnostic(s) -> %d "
@@ -246,8 +294,8 @@ HEADER = """# scripts/ci/complexity-baseline.txt — THE COGNITIVE-COMPLEXITY RA
 #
 # GRAMMAR (closed; the reader REFUSES rather than guesses):
 #   `threshold <N>`            exactly once, and equal to .clippy.toml's cognitive-complexity-threshold
-#   `<path>::<fn> <score>`     one per function, score > threshold; `#2`,`#3` suffix on the repeats of a
-#                              name inside one file (source order); sorted (LC_ALL=C), no duplicate keys
+#   `<path>::<fn> <score>`     one per function, score > threshold; `#k` = ordinal of the definition among ALL
+#                              `fn <name>` in the file (source order; k=1 has no suffix); sorted (LC_ALL=C), no duplicate keys
 #   blank lines and lines whose FIRST character is `#` are skipped
 """ % regen_cmd
 

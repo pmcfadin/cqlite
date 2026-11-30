@@ -616,9 +616,22 @@ per-function `#[allow]` hides the score the ratchet needs. The component therefo
 | a listed function that is gone or now under the threshold | PASS, reported `STALE` |
 | no workspace unit checked, a clippy failure, a malformed or mismatched baseline | FAIL, `REFUSED cause=...` (never a clean zero) |
 
-- **Identity** is `<repo-relative path>::<fn name>` (`#2`, `#3` for repeats of a name inside one file, in
-  source order). There are no line numbers, so code motion does not move a key; renaming or moving a listed
-  function is one NEW plus one STALE, which is a deliberate `--regenerate`.
+- **Identity** is `<repo-relative path>::<fn name>`, with `#k` = the ordinal of the definition among ALL
+  `fn <name>` definitions in that file in source order (a plain source scan; `k=1` has no suffix). Counting
+  every definition, not only the over-threshold ones, means a sibling dropping under the threshold cannot
+  renumber the next one. There are no line numbers, so code motion does not move a key; renaming or moving a
+  listed function is one NEW plus one STALE, which is a deliberate `--regenerate`. **Declared limitation:** the
+  scan is textual (a `fn name` inside a comment shifts later ordinals), and a function it cannot place
+  (macro-generated, a closure, or a span whose line has no `fn <name>`) is keyed `<unscanned-NAME>` with an
+  ordinal among that file's unscanned diagnostics; the guard prints a `NOTE` line for each so it is never
+  silent. Several macro-generated functions sharing one span collapse into one key.
+- **Input integrity**: a JSON line that starts with `{` but does not parse (a truncated or corrupt stream) is
+  `REFUSED cause=json-malformed`, never dropped; every one of the four clippy passes must report at least one
+  workspace unit, or the run is REFUSED naming that stream.
+- **Matrix parity**: the passes mirror `run_clippy` arms 1, 2, 3 and 4; the feature lists, the `--exclude` list
+  and the arm-4 package list are pinned against `run_clippy` by `test_check_complexity.sh` (E5, E6, E8, E9).
+  **Declared gap (arm 3b)**: `run_clippy`'s `cqlite-cli --no-default-features` read-only build is not measured
+  here; it only compiles the `cfg(not(write-support))` stub arms, which add no new functions of their own.
 - **Regenerate** the baseline with `bash scripts/ci/check-complexity.sh --regenerate` (the only way to
   change it). A `SHRUNK`/`STALE` report is an invitation to commit the tighter baseline; never raise a
   score to make the gate pass.
@@ -3757,7 +3770,7 @@ Mode mechanics are specified above in this file; this section is the quick refer
 | Mode | Command | Use |
 |------|---------|-----|
 | Full (gate of record) | `scripts/agent-gate.sh` | Once per issue, right before merge, on Linux. The whole component set (`--list` shows it). Tests run at the target granularity each component names, never whole packages; several crates' tests execute nowhere (#3522, `scripts/tests/workspace-test-disposition.txt`). `tooling-tests` is diff-scoped and SKIPs, naming the cause, when the diff touches no declared harness path (#4266). |
-| Lite (#1821) | `scripts/agent-gate.sh --lite` | Every fix round. file-size + fmt + clippy + roborev-lints + diff-scoped tests. Cost is not proportional to the diff: clippy is the full per-package matrix (16–24 min cold) and a `cqlite-core/src/` diff also compile-checks every direct dependent's test targets (median ~20 min). Exempt from the gate-slot cap, no admission check yet (#3763). Emits a distinct lite summary; it can never stand in for the full one. |
+| Lite (#1821) | `scripts/agent-gate.sh --lite` | Every fix round. file-size + fmt + clippy + complexity (#4042, the cognitive-complexity ratchet; about a minute extra when cold) + roborev-lints + diff-scoped tests. Cost is not proportional to the diff: clippy is the full per-package matrix (16–24 min cold) and a `cqlite-core/src/` diff also compile-checks every direct dependent's test targets (median ~20 min). Exempt from the gate-slot cap, no admission check yet (#3763). Emits a distinct lite summary; it can never stand in for the full one. |
 | Delta (#1892) | `--delta <anchor-sha> --anchor-run-id <id>` (or `--anchor-summary-file <path>`) | Re-certifies a post-full-PASS polish round whose diff is only executable tests or docs (#2081). Fails closed on anything else. Record both the delta summary and the anchor's full summary in the PR. Not the gate of record. |
 | Recertify (#4268) | `--recertify <anchor-summary-file> --components <c1[,c2]>` | Reruns at most two components against a same-tree full-gate anchor when their failure is proven to be the host's. Eligibility (all other components PASS/OPT-OUT, `dirty: no`, anchor ≤24h, components outside the PR's diff domain in `scripts/lib/recert-component-domains.sh`) and the no-chaining rule are in the Recertify section of this file. Not the gate of record. |
 

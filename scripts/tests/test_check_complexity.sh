@@ -46,15 +46,30 @@ printf 'cognitive-complexity-threshold = 30\n' >"$TOML"
 gen() {
   local out="$1" units="$2"; shift 2
   python3 -I - "$out" "$units" "$ROOT" "$@" <<'PY'
-import json, sys
+import json, os, sys
 out, units, root = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 specs = sys.argv[4:]
+# the identity scan reads real source: write each file with `pub fn NAME` at its line (score 0 =
+# an UNDER-threshold definition: source only, no diagnostic). `macro:` names get no `fn` line.
+src, top = {}, {}
+for spec in specs:
+    f, line, name, score = spec.split(":")
+    lines = src.setdefault(f, {})
+    top[f] = max(top.get(f, 0), int(line))
+    if not name.startswith("macro_"):
+        lines[int(line)] = "pub fn %s(x: u32) -> u32 {" % name
+for f, lines in src.items():
+    os.makedirs(os.path.dirname(os.path.join(root, f)) or root, exist_ok=True)
+    with open(os.path.join(root, f), "w") as fh:
+        fh.write("\n".join(lines.get(n, "") for n in range(1, top[f] + 1)) + "\n")
 with open(out, "w") as fh:
     for i in range(units):
         fh.write(json.dumps({"reason": "compiler-artifact", "package_id": "p%d" % i,
                              "target": {"kind": ["lib"], "name": "u%d" % i, "src_path": root + "/u%d/src/lib.rs" % i}}) + "\n")
     for spec in specs:
         f, line, name, score = spec.split(":")
+        if score == "0":
+            continue
         txt = "pub fn %s(x: u32) -> u32 {" % name
         col = txt.index(name) + 1
         thr = 30
@@ -193,6 +208,68 @@ if [ -f "$REPO_ROOT/scripts/ci/complexity-baseline.txt" ]; then
   [ "$RC" -ne 3 ] && ok "E7 the committed baseline parses (grammar, threshold, scores over threshold)" || { bad "E7 committed baseline REFUSED"; show_out; }
 else bad "E7 committed baseline missing"; fi
 
+# ---- F. identity: ordinal over ALL same-named definitions, not only the over-threshold ones --
+gen "$J" 1 a/x.rs:5:dup:0 a/x.rs:10:dup:40
+baseline "$B" 'a/x.rs::dup#2=40'
+run "$J" "$B"
+expect "F1 an UNDER-threshold same-named fn earlier in the file makes the flagged one dup#2 (stable identity)" 0 "1 function(s) over 30 RECOGNISED, 0 new"
+baseline "$B" a/x.rs::dup=40
+run "$J" "$B"
+expect "F2 NEG-CONTROL: a baseline keyed as if the under-threshold sibling did not exist FAILs (NEW dup#2)" 1 "NEW a/x.rs::dup#2"
+
+gen "$J" 1 a/x.rs:10:macro_gen:40
+run "$J" "$TMPROOT/empty-base.txt"
+expect "F3 NEG-CONTROL: a function the source scan cannot place is reported distinctly (NOTE) and FAILs when unbaselined" 1 "NOTE a/x.rs::<unscanned-macro_gen> (line 10)"
+baseline "$B" 'a/x.rs::<unscanned-macro_gen>=40'
+run "$J" "$B"
+expect "F4 the unscanned key can be grandfathered (declared limitation)" 0 "1 function(s) over 30 RECOGNISED, 0 new"
+
+gen "$J" 1 a/x.rs:10:alpha:40
+rm -f "$ROOT/a/x.rs"
+baseline "$B" a/x.rs::alpha=40
+run "$J" "$B"
+expect "F5 an unreadable source file is REFUSED, never guessed" 3 "cause=source-unreadable"
+
+# ---- G. input integrity ----------------------------------------------------------------------
+gen "$J" 1 a/x.rs:10:alpha:40
+baseline "$B" a/x.rs::alpha=40
+run "$J" "$B"; expect "G0 control: the intact stream PASSes" 0 "0 new, 0 grown"
+cp "$J" "$TMPROOT/j-bad.json"; printf '{"reason": "compiler-mess\n' >>"$TMPROOT/j-bad.json"
+run "$TMPROOT/j-bad.json" "$B"
+expect "G1 NEG-CONTROL: a line starting with { that is not valid JSON is REFUSED, not dropped" 3 "cause=json-malformed"
+sz=$(wc -c <"$J"); head -c "$((sz - 25))" "$J" >"$TMPROOT/j-trunc.json"
+run "$TMPROOT/j-trunc.json" "$B"
+expect "G2 NEG-CONTROL: a stream truncated mid-line (no final newline) is REFUSED" 3 "cause=json-malformed"
+run "$TMPROOT/no-such-stream.json" "$B"
+expect "G3 NEG-CONTROL: an unreadable --from-json file is REFUSED" 3 "cause=json-unreadable"
+cp "$J" "$TMPROOT/j-noscore.json"
+python3 -I -c '
+import json,sys
+print(json.dumps({"reason":"compiler-message","target":{"kind":["lib"]},"message":{"code":{"code":"clippy::cognitive_complexity"},"message":"complexity is high","spans":[{"is_primary":True,"file_name":"a/x.rs","line_start":3,"text":[]}]}}))' >>"$TMPROOT/j-noscore.json"
+run "$TMPROOT/j-noscore.json" "$B"
+expect "G4 NEG-CONTROL: a cognitive_complexity diagnostic with no (score/threshold) is REFUSED" 3 "cause=diagnostic-unparseable"
+gen "$J" 1 a/x.rs:10:alpha:40; gen "$TMPROOT/j2.json" 0
+OUT=$(bash "$GUARD" --from-json "$J" "$TMPROOT/j2.json" --baseline "$B" --clippy-toml "$TOML" --repo-root "$ROOT" 2>&1); RC=$?
+expect "G5 NEG-CONTROL: every stream must check >=1 unit; an empty second stream is REFUSED naming it" 3 "clippy stream 2 (j2.json)"
+gen "$TMPROOT/j2.json" 1
+OUT=$(bash "$GUARD" --from-json "$J" "$TMPROOT/j2.json" --baseline "$B" --clippy-toml "$TOML" --repo-root "$ROOT" 2>&1); RC=$?
+expect "G6 control: two streams that each checked a unit PASS" 0 "across 2 clippy stream(s)"
+
+# ---- H. real-mode failures -------------------------------------------------------------------
+mkdir -p "$TMPROOT/stub"; printf '#!/bin/sh\nexit 101\n' >"$TMPROOT/stub/cargo"; chmod +x "$TMPROOT/stub/cargo"
+OUT=$(PATH="$TMPROOT/stub:$PATH" bash "$GUARD" --baseline "$B" --clippy-toml "$TOML" --repo-root "$ROOT" 2>&1); RC=$?
+expect "H1 NEG-CONTROL: a clippy pass exiting 101 (stub cargo) is REFUSED as clippy-failed" 3 "cause=clippy-failed"
+
+# ---- E (cont). the REST of the matrix is pinned against run_clippy ----------------------------
+rc_body=$(sed -n '/^run_clippy() {/,/^}/p' "$REPO_ROOT/scripts/agent-gate.sh")
+gate_ex=$(grep -o -e '--exclude [A-Za-z0-9_-]*' <<<"$rc_body" | awk '{printf "%s ", $2}'); gate_ex="${gate_ex% }"
+guard_ex=$(bash "$GUARD" --print-flags | sed -n 's/^excludes=//p')
+[ -n "$gate_ex" ] && [ "$gate_ex" = "$guard_ex" ] && ok "E8 matrix-drift: --exclude list equals run_clippy's ($gate_ex)" || bad "E8 matrix-drift: exclude list '$guard_ex' vs run_clippy '$gate_ex'"
+a4p=$(bash "$GUARD" --print-flags | sed -n 's/^arm4-packages=//p'); a4f=$(bash "$GUARD" --print-flags | sed -n 's/^arm4-features=//p')
+a4s=""; for p in $a4p; do a4s="$a4s-p $p "; done; a4s="$a4s--features $a4f"
+grep -qF -- "$a4s" <<<"$rc_body" && ok "E9 matrix-drift: arm-4 packages and features equal run_clippy's ($a4s)" || bad "E9 matrix-drift: arm 4 '$a4s' not found in run_clippy"
+grep -q 'arm 3b' "$REPO_ROOT/docs/development/gate-ops.md" && ok "E10 the arm-3b (cli without write-support) gap is stated in gate-ops.md" || bad "E10 arm-3b gap not documented"
+
 # ---- L. LIVE: real clippy over a throwaway crate (AC1) ---------------------------------------
 if command -v cargo >/dev/null 2>&1; then
   CR="$TMPROOT/fixture"; mkdir -p "$CR/src"
@@ -218,6 +295,8 @@ if command -v cargo >/dev/null 2>&1; then
   baseline "$TMPROOT/live-base.txt" "src/lib.rs::over_threshold=$(sed -n 's/.*scores \([0-9]*\) .*/\1/p' <<<"$OUT" | head -1)"
   OUT=$(bash "$GUARD" --from-json "$TMPROOT/live-on.json" --baseline "$TMPROOT/live-base.txt" --clippy-toml "$CR/.clippy.toml" --repo-root "$CR" 2>&1); RC=$?
   expect "L1d grandfathering the real function in the baseline PASSes (positive control)" 0 "1 function(s) over 30 RECOGNISED, 0 new, 0 grown"
+  OUT=$(CARGO_TARGET_DIR="$TMPROOT/fixture-target" bash "$GUARD" --baseline "$TMPROOT/empty-base.txt" --clippy-toml "$CR/.clippy.toml" --repo-root "$CR" 2>&1); RC=$?
+  expect "H2 NEG-CONTROL: a matrix package missing from the workspace (real cargo, -p cqlite-core) is REFUSED" 3 "cause=clippy-failed"
   # without the flags the lint is silent: proves the flags, not the config, carry the enforcement
   ( cd "$CR" && CARGO_TARGET_DIR="$TMPROOT/fixture-target" env RUSTFLAGS="-D warnings" \
       cargo clippy --message-format=json --lib >"$TMPROOT/live-off.json" 2>/dev/null )
