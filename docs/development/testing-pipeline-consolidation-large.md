@@ -56,3 +56,11 @@ features: 19 before, 14 + 5 after; cqlite-core default features: 3 before, 2 + 1
 - after, `cqlite-core/tests/large_find_corpus/issue_4205_absent_keys.rs` -> large_find_corpus::issue_4205_absent_keys (L) (1): `absent_keys_are_index_layer_negatives_never_hit_or_scanned`
 - multiset: 3 before / 3 after, IDENTICAL
 
+
+## Duration check, before and after
+
+`python3 scripts/ci/check_test_tiers.py --durations <junit>` over a JUnit run of the touched binaries (files `/var/tmp/cqg/l26-*.xml` on the dev box, 2026-11-30):
+
+- Before, with `issue_4498_crash_consistency` registered `medium` (what the rule flags): `duration: 4 breach(es) RECOGNISED` — non-large tests over 10 s: `rebuild_survives_a_fault_at_every_boundary` 23.0 s, `salvage_survives_a_fault_at_every_boundary` 23.9 s, `shipped_cli_contains_no_fault_hook` 153.5 s (cold release build); and the binary at 216.8 s serial (over the 30 s binary rule).
+- After the move: `duration: 19 tests in 2 binaries across 2 JUnit file(s) RECOGNISED`, `duration: 0 breach(es) RECOGNISED`; the M binary `issue_4498_crash_consistency` totals about 4 s over 14 tests.
+- `issue_4205_find_corpus`: the moved test measured 7.8–9.1 s on this run (11.6 s in the census); it is moved on the census figure.
