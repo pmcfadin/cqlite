@@ -292,8 +292,11 @@ incremental = true
 overflow-checks = true
 
 [profile.test]
-# Optimized test builds
-opt-level = 1
+# Unoptimized test builds (#4259 Q68). Measured on #4259: opt-level 0 cut cold test-build CPU from
+# 6,176 s to 1,183 s and a core-touching rebuild from 5,753 s to 788 s, for a 5% longer test run
+# (232 s -> 243 s, whole workspace under nextest). Tests that need optimized code build --release
+# themselves (e.g. shipped_cli_contains_no_fault_hook), so they do not depend on this value.
+opt-level = 0
 # [profile.test] inherits [profile.dev], but this block overrides `debug`
 # explicitly itself, so the value does NOT come along automatically — it must
 # be changed here too (issue #4278; see [profile.dev]'s comment for the full
