@@ -26,18 +26,33 @@
 #   The same RUSTFLAGS keep the DEPENDENCY compile artifacts shared with the `clippy` component;
 #   only workspace members are re-checked (clippy args are part of their fingerprint).
 #
-# FUNCTION IDENTITY — stable under line moves
-#   `<repo-relative path>::<fn name>`. The name is the identifier under the diagnostic's primary
-#   span. The `#k` suffix is the ORDINAL of the definition among ALL `fn <name>` definitions in that
-#   file, in source order, found by a plain source scan (clippy scores only the over-threshold ones,
-#   so counting those alone would let a function dropping under the threshold renumber its
-#   neighbour). k=1 has no suffix. The scan is textual (comments and strings are not stripped), so
-#   a `fn name` inside a comment shifts later ordinals: a conscious `--regenerate`, never a silent
-#   pass. DECLARED LIMITATION: a function the scan cannot place (macro-generated, closure, or a
-#   span whose line has no `fn <name>`) is keyed `<unscanned-NAME>` with an ordinal among the
-#   unscanned diagnostics of the file, and the guard prints a `NOTE` line for each. Renaming or
-#   moving a listed function shows as one NEW + one stale: regenerate, deliberately. Scores are
-#   deduplicated across the matrix passes by (file, line) and the MAX is kept.
+# FUNCTION IDENTITY — the enclosing item path, never an ordinal (#4706)
+#   `<repo-relative path>::<item path>` found by a token scan of the source (scripts/ci/complexity_scan.py):
+#   `mod:NAME` / `trait:NAME` / `impl:HEADER` / `fn:NAME` elements joined with `/`, the last being the fn, e.g.
+#   `cqlite-core/src/x.rs::impl:Foo/fn:bar`. Closures are ONE aggregate entry per fn, `<enclosing fn path>/closures:max`, scored as the
+#   MAX over-threshold closure in it (no ordinal, so deletions cannot shift it; accepted trade: after the max
+#   closure is deleted a remaining one may grow up to the old max unseen). Deleting a sibling fn, or any unscanned closure or macro site elsewhere, moves
+#   no key. The diagnostic's (line, column) must land on a `fn NAME` / closure `|` token. REFUSED (cause
+#   identity-unresolvable, naming the site) instead of guessed when: it does not (macro-generated code); two
+#   items share one path+name in the file (cfg alternatives, a re-opened impl); a closure sits outside any fn;
+#   the file does not lex or brace-balance. Renaming or moving a listed function shows as one NEW + one stale:
+#   regenerate, deliberately. Scores are deduplicated across the matrix passes by (file, line, column) and the
+#   MAX is kept.
+#
+# STDOUT IS JSON-ONLY (#4706)
+#   cargo's `--message-format=json` writes only JSON records to stdout; stderr is a separate file. Any
+#   non-empty stdout line that does not start with `{` is REFUSED (cause non-json-stdout): a diagnostic that
+#   lost its opening brace must not vanish.
+#
+# SUPPRESSION SCAN (#4706)
+#   `#[allow]`/`#[expect]` of `clippy::cognitive_complexity` or `warnings` (any level: item, module, crate,
+#   inside `cfg_attr`) and `#[clippy::cognitive_complexity = "N"]` silence the lint and would let a function
+#   leave the ratchet. Every `src/` .rs file under the repo is scanned; an occurrence not listed in
+#   scripts/ci/complexity-suppression-allowlist.txt (`<item-key> <token> <reason>`, the item key being the
+#   ratchet's, or `<file>::<module>` for an inner attribute; one entry covers exactly one suppression; a stale
+#   entry FAILs; starts empty) FAILs. Prints
+#   `complexity: N suppression(s) RECOGNISED, A allowlisted, U unlisted, S stale allowlist entr(ies)`. Group allows (`clippy::nursery`,
+#   `clippy::complexity`, `clippy::all`, `clippy::pedantic`) were measured NOT to silence the named `-W`.
 #
 # CLIPPY'S METRIC IS NOT SONAR'S (scoping caveat, docs/development/gate-ops.md `complexity`)
 #   It is closer to cyclomatic complexity: decision points count, early returns are discounted. A
@@ -62,6 +77,7 @@
 #   --baseline FILE        override the baseline path (self-test)
 #   --clippy-toml FILE     override the threshold source (self-test)
 #   --repo-root DIR        override the workspace root diagnostics are relativised to (self-test)
+#   --suppression-allowlist FILE   override the suppression allowlist (self-test)
 #   --print-flags          print the `-- ...` lint flags and exit (self-test pins them)
 set -uo pipefail
 
@@ -70,6 +86,7 @@ REPO_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 BASELINE="$SCRIPT_DIR/complexity-baseline.txt"
 CLIPPY_TOML="$REPO_ROOT/.clippy.toml"
 BASELINE_REL="scripts/ci/complexity-baseline.txt"
+ALLOWLIST="$SCRIPT_DIR/complexity-suppression-allowlist.txt"
 REGEN_CMD="bash scripts/ci/check-complexity.sh --regenerate"
 
 # The lint flags, in ONE place. `-W warnings` must come first, then the named lint (measured).
@@ -100,6 +117,7 @@ while [ $# -gt 0 ]; do
     --print-flags) printf '%s\n' "${LINT_FLAGS[*]}"; printf 'core-features=%s\ncli-features=%s\nexcludes=%s\narm4-packages=%s\narm4-features=%s\ncli-ro-features=%s\n' "$CORE_FEATURES" "$CLI_FEATURES" "${EXCLUDES[*]}" "${ARM4_PACKAGES[*]}" "$ARM4_FEATURES" "$CLI_RO_FEATURES"; exit 0 ;;
     --baseline) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --baseline needs a path" >&2; exit 2; }; BASELINE="$1" ;;
     --repo-root) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --repo-root needs a path" >&2; exit 2; }; REPO_ROOT="$1" ;;
+    --suppression-allowlist) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --suppression-allowlist needs a path" >&2; exit 2; }; ALLOWLIST="$1" ;;
     --clippy-toml) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --clippy-toml needs a path" >&2; exit 2; }; CLIPPY_TOML="$1" ;;
     --from-json) shift
       while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do JSON_FILES+=("$1"); shift; done
@@ -117,6 +135,15 @@ command -v python3 >/dev/null 2>&1 || refuse no-python3 "python3 is required to 
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/complexity.XXXXXX") || refuse no-workdir "mktemp -d failed"
 trap 'rm -rf "$WORK"' EXIT
+
+# Suppression scan (#4706): cheap, so it runs BEFORE the five clippy passes. rc 3 = REFUSED (already printed).
+SUPP_FAIL=0
+python3 -I "$SCRIPT_DIR/complexity_scan.py" suppressions "$REPO_ROOT" "$ALLOWLIST" || SUPP_FAIL=$?
+[ "$SUPP_FAIL" -ne 3 ] || exit 3
+[ "$SUPP_FAIL" -le 1 ] || refuse suppression-scan "complexity_scan.py exited $SUPP_FAIL"
+if [ "$SUPP_FAIL" -eq 1 ] && [ "$MODE" = regenerate ]; then
+  refuse suppression-present "an unlisted suppression above would drop its function from the baseline; remove it or allowlist it with a reason"
+fi
 
 if [ "${#JSON_FILES[@]}" -eq 0 ]; then
   command -v cargo >/dev/null 2>&1 || refuse no-cargo "cargo is not on PATH, so nothing was measured"
@@ -145,11 +172,15 @@ if [ "${#JSON_FILES[@]}" -eq 0 ]; then
   run_pass "${a4_args[@]}" --features "$ARM4_FEATURES"
 fi
 
-python3 -I - "$MODE" "$BASELINE" "$CLIPPY_TOML" "$BASELINE_REL" "$REGEN_CMD" "$REPO_ROOT" "${JSON_FILES[@]}" <<'PY'
+PY_RC=0
+python3 -I - "$MODE" "$BASELINE" "$CLIPPY_TOML" "$BASELINE_REL" "$REGEN_CMD" "$REPO_ROOT" "$SCRIPT_DIR" "${JSON_FILES[@]}" <<'PY' || PY_RC=$?
 import json, os, re, sys, tempfile
 
 mode, baseline_path, toml_path, baseline_rel, regen_cmd, repo_root = sys.argv[1:7]
-json_files = sys.argv[7:]
+script_dir = sys.argv[7]
+json_files = sys.argv[8:]
+sys.path.insert(0, script_dir)
+import complexity_scan
 LINT = "clippy::cognitive_complexity"
 SKIP_KINDS = {"test", "bench", "example", "custom-build"}
 
@@ -180,10 +211,16 @@ for idx, path in enumerate(json_files, 1):
     except OSError as e:
         refuse("json-unreadable", "%s: %s" % (path, e))
     with fh:
-        for raw in fh:
+        for lineno, raw in enumerate(fh, 1):
             raw = raw.strip()
-            if not raw.startswith("{"):
+            if raw == "":
                 continue
+            if not raw.startswith("{"):
+                # `--message-format=json` stdout is JSON-only (stderr is a separate file): a non-JSON
+                # line is a corrupted record that may have been a diagnostic. Never skip it.
+                refuse("non-json-stdout", "stream %d (%s) line %d does not start with `{` (%.80r); cargo's "
+                       "JSON stdout is JSON-only, so a diagnostic may have lost its opening brace"
+                       % (idx, os.path.basename(path), lineno, raw))
             try:
                 msg = json.loads(raw)
             except ValueError as e:
@@ -243,45 +280,38 @@ if not units:
     refuse("zero-units-checked", "no workspace unit was reported by cargo, so an empty diagnostic stream "
            "would read as 'nothing over the threshold' without anything having been measured")
 
-# identity: path::name, `#k` = ordinal among ALL `fn <name>` definitions in the file (source scan)
-FN_CACHE = {}
+# identity: enclosing item path from a token scan of the source (complexity_scan.py, #4706)
+IDS = {}
 
 
-def fn_lines(fname, name):
-    key = (fname, name)
-    if key not in FN_CACHE:
+def identity(fname):
+    if fname not in IDS:
         try:
             with open(os.path.join(repo_root, fname), encoding="utf-8", errors="replace") as fh:
-                src = fh.read().split("\n")
+                src = fh.read()
         except OSError as e:
-            refuse("source-unreadable", "%s: %s — the identity ordinal needs the source" % (fname, e))
-        pat = re.compile(r"(?<![A-Za-z0-9_])fn\s+%s(?![A-Za-z0-9_])" % re.escape(name))
-        out = []
-        for n, text in enumerate(src, 1):
-            out.extend([n] * len(pat.findall(text)))
-        FN_CACHE[key] = out
-    return FN_CACHE[key]
+            refuse("source-unreadable", "%s: %s — the identity scan needs the source" % (fname, e))
+        try:
+            IDS[fname] = complexity_scan.FileIdentity(fname, src)
+        except complexity_scan.ScanError as e:
+            refuse("identity-unresolvable", str(e))
+    return IDS[fname]
 
 
 measured = {}
-unscanned_seen = {}
-line_rank = {}
 for site in sorted(by_site):
     fname, line, col, name = site
     score = by_site[site][1]
-    placed = fn_lines(fname, name) if name != "<closure>" else []
-    rank = line_rank.get((fname, line, name), 0)
-    line_rank[(fname, line, name)] = rank + 1
-    if line in placed and rank < placed.count(line):
-        k = placed.index(line) + rank + 1
-        key = "%s::%s" % (fname, name) + ("" if k == 1 else "#%d" % k)
-    else:
-        ub = "%s::<unscanned-%s>" % (fname, name.strip("<>"))
-        unscanned_seen[ub] = unscanned_seen.get(ub, 0) + 1
-        key = ub if unscanned_seen[ub] == 1 else "%s#%d" % (ub, unscanned_seen[ub])
-        print("complexity: NOTE %s (line %d) has no `fn %s` on that line (macro-generated or closure); "
-              "keyed by ordinal among the file's unscanned diagnostics" % (key, line, name))
-    measured[key] = score
+    try:
+        if name == "<closure>":
+            key = identity(fname).key_for_closure(line, col)
+        else:
+            key = identity(fname).key_for_fn(name, line, col)
+    except complexity_scan.ScanError as e:
+        refuse("identity-unresolvable", str(e))
+    # a `<fn>/closures:max` key aggregates every over-threshold closure of the fn (MAX); fn keys are unique
+    # per site (identity() refuses ambiguity), so a repeat can only be a closure or a duplicate matrix pass.
+    measured[key] = max(score, measured.get(key, 0))
 
 print("complexity: MEASURED %d workspace unit(s) checked across %d clippy stream(s); %d diagnostic(s) -> %d "
       "distinct function(s) over %d" % (len(units), len(json_files), diag_count, len(measured), threshold))
@@ -303,8 +333,9 @@ HEADER = """# scripts/ci/complexity-baseline.txt — THE COGNITIVE-COMPLEXITY RA
 #
 # GRAMMAR (closed; the reader REFUSES rather than guesses):
 #   `threshold <N>`            exactly once, and equal to .clippy.toml's cognitive-complexity-threshold
-#   `<path>::<fn> <score>`     one per function, score > threshold; `#k` = ordinal of the definition among ALL
-#                              `fn <name>` in the file (source order; k=1 has no suffix); sorted (LC_ALL=C), no duplicate keys
+#   `<path>::<item path> <score>`  one per function, score > threshold; the item path is the enclosing
+#                              `mod:`/`trait:`/`impl:`/`fn:` chain joined by `/` (closures aggregate to one
+#                              `<fn path>/closures:max` entry holding their MAX score; #4706); sorted (LC_ALL=C), no duplicate keys
 #   blank lines and lines whose FIRST character is `#` are skipped
 """ % regen_cmd
 
@@ -341,7 +372,7 @@ for n, line in enumerate(btext.split("\n"), 1):
             refuse("baseline-malformed", "line %d: duplicate `threshold` line" % n)
         btheshold = int(t.group(1))
         continue
-    e = re.fullmatch(r"(\S+::[^\s:]+(?:#\d+)?) (\d+)", line)
+    e = re.fullmatch(r"(\S+::\S+) (\d+)", line)
     if not e:
         refuse("baseline-malformed", "line %d: %r matches no grammar production" % (n, line))
     if e.group(1) in base:
@@ -387,3 +418,8 @@ if new or grown:
 print("complexity: verdict NO-INCREASE")
 sys.exit(0)
 PY
+if [ "$PY_RC" -eq 0 ] && [ "$SUPP_FAIL" -eq 1 ]; then
+  echo "complexity: FAIL — an unlisted #[allow]/#[expect]/override of the lint would let a function leave the ratchet, or a stale allowlist entry is a dormant permission; remove it, or list the suppression in scripts/ci/complexity-suppression-allowlist.txt with a reason"
+  exit 1
+fi
+exit "$PY_RC"

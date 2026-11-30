@@ -616,15 +616,34 @@ per-function `#[allow]` hides the score the ratchet needs. The component therefo
 | a listed function that is gone or now under the threshold | PASS, reported `STALE` |
 | no workspace unit checked, a clippy failure, a malformed or mismatched baseline | FAIL, `REFUSED cause=...` (never a clean zero) |
 
-- **Identity** is `<repo-relative path>::<fn name>`, with `#k` = the ordinal of the definition among ALL
-  `fn <name>` definitions in that file in source order (a plain source scan; `k=1` has no suffix). Counting
-  every definition, not only the over-threshold ones, means a sibling dropping under the threshold cannot
-  renumber the next one. There are no line numbers, so code motion does not move a key; renaming or moving a
-  listed function is one NEW plus one STALE, which is a deliberate `--regenerate`. **Declared limitation:** the
-  scan is textual (a `fn name` inside a comment shifts later ordinals), and a function it cannot place
-  (macro-generated, a closure, or a span whose line has no `fn <name>`) is keyed `<unscanned-NAME>` with an
-  ordinal among that file's unscanned diagnostics; the guard prints a `NOTE` line for each so it is never
-  silent. Several macro-generated functions sharing one span collapse into one key.
+- **Identity** is `<repo-relative path>::<enclosing item path>` (#4706): a token scan of the source
+  (`scripts/ci/complexity_scan.py`) yields `mod:` / `trait:` / `impl:HEADER` / `fn:` elements joined with `/`
+  (`impl:SSTableReader/fn:open_inner`; a trait impl is `impl:From<T>_for_X`, generics and `where` dropped). There
+  are no ordinals and no line numbers, so deleting an earlier same-named sibling, or any closure or macro site,
+  moves no key and a later function cannot inherit a removed entry's higher score. Cfg alternatives with one
+  name are told apart by their attribute (`fn:export_data@cfg(feature="state_machine")`). A closure is
+  `<enclosing fn path>/closures:max`: ONE aggregate entry per fn whose score is the MAX over-threshold closure
+  score in it, so there is no ordinal to shift. Growth of that max FAILs; a new over-threshold closure in a fn
+  with no entry is NEW. **Accepted precision trade:** after the max closure is deleted, a remaining closure may
+  grow up to the old max without failing (the entry is a per-fn ceiling, not a per-closure one); a deliberate
+  `--regenerate` tightens it. Never guessed:
+  `REFUSED cause=identity-unresolvable` when the diagnostic is not at a `fn NAME` / closure `|` token
+  (macro-expanded code), when two items share a path and their cfg does not separate them, for a closure
+  outside any fn, or when the source does not brace-balance. Renaming or moving a listed function is one NEW
+  plus one STALE, which is a deliberate `--regenerate`.
+- **JSON-only stdout** (#4706): any non-empty stdout line that does not start with `{` is `REFUSED
+  cause=non-json-stdout` (cargo's stderr goes to a separate file and never reaches the parser).
+- **Suppression scan** (#4706): `#[allow]` / `#[expect]` of `clippy::cognitive_complexity` or `warnings` and the
+  `#[clippy::cognitive_complexity = "N"]` override silence the lint and would let a function leave the ratchet.
+  They are found anywhere inside an attribute (multi-line, nested `cfg_attr` at any depth) in every `.rs` file
+  under a `src/` directory. Each must be covered by exactly one entry of
+  `scripts/ci/complexity-suppression-allowlist.txt` (`<item-key> <token> <reason>`; the item key is the
+  ratchet's own, `<file>::<item path>`, or `<file>::<module>` for an inner attribute; reason mandatory; starts
+  empty). One entry covers one suppression, never a second in the same file, and an entry that matches no
+  suppression is STALE and FAILs, so dormant permissions cannot accumulate. `--regenerate` refuses while any
+  such failure exists. Census: `N suppression(s) RECOGNISED, A allowlisted, U unlisted, S stale allowlist
+  entr(ies)`. Group allows (`clippy::nursery`, `complexity`, `all`, `pedantic`) were measured NOT to silence
+  the explicit `-W` (self-test L2). A `[lints]` table in a Cargo.toml is not scanned.
 - **Input integrity**: a JSON line that starts with `{` but does not parse (a truncated or corrupt stream) is
   `REFUSED cause=json-malformed`, never dropped; every one of the five clippy passes must report at least one
   workspace unit, or the run is REFUSED naming that stream.
