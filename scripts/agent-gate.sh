@@ -22,6 +22,23 @@
 #                      nightly gate.yml deep-check runs that full matrix in its own
 #                      parallel `clippy-full` job (issue #2662) so the otel/duckdb-
 #                      inclusive lint still runs within 24h (coverage moved, not deleted).
+#   complexity         COGNITIVE-COMPLEXITY RATCHET (issue #4042), runs right after clippy
+#                      and in --lite. scripts/ci/check-complexity.sh enables the nursery
+#                      lint `clippy::cognitive_complexity` BY NAME (the nursery group stays
+#                      allowed) for its OWN lib+bin pass over the clippy component's
+#                      package/feature matrix, reads cargo's JSON diagnostics, and compares
+#                      every function over .clippy.toml's threshold (30) with
+#                      scripts/ci/complexity-baseline.txt (path::fn + score, no line
+#                      numbers). FAILs on a NEW function over the threshold or a GROWN
+#                      score; a decrease or a removed function is reported (stale), never
+#                      a failure; `bash scripts/ci/check-complexity.sh --regenerate` is the
+#                      one way to change the baseline. SUMMARY row census:
+#                      `<N> workspace unit(s) ... <M> function(s) over 30 RECOGNISED, 0 new,
+#                      0 grown`. Extra build cost: one lib+bin re-check of the workspace
+#                      members (about a minute when cqlite-core changed, seconds warm);
+#                      dependencies are shared with `clippy`. Clippy's metric is closer to
+#                      cyclomatic complexity: flat dispatch is noise, nesting is the lead; the
+#                      list is a triage pointer, never a refactor verdict (gate-ops.md).
 #   core-tests         cargo test --no-fail-fast -p cqlite-core --features cli-helpers (CI skip-list applied)
 #   scan-offload-guard cargo test -p cqlite-core --features cli-helpers,scan-offload-probe
 #                      --test issue_1143_scan_offload_thread (windowed-scan parse
@@ -7230,7 +7247,7 @@ _python_build_verify_venv() {
   return 3
 }
 
-COMPONENTS=(file-size fmt clippy roborev-lints core-tests tombstones-scan scan-offload-guard work-counters-guard byte-budget-guard arrow-parity-guard memory-budget integration-tests format-compat write-tests cli-tests compaction-byte-parity bti-multiclustering query-semantics-oracle flight-query-semantics-oracle flight-tests legacy-heuristics feature-iso-parquet feature-iso-delta-scan feature-iso-vortex vortex-parquet-differential python-bindings node-bindings binding-rust-tests delivery-telemetry oom-audit parity-report operator-metrics-doc kit-dashboard-drift binding-unwind-profile pub-surface dep-duplicates features-load-bearing test-tiers tooling-tests minimal-build all-features-check smoke)
+COMPONENTS=(file-size fmt clippy complexity roborev-lints core-tests tombstones-scan scan-offload-guard work-counters-guard byte-budget-guard arrow-parity-guard memory-budget integration-tests format-compat write-tests cli-tests compaction-byte-parity bti-multiclustering query-semantics-oracle flight-query-semantics-oracle flight-tests legacy-heuristics feature-iso-parquet feature-iso-delta-scan feature-iso-vortex vortex-parquet-differential python-bindings node-bindings binding-rust-tests delivery-telemetry oom-audit parity-report operator-metrics-doc kit-dashboard-drift binding-unwind-profile pub-surface dep-duplicates features-load-bearing test-tiers tooling-tests minimal-build all-features-check smoke)
 
 # _component_lane <name> (issues #1737, #2657): SINGLE SOURCE OF TRUTH for the
 # MAIN-vs-SIDE lane split. Defined early (before the arg-parse dispatch) so the
@@ -7285,7 +7302,7 @@ _component_lane() {
 # test targets), NOT the full core-tests/write/cli/bindings/parity set. It is the
 # FAST ITERATION loop, NOT the gate of record — the full gate must PASS once
 # before merge. See run_lite() below.
-LITE_COMPONENTS=(file-size fmt clippy roborev-lints scoped-tests)
+LITE_COMPONENTS=(file-size fmt clippy complexity roborev-lints scoped-tests)
 # --delta (issue #1892): TEST/DOCS-ONLY RE-CERTIFICATION after a full-gate PASS.
 # Given an anchor (the commit the full gate PASSed at), it verifies the diff
 # anchor..HEAD touches ONLY files the delta can EXECUTE (FAIL-CLOSED if any
@@ -10662,6 +10679,12 @@ _fm_component_class() {
     # anybody could have observed here even in the gate's own shell.
     dep-duplicates)  printf 'indirect:check-dep-duplicates.sh (cargo tree -d --workspace --target all; a metadata probe, compiles nothing)' ;;
     node-bindings)   printf 'indirect:npm run build (napi)' ;;
+    # complexity (#4042): five `cargo clippy --lib --bins` passes run inside
+    # scripts/ci/check-complexity.sh, a CHILD PROCESS the unexported interceptors cannot see, so
+    # class `cargo` would render UNDECLARED. There is ONE nameable driver and reach is recorded
+    # from an EXPLICIT signal (the guard prints `complexity: probe cargo clippy ... INVOKED (rc N)`
+    # per pass), exactly as dep-duplicates does.
+    complexity)      printf 'indirect:check-complexity.sh (cargo clippy --message-format=json --lib --bins over the clippy matrix, -W clippy::cognitive_complexity)' ;;
     fmt|clippy|core-tests|tombstones-scan|scan-offload-guard|work-counters-guard) printf 'cargo' ;;
     byte-budget-guard|arrow-parity-guard|memory-budget|integration-tests) printf 'cargo' ;;
     format-compat|write-tests|cli-tests|compaction-byte-parity) printf 'cargo' ;;
@@ -11336,6 +11359,11 @@ _census_kind() {
     shell-selftests) printf 'self:changed scripts/tests/*.sh executed' ;;
     # ---- DECLARED GAPS (#3625 phase 1). Each prints its reason on every run.
     fmt)            printf 'gap:cargo fmt --all --check emits no per-file tally to count' ;;
+    # complexity (#4042): the guard prints its own affirmative measurement (workspace units
+    # clippy checked, functions over the threshold, new/grown), which run_complexity records
+    # with _census_declare on PASS. The count is of UNITS CHECKED, never of findings: a fully
+    # refactored tree legitimately has 0 functions over the threshold.
+    complexity)     printf 'self:workspace unit(s) checked by clippy::cognitive_complexity' ;;
     clippy)         printf 'gap:cargo clippy emits a per-crate tally only COLD; a warm run prints Finished alone' ;;
     # ---- indirect: cargo runs under a driver this shell cannot observe, but the DRIVER
     # reports its own tally into the component log, and that tally is the affirmative
@@ -22062,6 +22090,107 @@ run_dep_duplicates() {
   echo ">>> [$name] $RECORDED_STATUS ($((end - start))s)"
 }
 
+# complexity: the COGNITIVE-COMPLEXITY RATCHET (issue #4042). scripts/ci/check-complexity.sh
+# runs `cargo clippy --message-format=json --lib --bins` over the clippy component's
+# package/feature matrix with `-W warnings -W clippy::cognitive_complexity` after `--` (the
+# lint is a NURSERY lint, allowed repo-wide, and `-D warnings` would otherwise fail the
+# build on the grandfathered functions), and compares the over-threshold functions with
+# scripts/ci/complexity-baseline.txt. FAILs on a NEW function or a GROWN score.
+#
+# PASS REQUIRES AN AFFIRMATIVE MEASUREMENT, not a zero exit: all five `probe ... INVOKED
+# (rc 0)` lines (cargo really ran each pass), a MEASURED line stating a NONZERO number of
+# checked workspace units, the census line, and `verdict NO-INCREASE`, whose numbers must
+# cohere (new == 0, grown == 0). A guard that exits 0 having printed less is an early return
+# inside the guard, recorded FAIL, never PASS (the pub-surface #1712 shape).
+run_complexity() {
+  local name=complexity
+  if [ -n "$ONLY" ] && ! grep -qw "$name" <<<"${ONLY//,/ }"; then
+    return 0
+  fi
+  local guard="scripts/ci/check-complexity.sh"
+  local log="$LOG_DIR/$name.log"
+  local start end status drv rc=0
+  start=$(date +%s)
+  drv="$(_fm_component_class "$name" 2>/dev/null || printf 'indirect:%s' "$guard")"
+  drv="${drv#indirect:}"
+  if [ ! -d "$REPO_ROOT/cqlite-core" ]; then
+    status=SKIP
+    echo ">>> [$name] SKIP (cqlite-core is absent: sparse checkout)"
+    _fm_note_driver "$name" "$drv" not-reached "sparse checkout: nothing to lint"
+    record_result "$name" "$status" 0
+    return 0
+  fi
+  if [ ! -f "$REPO_ROOT/$guard" ]; then
+    status=FAIL
+    echo ">>> [$name] FAIL: cqlite-core IS present but the guard $guard is MISSING (deleted/renamed); restore it or update this component's path."
+    _fm_note_driver "$name" "$drv" not-reached "the guard script is missing"
+    record_result "$name" "$status" 0
+    echo ">>> [$name] $RECORDED_STATUS (0s)"
+    return 0
+  fi
+  echo ">>> [$name] bash $guard"
+  bash "$REPO_ROOT/$guard" >"$log" 2>&1 || rc=$?
+
+  local src line probes=0 measured="" census="" verdict="" refused=""
+  src=$(_ansi_stripped_log "$log" 2>/dev/null) || src=""
+  if [ -n "$src" ] && [ -r "$src" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        'complexity: probe cargo clippy '*' INVOKED (rc 0)') probes=$((probes + 1)) ;;
+        'complexity: MEASURED '*)   [ -n "$measured" ] || measured="$line" ;;
+        'complexity: '*' function(s) over '*' RECOGNISED, '*) [ -n "$census" ] || census="$line" ;;
+        'complexity: verdict '*)    [ -n "$verdict" ] || verdict="${line#complexity: verdict }" ;;
+        'complexity: REFUSED '*)    [ -n "$refused" ] || refused="${line#complexity: REFUSED }" ;;
+      esac
+    done <"$src"
+  fi
+  if [ "$probes" -gt 0 ]; then
+    _fm_note_driver "$name" "$drv" reached
+  else
+    _fm_note_driver "$name" "$drv" not-reached "no 'probe cargo clippy ... INVOKED (rc 0)' line in $log"
+  fi
+
+  local units="" nover="" nnew="" ngrown=""
+  if [ "$rc" -eq 0 ]; then
+    # The numbers are re-derived HERE, so a stub that prints the wording without the
+    # arithmetic cannot satisfy this component.
+    units="$(sed -nE 's/^complexity: MEASURED ([0-9]+) workspace unit\(s\) checked.*/\1/p' <<<"$measured")"
+    nover="$(sed -nE 's/^complexity: ([0-9]+) function\(s\) over [0-9]+ RECOGNISED, [0-9]+ new, [0-9]+ grown, [0-9]+ shrunk, [0-9]+ stale$/\1/p' <<<"$census")"
+    nnew="$(sed -nE 's/.* RECOGNISED, ([0-9]+) new, .*/\1/p' <<<"$census")"
+    ngrown="$(sed -nE 's/.* new, ([0-9]+) grown, .*/\1/p' <<<"$census")"
+    if [ "$probes" -ge 5 ] && [ -n "$units" ] && [ "$units" -gt 0 ] && [ -n "$nover" ] \
+       && [ "$verdict" = NO-INCREASE ] && [ "$nnew" = 0 ] && [ "$ngrown" = 0 ]; then
+      status=PASS
+      echo "$measured"
+      echo "$census"
+    else
+      status=FAIL
+      echo "--- [$name] FAILED: the guard exited 0 but printed NO coherent affirmative measurement"
+      echo "    (need >=5 'probe ... INVOKED (rc 0)' lines, a MEASURED line with >0 workspace units, a census"
+      echo "    line with 0 new / 0 grown, and 'verdict NO-INCREASE'; saw probes=$probes units='${units}' verdict='${verdict}')."
+      echo "    An exit 0 with less is an early return inside $guard, a defect in the guard."
+      echo "--- last 40 lines of $log ---"; tail -40 "$log"; echo "--- end of $name output ---"
+    fi
+  else
+    status=FAIL
+    if [ -n "$refused" ]; then
+      echo "--- [$name] FAILED: the measurement was REFUSED ($refused)"
+    else
+      echo "--- [$name] FAILED (guard exit $rc): a function over the complexity threshold is NEW or its score GREW"
+    fi
+    echo "    Fix by splitting the function by responsibility; do NOT raise the baseline to fit. If it was only"
+    echo "    renamed/moved, or the increase is approved, run \`bash $guard --regenerate\` and justify it in the PR."
+    echo "    Clippy's metric is cyclomatic-like: flat dispatch is noise, nesting is the lead (gate-ops.md, complexity)."
+    echo "--- last 60 lines of $log ---"; tail -60 "$log"; echo "--- end of $name output ---"
+  fi
+  if [ "$status" = PASS ]; then
+    _census_declare "$name" "$units" "workspace unit(s) checked for cognitive complexity; ${census#complexity: }" >/dev/null
+  fi
+  end=$(date +%s)
+  record_result "$name" "$status" "$((end - start))"
+  echo ">>> [$name] $RECORDED_STATUS ($((end - start))s)"
+}
+
 # features-load-bearing: the FEATURES-ARE-LOAD-BEARING guard (issue #1698, epic #1685
 # "config honesty"). scripts/ci/check-features-load-bearing.sh derives every feature
 # DECLARED by every workspace member from `cargo metadata --no-deps` and asserts each
@@ -24096,6 +24225,15 @@ run_tooling_tests() {
   # the component, mirroring the guards above.
   _tt_add P 'dep-duplicates ratchet self-test #1700' 'bash "$REPO_ROOT/scripts/tests/test_dep_duplicates_ratchet.sh"'
 
+  # cognitive-complexity ratchet self-test (#4042 AC1/AC3): planted cargo-JSON drives every
+  # PASS / FAIL / REFUSAL path with negative controls (new fn, grown fn, zero units checked,
+  # threshold mismatch, malformed baseline), the `0 function(s) over 30 RECOGNISED` empty
+  # case, line-move stability, the --regenerate round trip, matrix-drift against run_clippy,
+  # and ONE live case: real `cargo clippy` over a throwaway crate with a deliberately
+  # over-threshold function must FAIL the ratchet, and stay silent without the guard's flags.
+  # Offline; needs cargo only for that live case (SKIPs loudly without it).
+  _tt_add P 'complexity ratchet self-test #4042' 'bash "$REPO_ROOT/scripts/tests/test_check_complexity.sh"'
+
   # features-are-load-bearing guard self-test (#1698): needs cargo (which this
   # component's host always has) and nothing else — no datasets, no network. Proves
   # scripts/ci/check-features-load-bearing.sh actually FIRES, and fires for the RIGHT
@@ -25356,14 +25494,14 @@ run_scoped_tests() {
 
 # aggregate_lite_components (issue #2121): the --lite OVERALL aggregator, mirroring
 # the full gate's per-component reconstruction (see the `for _c in "${COMPONENTS[@]}"`
-# loop) and run_delta's (the `for c in file-size fmt` loop). file-size + fmt + clippy
+# loop) and run_delta's (the `for c in file-size fmt` loop). file-size + fmt + clippy + complexity (#4042)
 # run in the FOREGROUND under --lite and record ONLY to their per-component `.result`
 # files — run_component/run_file_size are display-only, they never touch OVERALL, the
 # same single-source contract the full gate relies on. run_lite previously iterated
 # NAMES directly, but NAMES held ONLY the scoped-tests entry run_scoped_tests appended,
 # so a fmt/clippy/file-size FAIL neither appeared in the block NOR flipped OVERALL — a
 # false-green lite report (the #2121 bug). This rebuilds NAMES/STATUSES/TIMES in
-# canonical order (file-size fmt clippy, then the scoped-tests entry) and sets
+# canonical order (file-size fmt clippy complexity roborev-lints, then the scoped-tests entry) and sets
 # OVERALL=FAIL on ANY of those components that FAILED.
 #
 # PRESENT-ONLY (not fail-closed on a missing result): a component that did not run is
@@ -25376,7 +25514,7 @@ run_scoped_tests() {
 aggregate_lite_components() {
   local -a LN=() LS=() LT=()
   local c rf st secs i
-  for c in file-size fmt clippy roborev-lints; do
+  for c in file-size fmt clippy complexity roborev-lints; do
     rf="$LOG_DIR/$c.result"
     # #3800 (roborev job 319 round 3): "absent" was read as "--only skipped it", which is only
     # ONE of its two causes -- the other is that the component RAN and its verdict never reached
@@ -25420,7 +25558,7 @@ run_lite() {
   echo
   echo "==================================================================="
   echo "  AGENT-GATE --lite  :  FAST ITERATION GATE — *NOT* THE GATE OF RECORD"
-  echo "  Runs: file-size + fmt + scoped workspace clippy + roborev-lints + blast-radius-scoped tests."
+  echo "  Runs: file-size + fmt + scoped workspace clippy + complexity ratchet + roborev-lints + blast-radius-scoped tests."
   echo "  It SKIPS core-tests, write/cli, bindings, parity, smoke, etc."
   echo "  Before merge you MUST run the full  scripts/agent-gate.sh  and it must"
   echo "  PASS — its ==== AGENT-GATE SUMMARY ==== block is the ONLY run that counts."
@@ -25430,6 +25568,9 @@ run_lite() {
   run_file_size
   run_component fmt cargo fmt --all --check
   run_component clippy run_clippy
+  # #4042: the cognitive-complexity ratchet runs right after clippy (it shares clippy's dependency
+  # artifacts) so a function pushed over the threshold fails the fix-round loop, not only the full gate.
+  AGENT_GATE_FM_COMPONENT=complexity run_complexity
   run_component roborev-lints run_roborev_lints_cmd
   run_scoped_tests
 
@@ -25450,7 +25591,7 @@ run_lite() {
   # defect (a HEAD move between finalize and emit certified an unverified sha).
   _tree_commit_meta
   SUMMARY_META+=("$TREE_COMMIT_LINE")
-  SUMMARY_META+=("lite-scope: file-size fmt clippy roborev-lints scoped-tests (full gate NOT run — run it once before merge)")
+  SUMMARY_META+=("lite-scope: file-size fmt clippy complexity roborev-lints scoped-tests (full gate NOT run — run it once before merge)")
   # #3544: the component-set verdict, ADVISORY in --lite (informative; it cannot fail the
   # run — --lite executes every fix round and must not require the network to function).
   [ -n "$COMPONENT_SET_LINE" ] && SUMMARY_META+=("$COMPONENT_SET_LINE")
@@ -28009,7 +28150,7 @@ if [ "$LITE_AGG_SELFTEST" -eq 1 ]; then
   aggregate_lite_components
   declare -a SUMMARY_META=()
   SUMMARY_META+=("commit: selftest branch: selftest dirty: no")
-  SUMMARY_META+=("lite-scope: file-size fmt clippy scoped-tests (aggregate selftest)")
+  SUMMARY_META+=("lite-scope: file-size fmt clippy complexity roborev-lints scoped-tests (aggregate selftest)")
   SUMMARY_META+=("$(accelerators_line)")
   SUMMARY_META+=("$(cpu_budget_line)")
   # #2926: synthetic tree identity (no git state needed for the aggregation self-test).
@@ -28877,6 +29018,7 @@ dispatch_component() {
     binding-unwind-profile) run_component binding-unwind-profile bash "$REPO_ROOT/scripts/tests/test_binding_unwind_profile.sh" ;;
     pub-surface) run_pub_surface ;;
     dep-duplicates) run_dep_duplicates ;;
+    complexity) run_complexity ;;
     features-load-bearing) run_features_load_bearing ;;
     test-tiers) run_test_tiers ;;
     tooling-tests) run_tooling_tests ;;

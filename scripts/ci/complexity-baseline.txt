@@ -1,0 +1,39 @@
+# scripts/ci/complexity-baseline.txt — THE COGNITIVE-COMPLEXITY RATCHET BASELINE (issue #4042).
+# GENERATED FILE — do not hand-edit; regenerate with ONE command:
+#
+#   bash scripts/ci/check-complexity.sh --regenerate
+#
+# WHAT IT IS. Every function over `cognitive-complexity-threshold` (.clippy.toml) in the lib and bin code
+# the gate's clippy covers, with its clippy score. The gate's `complexity` component re-measures and
+# compares. A NEW function over the threshold, or an INCREASE in a listed function's score, FAILs. A
+# decrease or a function that is gone is reported (regenerate to tighten) and never fails.
+#
+# THIS IS A RATCHET AND A TRIAGE POINTER, NEVER A REFACTOR VERDICT. Clippy's metric is closer to cyclomatic
+# complexity than to Sonar's nesting-weighted one: decision points count and early returns are discounted,
+# so a flat dispatch match over type codes or flag bits scores high and reads fine. NESTING is the lead.
+# Justify any refactor on readability/testability, never on moving a number (docs/development/gate-ops.md).
+#
+# GRAMMAR (closed; the reader REFUSES rather than guesses):
+#   `threshold <N>`            exactly once, and equal to .clippy.toml's cognitive-complexity-threshold
+#   `<path>::<fn> <score>`     one per function, score > threshold; `#2`,`#3` suffix on the repeats of a
+#                              name inside one file (source order); sorted (LC_ALL=C), no duplicate keys
+#   blank lines and lines whose FIRST character is `#` are skipped
+threshold 30
+cqlite-cli/src/commands/export.rs::export_data 42
+cqlite-cli/src/commands/rebuild.rs::execute_rebuild_command 44
+cqlite-cli/src/main.rs::run_main 102
+cqlite-core/src/parser/enhanced_statistics_parser/serialization_header/regular_columns.rs::parse_regular_columns 34
+cqlite-core/src/parser/enhanced_statistics_parser/serialization_header/schema.rs::parse_serialization_header_schema 35
+cqlite-core/src/query/select_executor/execute.rs::execute_sstable_scan 33
+cqlite-core/src/query/select_executor/streaming.rs::execute_streaming_background 47
+cqlite-core/src/storage/sstable/reader/data_access/sequential.rs::sequential_scan 46
+cqlite-core/src/storage/sstable/reader/mod.rs::open_inner 48
+cqlite-core/src/storage/sstable/reader/parsing/block_entries.rs::parse_block_entries_with_state_machine 35
+cqlite-core/src/storage/sstable/reader/parsing/row_decoder/block_emit_windowed.rs::parse_block_emit_windowed 50
+cqlite-core/src/storage/sstable/reader/parsing/row_decoder/complex_column.rs::parse_complex_column_impl 37
+cqlite-core/src/storage/sstable/reader/parsing/row_decoder/raw_type_value.rs::parse_raw_type_value 34
+cqlite-core/src/storage/sstable/reader/parsing/row_decoder/row_data.rs::parse_row_data_with_offset_impl 53
+cqlite-core/src/storage/sstable/writer/data_writer/rows.rs::merge_row_group 49
+cqlite-core/src/storage/write_engine/rebuild/components.rs::rebuild_generation_capturing_stats 43
+cqlite-core/src/storage/write_engine/salvage/recover.rs::salvage_sstable 31
+tools/cassandra-parity/src/lint.rs::lint_scenario 60

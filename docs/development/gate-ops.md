@@ -593,6 +593,66 @@ tmutil listlocalsnapshots /                 # any snapshot pins freed blocks
 tmutil thinlocalsnapshots / 40000000000 4   # thin to reclaim (field: 9.1Gi -> 72Gi)
 ```
 
+## `complexity`: the cognitive-complexity ratchet (issue #4042)
+
+`.clippy.toml` declares `cognitive-complexity-threshold = 30`, but `clippy::cognitive_complexity` is a
+**nursery** lint and `Cargo.toml` allows the nursery group, so for years nothing read the line. The
+`complexity` component (after `clippy`, also in `--lite`) enforces it **without enabling the nursery
+group**: `scripts/ci/check-complexity.sh` runs its own `cargo clippy --message-format=json --lib --bins`
+over the same package/feature matrix as `run_clippy` (all five arms) with `-W warnings -W clippy::cognitive_complexity`
+after `--`, parses the diagnostics, and compares them with `scripts/ci/complexity-baseline.txt`.
+
+Why a separate pass and not a lint-table entry: with `RUSTFLAGS=-D warnings` any warn-level lint is an
+error (measured: even an explicit `-W` loses to it, and `-W warnings` after it restores warn), so a
+`cognitive_complexity = "warn"` in `Cargo.toml` would fail the build on every grandfathered function, and
+per-function `#[allow]` hides the score the ratchet needs. The component therefore keeps plain
+`cargo clippy -D warnings` green on the existing tree and does its own JSON read.
+
+| Observed | Result |
+|---|---|
+| a function over the threshold that is not in the baseline | FAIL (`NEW <path>::<fn>`) |
+| a listed function whose score increased | FAIL (`GROWN`) |
+| a listed function whose score decreased | PASS, reported `SHRUNK` |
+| a listed function that is gone or now under the threshold | PASS, reported `STALE` |
+| no workspace unit checked, a clippy failure, a malformed or mismatched baseline | FAIL, `REFUSED cause=...` (never a clean zero) |
+
+- **Identity** is `<repo-relative path>::<fn name>`, with `#k` = the ordinal of the definition among ALL
+  `fn <name>` definitions in that file in source order (a plain source scan; `k=1` has no suffix). Counting
+  every definition, not only the over-threshold ones, means a sibling dropping under the threshold cannot
+  renumber the next one. There are no line numbers, so code motion does not move a key; renaming or moving a
+  listed function is one NEW plus one STALE, which is a deliberate `--regenerate`. **Declared limitation:** the
+  scan is textual (a `fn name` inside a comment shifts later ordinals), and a function it cannot place
+  (macro-generated, a closure, or a span whose line has no `fn <name>`) is keyed `<unscanned-NAME>` with an
+  ordinal among that file's unscanned diagnostics; the guard prints a `NOTE` line for each so it is never
+  silent. Several macro-generated functions sharing one span collapse into one key.
+- **Input integrity**: a JSON line that starts with `{` but does not parse (a truncated or corrupt stream) is
+  `REFUSED cause=json-malformed`, never dropped; every one of the five clippy passes must report at least one
+  workspace unit, or the run is REFUSED naming that stream.
+- **Matrix parity**: the five passes mirror `run_clippy` arms 1, 2, 3, 3b and 4; the feature lists, the `--exclude` list
+  and the arm-4 package list are pinned against `run_clippy` by `test_check_complexity.sh` (E5, E6, E8, E9).
+  Arm 3b (`cqlite-cli` read-only build, `--no-default-features --features tui,cli-helpers`) is the fifth pass and is pinned too (E10).
+- **Regenerate** the baseline with `bash scripts/ci/check-complexity.sh --regenerate` (the only way to
+  change it). A `SHRUNK`/`STALE` report is an invitation to commit the tighter baseline; never raise a
+  score to make the gate pass.
+- **SUMMARY evidence**: the component row's census reads `{verified: N workspace unit(s) checked for
+  cognitive complexity; M function(s) over 30 RECOGNISED, 0 new, 0 grown, ...}`. `0 function(s) over 30
+  RECOGNISED` is the wording for an empty set, never a bare `0`.
+- **Cost**: the pass re-checks workspace members for `--lib --bins` only and shares every dependency artifact
+  with `clippy` (same `RUSTFLAGS`). Measured: about a minute when `cqlite-core` changed, seconds when warm; it
+  does not add a second full clippy.
+- **`too_many_lines`** was settled by removal: `too-many-lines-threshold` is gone from `.clippy.toml`
+  (pedantic lint, allowed, no reader). Length is already ratcheted in lines by `file-size`.
+
+**Scoping caveat. Read before filing a refactor.** Despite its name, clippy's `cognitive_complexity` is closer
+to *cyclomatic* complexity than to Sonar's nesting-weighted metric: it counts decision points (`if`, match
+arms, loops, `&&`/`||`) and discounts early returns (a `?` is not penalised in a `Result`-returning function).
+For a binary-format parser breadth is partly intrinsic: a flat 20-arm match over type codes or flag bits
+scores about 20 and reads fine, so the metric over-flags **dispatch**. What is diagnostic is **nesting**
+(deep indentation, many loops and `if`s against few match arms), the shape where a missed edge case hides.
+The list is therefore a **ratchet and a triage pointer, never a refactor verdict**: a high flat-dispatch score
+is noise, a high nested score is a lead, and any refactor driven off it must justify itself on
+readability/testability, not on moving a number. Ratcheting the threshold toward 15 is follow-up work.
+
 ## `tooling-tests` runs its suites in parallel (issue #4468)
 
 `run_tooling_tests()` used to run its ~110 independent shell self-test suites one after
@@ -3709,7 +3769,7 @@ Mode mechanics are specified above in this file; this section is the quick refer
 | Mode | Command | Use |
 |------|---------|-----|
 | Full (gate of record) | `scripts/agent-gate.sh` | Once per issue, right before merge, on Linux. The whole component set (`--list` shows it). Tests run at the target granularity each component names, never whole packages; several crates' tests execute nowhere (#3522, `scripts/tests/workspace-test-disposition.txt`). `tooling-tests` is diff-scoped and SKIPs, naming the cause, when the diff touches no declared harness path (#4266). |
-| Lite (#1821) | `scripts/agent-gate.sh --lite` | Every fix round. file-size + fmt + clippy + roborev-lints + diff-scoped tests. Cost is not proportional to the diff: clippy is the full per-package matrix (16–24 min cold) and a `cqlite-core/src/` diff also compile-checks every direct dependent's test targets (median ~20 min). Exempt from the gate-slot cap, no admission check yet (#3763). Emits a distinct lite summary; it can never stand in for the full one. |
+| Lite (#1821) | `scripts/agent-gate.sh --lite` | Every fix round. file-size + fmt + clippy + complexity (#4042, the cognitive-complexity ratchet; about a minute extra when cold) + roborev-lints + diff-scoped tests. Cost is not proportional to the diff: clippy is the full per-package matrix (16–24 min cold) and a `cqlite-core/src/` diff also compile-checks every direct dependent's test targets (median ~20 min). Exempt from the gate-slot cap, no admission check yet (#3763). Emits a distinct lite summary; it can never stand in for the full one. |
 | Delta (#1892) | `--delta <anchor-sha> --anchor-run-id <id>` (or `--anchor-summary-file <path>`) | Re-certifies a post-full-PASS polish round whose diff is only executable tests or docs (#2081). Fails closed on anything else. Record both the delta summary and the anchor's full summary in the PR. Not the gate of record. |
 | Recertify (#4268) | `--recertify <anchor-summary-file> --components <c1[,c2]>` | Reruns at most two components against a same-tree full-gate anchor when their failure is proven to be the host's. Eligibility (all other components PASS/OPT-OUT, `dirty: no`, anchor ≤24h, components outside the PR's diff domain in `scripts/lib/recert-component-domains.sh`) and the no-chaining rule are in the Recertify section of this file. Not the gate of record. |
 

@@ -9,11 +9,16 @@ allow-panic-in-tests = true
 allow-print-in-tests = true
 allow-dbg-in-tests = true
 
-# Reasonable cognitive complexity for M1
+# Cognitive complexity ceiling (#4042). `cognitive_complexity` is a NURSERY lint and the nursery
+# group stays allowed in Cargo.toml, so nothing in the normal lint table reads this line. It is
+# enforced by the gate's `complexity` component (scripts/ci/check-complexity.sh), which enables
+# the ONE lint by name for its own clippy pass and ratchets against
+# scripts/ci/complexity-baseline.txt. Do not delete this line: the ratchet reads it.
 cognitive-complexity-threshold = 30
 
 # Allow reasonable enum variant sizes during development
 enum-variant-size-threshold = 200
 
-# Allow longer functions during initial development
-too-many-lines-threshold = 100
+# `too-many-lines-threshold` was removed (#4042): `too_many_lines` is a pedantic lint that is
+# allowed repo-wide, so the line was dead config. Function length is covered by the `file-size`
+# ratchet (lines) and the `complexity` ratchet (decision points), not a third lint.
