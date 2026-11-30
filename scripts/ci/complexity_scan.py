@@ -18,6 +18,8 @@ cannot resolve is a ScanError the caller turns into a REFUSAL (never a guess):
     (when they do, the key gets an `@cfg(..)` suffix on that element, e.g. `fn:export_data@cfg(feature="x")`);
   * a closure outside any fn (a static/const initializer);
   * the source does not lex/brace-balance.
+The body brace of a fn/impl/trait/mod is the first `{` at paren/bracket depth 0 AND angle depth 0, so a
+const-generic expression in the signature (`-> Foo<{ N + 1 }>`) is a plain block, not the body.
 KNOWN LIMIT: a leading-pipe or-pattern at an expression start (`{ | A | B => ..`) is lexically a closure
 start; it only matters if clippy reports a diagnostic at exactly that token, which it never does.
 """
@@ -254,7 +256,7 @@ def scan_source(src):
             for tok in attr_suppressions(toks[jb + 1:k]):
                 sc.supps.append({"line": t.line, "token": tok, "inner": inner_attr, "encl": item_path(),
                                  "follow": None if inner_attr else
-                                 (("param", "") if pending is not None else _follow(toks, k + 1))})
+                                 (("param", "", 0, 0) if pending is not None else _follow(toks, k + 1)), "encl_q": item_qpath()})
         if pending is None and t.kind == "p" and t.text == "#" \
                 and i + 1 < n and toks[i + 1].text == "[":
             depth, k = 0, i + 1
@@ -280,7 +282,11 @@ def scan_source(src):
                 pending["depth"] += 1
             elif t.text in (")", "]") and t.kind == "p":
                 pending["depth"] -= 1
-            elif t.text == "{" and t.kind == "p" and pending["depth"] == 0:
+            elif t.text == "<" and t.kind == "p":
+                pending["angle"] += 1
+            elif t.text == ">" and t.kind == "p" and pending["angle"] > 0:
+                pending["angle"] -= 1      # `->` and `=>` are single tokens, so they never reach here
+            elif t.text == "{" and t.kind == "p" and pending["depth"] == 0 and pending["angle"] == 0:
                 elem = pending["elem"]
                 if pending["kind"] == "impl":
                     elem = "impl:" + _impl_header(pending["hdr"])
@@ -289,7 +295,7 @@ def scan_source(src):
                 prev = t
                 i += 1
                 continue
-            elif t.text == ";" and t.kind == "p" and pending["depth"] == 0:
+            elif t.text == ";" and t.kind == "p" and pending["depth"] == 0 and pending["angle"] == 0:
                 pending = None
                 prev = t
                 i += 1
@@ -331,25 +337,25 @@ def scan_source(src):
                 path = item_path() + ("fn:" + nxt.text,)
                 qpath = item_qpath() + ("fn:" + nxt.text + ("@" + cfg if cfg else ""),)
                 sc.fns.append({"name": nxt.text, "line": nxt.line, "col": nxt.col, "path": path, "qpath": qpath})
-                pending = {"kind": "fn", "elem": "fn:" + nxt.text, "hdr": None, "depth": 0, "cfg": cfg}
+                pending = {"kind": "fn", "elem": "fn:" + nxt.text, "hdr": None, "depth": 0, "angle": 0, "cfg": cfg}
                 prev = nxt
                 i += 2
                 continue
             if t.text in ("mod", "trait") and nxt is not None and nxt.kind == "id":
-                pending = {"kind": t.text, "elem": "%s:%s" % (t.text, nxt.text), "hdr": None, "depth": 0,
+                pending = {"kind": t.text, "elem": "%s:%s" % (t.text, nxt.text), "hdr": None, "depth": 0, "angle": 0,
                            "cfg": "&".join(cfgs)}
                 cfgs.clear()
                 prev = nxt
                 i += 2
                 continue
             if t.text == "macro_rules" and i + 2 < n and toks[i + 1].text == "!" and toks[i + 2].kind == "id":
-                pending = {"kind": "macro", "elem": "macro:" + toks[i + 2].text, "hdr": None, "depth": 0}
+                pending = {"kind": "macro", "elem": "macro:" + toks[i + 2].text, "hdr": None, "depth": 0, "angle": 0}
                 prev = toks[i + 2]
                 i += 3
                 continue
             if t.text == "impl" and (prev is None or (prev.kind == "p" and prev.text in ITEM_PREV_PUNCT)
                                      or (prev.kind == "id" and prev.text in ITEM_PREV_KW)):
-                pending = {"kind": "impl", "elem": None, "hdr": [], "depth": 0, "cfg": "&".join(cfgs)}
+                pending = {"kind": "impl", "elem": None, "hdr": [], "depth": 0, "angle": 0, "cfg": "&".join(cfgs)}
                 cfgs.clear()
                 prev = t
                 i += 1
@@ -386,6 +392,21 @@ class FileIdentity:
                         "apart; it cannot be keyed without guessing" %
                         (self.fname, "/".join(path), len(defs), ",".join(str(d["line"]) for d in defs)))
 
+    def _qual(self, path, qpath):
+        return self._resolve(path, qpath) if path in self.by_path else path
+
+    def key_for_supp(self, sp):
+        """Item key of a suppression. A function is keyed by key_for_fn, the SAME function the ratchet uses
+        (so cfg alternatives get the same `@cfg(..)` qualification); other items by their path."""
+        if sp["inner"]:
+            encl = "/".join(self._qual(sp["encl"], sp["encl_q"]))
+            return "%s::<module>%s" % (self.fname, "/" + encl if encl else "")
+        kind, name, ln, col = sp["follow"]
+        if kind == "fn":
+            return self.key_for_fn(name, ln, col)
+        last = "%s:%s" % (kind, name)
+        return "%s::%s" % (self.fname, "/".join(self._qual(sp["encl"], sp["encl_q"]) + (last,)))
+
     def key_for_fn(self, name, line, col):
         for f in self.scan.fns:
             if f["name"] == name and f["line"] == line and f["col"] == col:
@@ -404,7 +425,8 @@ class FileIdentity:
                         "unplaceable)" % (self.fname, line, col))
 
 
-# ---- suppression scan (#4706 item 3) --------------------------------------------------------------
+# ---- suppression scan (#4706 item 3). The file set is the one rustc READ (cargo dep-info of every workspace
+# unit the clippy passes checked: `#[path]`, `include!` and non-`src/` roots included), not a directory guess. --------------------------------------------------------------
 # Measured (rustc/clippy 1.95, `-W warnings -W clippy::cognitive_complexity` after `--`): silences the
 # lint: allow/expect(clippy::cognitive_complexity), allow(warnings), and the threshold override attribute
 # #[clippy::cognitive_complexity = "N"]. Does NOT silence it: allow(clippy::nursery), allow(clippy::complexity),
@@ -497,7 +519,7 @@ MODIFIERS = {"async", "unsafe", "extern", "default", "safe"}
 
 
 def _follow(toks, j):
-    """(kind, name) of the item an OUTER attribute is attached to, starting at token index j."""
+    """(kind, name, line, col) of the item an OUTER attribute is attached to, starting at token index j."""
     n = len(toks)
     while j < n:
         t = toks[j]
@@ -524,7 +546,7 @@ def _follow(toks, j):
             continue
         break
     if j >= n:
-        return ("stmt", "")
+        return ("stmt", "", 0, 0)
     t = toks[j]
     if t.kind == "id" and t.text == "impl":
         hdr = []
@@ -532,12 +554,12 @@ def _follow(toks, j):
         while k < n and toks[k].text not in ("{", ";"):
             hdr.append(toks[k])
             k += 1
-        return ("impl", _impl_header(hdr))
+        return ("impl", _impl_header(hdr), 0, 0)
     if t.kind == "id" and t.text == "macro_rules" and j + 2 < n:
-        return ("macro", toks[j + 2].text)
+        return ("macro", toks[j + 2].text, 0, 0)
     if t.kind == "id" and t.text in ITEM_KW and j + 1 < n:
-        return (t.text, toks[j + 1].text)
-    return ("stmt", _norm(toks[j:j + 3]))
+        return (t.text, toks[j + 1].text, toks[j + 1].line, toks[j + 1].col)
+    return ("stmt", _norm(toks[j:j + 3]), 0, 0)
 
 
 def load_allowlist(path):
@@ -565,36 +587,43 @@ def load_allowlist(path):
     return out
 
 
-def _site_key(rel, sp):
-    """Item identity of a suppression: the ratchet's item key, or `<file>::<module>[/path]` for an inner attribute."""
-    encl = "/".join(sp["encl"])
-    if sp["inner"]:
-        return "%s::<module>%s" % (rel, "/" + encl if encl else "")
-    kind, name = sp["follow"]
-    last = "%s:%s" % (kind, name)
-    return "%s::%s" % (rel, "/".join(list(sp["encl"]) + [last]))
+def read_depinfo(path, repo_root):
+    """The .rs files under repo_root (outside any `target` dir) that rustc read, from a Makefile-style .d file."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            first = fh.readline()
+    except OSError as e:
+        raise ScanError("dep-info unreadable: %s: %s" % (path, e))
+    if ": " not in first:
+        raise ScanError("dep-info %s: first line is not a `target: deps` rule" % path)
+    deps = re.split(r"(?<!\\) ", first.split(": ", 1)[1].rstrip("\n"))
+    out = []
+    for d in deps:
+        d = d.replace("\\ ", " ").strip()
+        if not d.endswith(".rs"):
+            continue
+        ab = os.path.normpath(d if os.path.isabs(d) else os.path.join(repo_root, d))
+        rel = os.path.relpath(ab, repo_root)
+        if rel.startswith("..") or "target" in rel.split(os.sep):
+            continue
+        out.append(ab)
+    return out
 
 
-def scan_tree(root, allowlist_path):
+def scan_files(root, files, allowlist_path):
+    """files: absolute paths of the .rs files the compiler read (dep-info)."""
     allow = load_allowlist(allowlist_path)
     hits = []  # (key, "path:line", token)
-    for dp, dns, fns in os.walk(root):
-        dns[:] = sorted(d for d in dns if not d.startswith(".") and d not in SKIP_DIRS)
-        rel_dir = os.path.relpath(dp, root)
-        if "src" not in rel_dir.split(os.sep):
-            continue
-        for f in sorted(fns):
-            if not f.endswith(".rs"):
-                continue
-            p = os.path.join(dp, f)
-            rel = os.path.relpath(p, root)
-            try:
-                with open(p, encoding="utf-8", errors="replace") as fh:
-                    src = fh.read()
-                for sp in scan_source(src).supps:
-                    hits.append((_site_key(rel, sp), "%s:%d" % (rel, sp["line"]), sp["token"]))
-            except (OSError, ScanError) as e:
-                raise ScanError("%s: %s" % (rel, e))
+    for p in sorted(set(files)):
+        rel = os.path.relpath(p, root)
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                src = fh.read()
+            ident = FileIdentity(rel, src)
+            for sp in ident.scan.supps:
+                hits.append((ident.key_for_supp(sp), "%s:%d" % (rel, sp["line"]), sp["token"]))
+        except (OSError, ScanError) as e:
+            raise ScanError("%s: %s" % (rel, e))
     count = {}
     for key, _w, tok in hits:
         count[(key, tok)] = count.get((key, tok), 0) + 1
@@ -605,22 +634,28 @@ def scan_tree(root, allowlist_path):
     return hits, unlisted, stale, allow
 
 
-def main(argv):
-    if len(argv) != 4 or argv[1] != "suppressions":
-        print("usage: complexity_scan.py suppressions ROOT ALLOWLIST", file=sys.stderr)
-        return 2
-    try:
-        hits, unlisted, stale, allow = scan_tree(argv[2], argv[3])
-    except ScanError as e:
-        print("complexity: REFUSED cause=suppression-scan detail=%s" % e)
-        return 3
+def report(hits, unlisted, stale, nfiles):
     for key, where, tok in unlisted:
         print("complexity: SUPPRESSED %s (%s) silences the ratchet via %s (not covered by exactly one allowlist entry)"
               % (key, where, tok))
     for k in stale:
         print("complexity: STALE-ALLOWLIST %s %s matches no suppression (FAIL: remove the entry)" % k)
+    print("complexity: SCANNED %d compiled source file(s) (from cargo dep-info) for suppressions" % nfiles)
     print("complexity: %d suppression(s) RECOGNISED, %d allowlisted, %d unlisted, %d stale allowlist entr(ies)"
           % (len(hits), len(hits) - len(unlisted), len(unlisted), len(stale)))
+
+
+def main(argv):
+    """Standalone: suppressions ROOT ALLOWLIST FILE... (FILE = absolute path of a .rs file to scan)."""
+    if len(argv) < 4 or argv[1] != "suppressions":
+        print("usage: complexity_scan.py suppressions ROOT ALLOWLIST FILE...", file=sys.stderr)
+        return 2
+    try:
+        hits, unlisted, stale, allow = scan_files(argv[2], argv[4:], argv[3])
+    except ScanError as e:
+        print("complexity: REFUSED cause=suppression-scan detail=%s" % e)
+        return 3
+    report(hits, unlisted, stale, len(set(argv[4:])))
     return 1 if (unlisted or stale) else 0
 
 

@@ -63,9 +63,17 @@ for f, lines in ({} if os.environ.get("GEN_NOSRC") else src).items():
     with open(os.path.join(root, f), "w") as fh:
         fh.write("\n".join(lines.get(n, "") for n in range(1, top[f] + 1)) + "\n")
 with open(out, "w") as fh:
+    deps = os.environ.get("GEN_DEPS", "")
+    os.makedirs(root + "/_tgt/deps", exist_ok=True)
     for i in range(units):
-        fh.write(json.dumps({"reason": "compiler-artifact", "package_id": "p%d" % i,
-                             "target": {"kind": ["lib"], "name": "u%d" % i, "src_path": root + "/u%d/src/lib.rs" % i}}) + "\n")
+        # cargo dep-info: <target>: <the .rs files rustc read>, beside the artifact's filenames
+        with open(root + "/_tgt/deps/u%d-h.d" % i, "w") as dh:
+            dh.write("%s/_tgt/deps/u%d-h.d: %s\n" % (root, i, deps if i == 0 else ""))
+        rec = {"reason": "compiler-artifact", "package_id": "p%d" % i, "filenames": [root + "/_tgt/deps/libu%d-h.rmeta" % i],
+               "target": {"kind": ["lib"], "name": "u%d" % i, "src_path": root + "/u%d/src/lib.rs" % i}}
+        if os.environ.get("GEN_NODEPINFO"):
+            del rec["filenames"]
+        fh.write(json.dumps(rec) + "\n")
     for spec in specs:
         parts = spec.split(":")
         f, line, name, score = parts[:4]
@@ -296,6 +304,19 @@ expect "F10 a fn written inside a macro_rules body is keyed by the macro (macro:
 GEN_NOSRC=1 gen "$J" 1 a/x.rs:1:made:40:$(( $(colof a/x.rs 1 'made(') + 1 ))
 run "$J" "$B"
 expect "F10b NEG-CONTROL: a diagnostic not at a fn-name token (macro-expanded code) is REFUSED, not keyed <unscanned>" 3 "cause=identity-unresolvable"
+wsrc a/x.rs 'fn f() -> Foo<{ N + 1 }> { fn inner(x: u32) -> u32 { x } inner(1) }'
+gen_at "$J" a/x.rs 1 'inner(' inner 40
+baseline "$B" 'a/x.rs::fn:f/fn:inner=40'
+run "$J" "$B"; expect "F13 NEG-CONTROL: a const-generic brace in the signature is not the fn body (nested fn keyed fn:f/fn:inner)" 0 "0 new, 0 grown"
+wsrc a/x.rs 'impl<const N: usize> Foo<{ N * 2 }> where [(); N]: Sized { fn m(&self, x: u32) -> u32 { x } }'
+gen_at "$J" a/x.rs 1 'm(&self' m 40
+baseline "$B" 'a/x.rs::impl:Foo<{N*2}>/fn:m=40'
+run "$J" "$B"; expect "F14 a const-generic brace in an impl header is not the impl body" 0 "0 new, 0 grown"
+wsrc a/x.rs 'fn g(a: u32) -> bool { a < 3 && a > 1 }
+fn h(x: u32) -> u32 { x }'
+gen_at "$J" a/x.rs 2 'h(' h 40
+baseline "$B" 'a/x.rs::fn:h=40'
+run "$J" "$B"; expect "F15 comparison operators in a body leave the scan balanced" 0 "0 new, 0 grown"
 wsrc a/x.rs 'fn a() {
 '
 gen_at "$J" a/x.rs 1 'a()' a 40
@@ -395,10 +416,11 @@ mkdir -p "$TMPROOT/stub2"
 cat >"$TMPROOT/stub2/cargo" <<STUB
 #!/bin/sh
 echo "    Checking foo v0.0.0 (warning: not json)" >&2
-echo '{"reason":"compiler-artifact","package_id":"p0","target":{"kind":["lib"],"name":"u0","src_path":"$ROOT/u0/src/lib.rs"}}'
+echo '{"reason":"compiler-artifact","package_id":"p0","filenames":["$TMPROOT/stub2/libu0-h.rmeta"],"target":{"kind":["lib"],"name":"u0","src_path":"$ROOT/u0/src/lib.rs"}}'
 exit 0
 STUB
 chmod +x "$TMPROOT/stub2/cargo"
+printf 'x: \n' >"$TMPROOT/stub2/u0-h.d"
 baseline "$TMPROOT/empty-base.txt"
 OUT=$(PATH="$TMPROOT/stub2:$PATH" bash "$GUARD" --baseline "$TMPROOT/empty-base.txt" --clippy-toml "$TOML" --repo-root "$ROOT" 2>&1); RC=$?
 expect "J4 stderr is NOT mixed into stdout: a cargo that chats on stderr and emits JSON on stdout PASSes through all five passes" 0 "0 function(s) over 30 RECOGNISED"
@@ -408,7 +430,8 @@ expect "J5 NEG-CONTROL: a cargo that prints text on STDOUT is REFUSED in real mo
 
 # ---- S. suppression scan (#4706 item 3) ------------------------------------------------------
 SR="$TMPROOT/supp"; ALLOW="$TMPROOT/allow.txt"; : >"$ALLOW"
-srun() { OUT=$(python3 -I "$REPO_ROOT/scripts/ci/complexity_scan.py" suppressions "$SR" "$ALLOW" 2>&1); RC=$?; }
+srun() { local files; files=$(find "$SR" -name '*.rs' | sort)
+  OUT=$(python3 -I "$REPO_ROOT/scripts/ci/complexity_scan.py" suppressions "$SR" "$ALLOW" $files 2>&1); RC=$?; }
 mkdir -p "$SR/crate/src/m" "$SR/crate/tests"
 printf '#![allow(clippy::all)]\n#![allow(clippy::nursery)]\n#[allow(clippy::complexity, dead_code)]\nfn ok() {}\n// #[allow(clippy::cognitive_complexity)] in a comment\nconst S: &str = "#[allow(warnings)]";\n#[warn(clippy::cognitive_complexity)]\n#[deny(warnings)]\nfn x() {}\n' >"$SR/crate/src/lib.rs"
 srun; expect "S0 positive control: group allows, comments, strings, warn and deny are not suppressions" 0 "0 suppression(s) RECOGNISED, 0 allowlisted, 0 unlisted"
@@ -425,7 +448,8 @@ for attr in '#[allow(clippy::cognitive_complexity)]' '#![expect(clippy::cognitiv
   rm -f "$SR/crate/src/m/s$i.rs"
 done
 printf '#[allow(clippy::cognitive_complexity)]\nfn f() {}\n' >"$SR/crate/tests/t.rs"
-srun; expect "S10 positive control: tests/ (not src/) is out of scope" 0 "0 suppression(s) RECOGNISED"
+srun; expect "S10 NEG-CONTROL: a file OUTSIDE src/ that the compiler read (dep-info) is scanned too" 1 "1 suppression(s) RECOGNISED, 0 allowlisted, 1 unlisted"
+rm -f "$SR/crate/tests/t.rs"
 # nested cfg_attr at depth, multi-line overrides (#4706 review)
 i=20
 for attr in '#[cfg_attr(a, cfg_attr(b, allow(clippy::cognitive_complexity)))]' '#[cfg_attr(a, clippy::cognitive_complexity = "99")]' \
@@ -468,7 +492,7 @@ rm -f "$SR/$K"
 : >"$ALLOW"
 # wired into the guard: the whole run FAILs and --regenerate refuses
 mkdir -p "$ROOT/a/src"; printf '#[allow(clippy::cognitive_complexity)]\nfn f() {}\n' >"$ROOT/a/src/lib.rs"
-gen "$J" 1
+GEN_DEPS="$ROOT/a/src/lib.rs" gen "$J" 1
 baseline "$B"
 OUT=$(bash "$GUARD" --from-json "$J" --baseline "$B" --clippy-toml "$TOML" --repo-root "$ROOT" --suppression-allowlist "$ALLOW" 2>&1); RC=$?
 expect "S15 NEG-CONTROL: the guard FAILs on a suppression even when every measured function is within the baseline" 1 "SUPPRESSED a/src/lib.rs::fn:f (a/src/lib.rs:1)"
@@ -481,10 +505,39 @@ printf 'a/src/lib.rs::fn:f clippy::cognitive_complexity test fixture\n' >"$ALLOW
 OUT=$(bash "$GUARD" --from-json "$J" --baseline "$B" --clippy-toml "$TOML" --repo-root "$ROOT" --suppression-allowlist "$ALLOW" 2>&1); RC=$?
 expect "S17 positive control: allowlisted, the guard PASSes" 0 "1 suppression(s) RECOGNISED, 1 allowlisted, 0 unlisted"
 rm -rf "$ROOT/a/src"
+# the file set is dep-info, not a directory guess (#4706 review)
+mkdir -p "$ROOT/a/other"; printf '#[allow(clippy::cognitive_complexity)]\nfn g() {}\n' >"$ROOT/a/other/gen.rs"
+GEN_DEPS="$ROOT/a/other/gen.rs" gen "$J" 1
+: >"$TMPROOT/none.txt"
+OUT=$(bash "$GUARD" --from-json "$J" --baseline "$B" --clippy-toml "$TOML" --repo-root "$ROOT" --suppression-allowlist "$TMPROOT/none.txt" 2>&1); RC=$?
+expect "S17b NEG-CONTROL: a #[path]/include!-style file outside src/ listed by dep-info is scanned and FAILs" 1 "SUPPRESSED a/other/gen.rs::fn:g (a/other/gen.rs:1)"
+gen "$J" 1
+OUT=$(bash "$GUARD" --from-json "$J" --baseline "$B" --clippy-toml "$TOML" --repo-root "$ROOT" --suppression-allowlist "$TMPROOT/none.txt" 2>&1); RC=$?
+expect "S17c positive control: the same file NOT read by the compiler (absent from dep-info) is not scanned" 0 "0 suppression(s) RECOGNISED"
+GEN_NODEPINFO=1 gen "$J" 1
+OUT=$(bash "$GUARD" --from-json "$J" --baseline "$B" --clippy-toml "$TOML" --repo-root "$ROOT" --suppression-allowlist "$TMPROOT/none.txt" 2>&1); RC=$?
+expect "S17d NEG-CONTROL: a unit with no dep-info is REFUSED, never scanned as empty" 3 "cause=dep-info-missing"
+rm -rf "$ROOT/a/other"
+# cfg alternatives: allowlistable and distinct, through the SAME key function as the ratchet
+mkdir -p "$SR/crate/src/m"; K=crate/src/m/c.rs
+printf '#[cfg(unix)]\n#[allow(clippy::cognitive_complexity)]\nfn f() {}\n#[cfg(not(unix))]\n#[allow(clippy::cognitive_complexity)]\nfn f() {}\n' >"$SR/$K"
+printf '%s::fn:f@cfg(unix) clippy::cognitive_complexity r1\n%s::fn:f@cfg(not(unix)) clippy::cognitive_complexity r2\n' "$K" "$K" >"$ALLOW"
+srun; expect "S27 cfg-alternative fns are allowlisted separately by their @cfg(..) item key" 0 "2 suppression(s) RECOGNISED, 2 allowlisted, 0 unlisted, 0 stale"
+printf '%s::fn:f@cfg(unix) clippy::cognitive_complexity r1\n' "$K" >"$ALLOW"
+srun; expect "S27b NEG-CONTROL: the entry for the unix alternative does NOT cover the not(unix) one" 1 "2 suppression(s) RECOGNISED, 1 allowlisted, 1 unlisted"
+printf '%s::fn:f clippy::cognitive_complexity r\n' "$K" >"$ALLOW"
+srun; expect "S27c NEG-CONTROL: the unqualified key no longer matches cfg alternatives (and is stale)" 1 "2 unlisted, 1 stale"
+python3 -I -c '
+import sys; sys.path.insert(0, sys.argv[1]); import complexity_scan as c
+src = open(sys.argv[2]).read(); i = c.FileIdentity("x.rs", src)
+ratchet = sorted(i.key_for_fn(f["name"], f["line"], f["col"]) for f in i.scan.fns)
+supp = sorted(i.key_for_supp(sp) for sp in i.scan.supps)
+sys.exit(0 if ratchet == supp and len(set(ratchet)) == 2 else 1)' "$REPO_ROOT/scripts/ci" "$SR/$K" && ok "S27d the suppression key IS the ratchet's fn key (one shared function)" || bad "S27d suppression and ratchet keys diverge"
+rm -f "$SR/$K"; : >"$ALLOW"
 if [ -f "$REPO_ROOT/scripts/ci/complexity-suppression-allowlist.txt" ]; then
   grep -v '^#\|^$' "$REPO_ROOT/scripts/ci/complexity-suppression-allowlist.txt" | grep -q . && bad "S18 the committed allowlist is not empty" || ok "S18 the committed allowlist starts empty"
 else bad "S18 committed allowlist missing"; fi
-OUT=$(python3 -I "$REPO_ROOT/scripts/ci/complexity_scan.py" suppressions "$REPO_ROOT" "$REPO_ROOT/scripts/ci/complexity-suppression-allowlist.txt" 2>&1); RC=$?
+OUT=$(cd "$REPO_ROOT" && python3 -I scripts/ci/complexity_scan.py suppressions "$REPO_ROOT" "$REPO_ROOT/scripts/ci/complexity-suppression-allowlist.txt" $(git ls-files '*/src/*.rs' | sed "s#^#$REPO_ROOT/#") 2>&1); RC=$?
 expect "S19 the real tree has no suppression of the lint" 0 "0 suppression(s) RECOGNISED"
 
 # ---- H. real-mode failures -------------------------------------------------------------------

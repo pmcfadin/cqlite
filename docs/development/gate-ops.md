@@ -636,7 +636,11 @@ per-function `#[allow]` hides the score the ratchet needs. The component therefo
 - **Suppression scan** (#4706): `#[allow]` / `#[expect]` of `clippy::cognitive_complexity` or `warnings` and the
   `#[clippy::cognitive_complexity = "N"]` override silence the lint and would let a function leave the ratchet.
   They are found anywhere inside an attribute (multi-line, nested `cfg_attr` at any depth) in every `.rs` file
-  under a `src/` directory. Each must be covered by exactly one entry of
+  the compiler read: the scan takes the dep-info (`.d`) file cargo wrote beside each checked workspace unit's
+  artifact, so `#[path]`/`include!` targets and roots outside `src/` are covered and a unit with no dep-info is
+  `REFUSED cause=dep-info-missing`. A file no checked unit compiles (another platform's `cfg`'d module) is not
+  scanned, because it cannot change this platform's diagnostics. The census adds `SCANNED N compiled source
+  file(s)`. Each must be covered by exactly one entry of
   `scripts/ci/complexity-suppression-allowlist.txt` (`<item-key> <token> <reason>`; the item key is the
   ratchet's own, `<file>::<item path>`, or `<file>::<module>` for an inner attribute; reason mandatory; starts
   empty). One entry covers one suppression, never a second in the same file, and an entry that matches no

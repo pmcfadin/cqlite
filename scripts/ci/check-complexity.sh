@@ -47,7 +47,7 @@
 # SUPPRESSION SCAN (#4706)
 #   `#[allow]`/`#[expect]` of `clippy::cognitive_complexity` or `warnings` (any level: item, module, crate,
 #   inside `cfg_attr`) and `#[clippy::cognitive_complexity = "N"]` silence the lint and would let a function
-#   leave the ratchet. Every `src/` .rs file under the repo is scanned; an occurrence not listed in
+#   leave the ratchet. Every .rs file the compiler read (cargo dep-info of each checked unit, so `#[path]`/`include!` targets and non-`src/` roots are covered) is scanned; an occurrence not listed in
 #   scripts/ci/complexity-suppression-allowlist.txt (`<item-key> <token> <reason>`, the item key being the
 #   ratchet's, or `<file>::<module>` for an inner attribute; one entry covers exactly one suppression; a stale
 #   entry FAILs; starts empty) FAILs. Prints
@@ -136,15 +136,6 @@ command -v python3 >/dev/null 2>&1 || refuse no-python3 "python3 is required to 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/complexity.XXXXXX") || refuse no-workdir "mktemp -d failed"
 trap 'rm -rf "$WORK"' EXIT
 
-# Suppression scan (#4706): cheap, so it runs BEFORE the five clippy passes. rc 3 = REFUSED (already printed).
-SUPP_FAIL=0
-python3 -I "$SCRIPT_DIR/complexity_scan.py" suppressions "$REPO_ROOT" "$ALLOWLIST" || SUPP_FAIL=$?
-[ "$SUPP_FAIL" -ne 3 ] || exit 3
-[ "$SUPP_FAIL" -le 1 ] || refuse suppression-scan "complexity_scan.py exited $SUPP_FAIL"
-if [ "$SUPP_FAIL" -eq 1 ] && [ "$MODE" = regenerate ]; then
-  refuse suppression-present "an unlisted suppression above would drop its function from the baseline; remove it or allowlist it with a reason"
-fi
-
 if [ "${#JSON_FILES[@]}" -eq 0 ]; then
   command -v cargo >/dev/null 2>&1 || refuse no-cargo "cargo is not on PATH, so nothing was measured"
   cd "$REPO_ROOT" || refuse no-repo-root "cannot cd to $REPO_ROOT"
@@ -173,12 +164,13 @@ if [ "${#JSON_FILES[@]}" -eq 0 ]; then
 fi
 
 PY_RC=0
-python3 -I - "$MODE" "$BASELINE" "$CLIPPY_TOML" "$BASELINE_REL" "$REGEN_CMD" "$REPO_ROOT" "$SCRIPT_DIR" "${JSON_FILES[@]}" <<'PY' || PY_RC=$?
+python3 -I - "$MODE" "$BASELINE" "$CLIPPY_TOML" "$BASELINE_REL" "$REGEN_CMD" "$REPO_ROOT" "$SCRIPT_DIR" "$ALLOWLIST" "${JSON_FILES[@]}" <<'PY' || PY_RC=$?
 import json, os, re, sys, tempfile
 
 mode, baseline_path, toml_path, baseline_rel, regen_cmd, repo_root = sys.argv[1:7]
 script_dir = sys.argv[7]
-json_files = sys.argv[8:]
+allowlist_path = sys.argv[8]
+json_files = sys.argv[9:]
 sys.path.insert(0, script_dir)
 import complexity_scan
 LINT = "clippy::cognitive_complexity"
@@ -202,6 +194,7 @@ threshold = int(m.group(1))
 
 # ---- measurement ---------------------------------------------------------------------------
 units = set()
+rs_files = set()   # .rs files rustc read for the workspace units (cargo dep-info)
 by_site = {}  # (file, line) -> [name, score]
 diag_count = 0
 for idx, path in enumerate(json_files, 1):
@@ -238,6 +231,24 @@ for idx, path in enumerate(json_files, 1):
                 u = (msg.get("package_id"), tgt.get("name"), tuple(sorted(kinds)))
                 units.add(u)
                 stream_units.add(u)
+                dfile = None
+                for fnm in msg.get("filenames", []):
+                    stem = os.path.splitext(os.path.basename(fnm))[0]
+                    for cand in (stem, stem[3:] if stem.startswith("lib") else None):
+                        c = os.path.join(os.path.dirname(fnm), cand + ".d") if cand else None
+                        if c and os.path.isfile(c):
+                            dfile = c
+                            break
+                    if dfile:
+                        break
+                if dfile is None:
+                    refuse("dep-info-missing", "no cargo dep-info (.d) beside %s for the unit %s, so the set of "
+                           "source files rustc read is unknown and the suppression scan cannot be exact"
+                           % (msg.get("filenames"), u[1]))
+                try:
+                    rs_files.update(complexity_scan.read_depinfo(dfile, repo_root))
+                except complexity_scan.ScanError as e:
+                    refuse("dep-info-unreadable", str(e))
             elif reason == "compiler-message":
                 body = msg.get("message", {})
                 code = (body.get("code") or {}).get("code")
@@ -315,6 +326,17 @@ for site in sorted(by_site):
 
 print("complexity: MEASURED %d workspace unit(s) checked across %d clippy stream(s); %d diagnostic(s) -> %d "
       "distinct function(s) over %d" % (len(units), len(json_files), diag_count, len(measured), threshold))
+
+# ---- suppression scan over the files rustc actually read (#4706) -------------------------------
+try:
+    s_hits, s_unlisted, s_stale, _allow = complexity_scan.scan_files(repo_root, sorted(rs_files), allowlist_path)
+except complexity_scan.ScanError as e:
+    refuse("suppression-scan", str(e))
+complexity_scan.report(s_hits, s_unlisted, s_stale, len(rs_files))
+supp_fail = bool(s_unlisted or s_stale)
+if supp_fail and mode == "regenerate":
+    refuse("suppression-present", "an unlisted suppression or stale allowlist entry above would drop its function "
+           "from the baseline or leave a dormant permission; remove it or allowlist it with a reason")
 
 HEADER = """# scripts/ci/complexity-baseline.txt — THE COGNITIVE-COMPLEXITY RATCHET BASELINE (issue #4042).
 # GENERATED FILE — do not hand-edit; regenerate with ONE command:
@@ -416,10 +438,11 @@ if new or grown:
           "approved, run `%s` and justify it in the PR." % regen_cmd)
     sys.exit(1)
 print("complexity: verdict NO-INCREASE")
+if supp_fail:
+    print("complexity: FAIL — an unlisted #[allow]/#[expect]/override of the lint would let a function leave the "
+          "ratchet, or a stale allowlist entry is a dormant permission; remove it, or list the suppression in "
+          "scripts/ci/complexity-suppression-allowlist.txt with a reason")
+    sys.exit(1)
 sys.exit(0)
 PY
-if [ "$PY_RC" -eq 0 ] && [ "$SUPP_FAIL" -eq 1 ]; then
-  echo "complexity: FAIL — an unlisted #[allow]/#[expect]/override of the lint would let a function leave the ratchet, or a stale allowlist entry is a dormant permission; remove it, or list the suppression in scripts/ci/complexity-suppression-allowlist.txt with a reason"
-  exit 1
-fi
 exit "$PY_RC"
