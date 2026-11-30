@@ -31,8 +31,10 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
 - [ ] 2.3 Compile `cqlite-cli` lib and bin once.
 - [ ] 2.4 `autotests = false` on root `cqlite`; decide each of its 13 never-run binaries.
 - [ ] 2.5 Fix, delete or move to L the 164 quarantined CLI tests.
-- [ ] 2.6 Move flight memory-scaling tests and other duration-rule L tests (crash-consistency's two 39 s
-      tests, `find_corpus`) to L binaries.
+- [x] 2.6 Move flight memory-scaling tests and other duration-rule L tests (crash-consistency's two 39 s
+      tests, `find_corpus`) to L binaries. (Crash-consistency and `find_corpus` moved to `large_crash_consistency` and
+      `large_find_corpus`; the flight lib tests need `cfg(test)` `testutil` and the registry has no lib-module prefix, so
+      they stay in the S lib: registry gap, phase 2.7. See `docs/development/testing-pipeline-consolidation-large.md`.)
 - [ ] 2.7 Move fixture-reading core lib tests to M.
 - [ ] 2.8 Collapse the core-lib reruns to one run per declared feature set (Q63: about 6 sets).
 

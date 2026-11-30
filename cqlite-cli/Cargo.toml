@@ -393,6 +393,13 @@ name = "issue_4498_crash_consistency"
 path = "tests/issue_4498_crash_consistency.rs"
 required-features = ["write-support"]
 
+# Issue #4498 / #4259 task 2.6: the L-tier half of the crash-consistency harness (the two full
+# fault-at-every-boundary sweeps and the release-build hook scan), over the same harness body.
+[[test]]
+name = "large_crash_consistency"
+path = "tests/large_crash_consistency.rs"
+required-features = ["write-support"]
+
 # Issue #4498: the crash-consistency harness is Linux-only (LD_PRELOAD shim); on other platforms
 # this sibling target runs instead and names the gap, so the harness never vanishes silently.
 [[test]]
