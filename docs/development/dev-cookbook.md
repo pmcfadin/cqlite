@@ -58,6 +58,10 @@ CARGO_PROFILE_DEV_DEBUG=true CARGO_PROFILE_TEST_DEBUG=true cargo test -p cqlite-
 
 Both env vars are cargo-native (no code change) and apply only to that invocation.
 
+**Test opt-level is 0 (#4259 Q68).** `[profile.test]` sets `opt-level = 0`, the same as `[profile.dev]`.
+Measured on #4259: cold test-build CPU fell from 6,176 s to 1,183 s and a core-touching rebuild from
+5,753 s to 788 s, for a 5% longer run. A test that needs optimized code must build `--release` itself.
+
 ## Profiling loop
 
 See `docs/profiling.md`.
