@@ -133,6 +133,48 @@ fn fprintf_and_vfprintf_are_counted_and_faultable_write_boundaries() {
 }
 
 #[test]
+fn fortified_fprintf_forwards_through_chk_and_is_counted_and_faultable() {
+    // -O2 -D_FORTIFY_SOURCE=2 makes glibc headers emit `__fprintf_chk` / `__vfprintf_chk`.
+    let (_d, root) = root();
+    let tmp = TempDir::new().unwrap();
+    let (c, exe) = (tmp.path().join("c.c"), tmp.path().join("c"));
+    std::fs::write(&c, FMT).unwrap();
+    let cc = Command::new("cc")
+        .args(["-O2", "-D_FORTIFY_SOURCE=2"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let syms = Command::new("nm").arg("-D").arg(&exe).output().expect("nm");
+    assert!(
+        String::from_utf8_lossy(&syms.stdout).contains("__fprintf_chk"),
+        "the fortified build must import __fprintf_chk"
+    );
+    let run = |at: &str, out: &std::path::Path| {
+        Command::new(&exe)
+            .arg(out)
+            .env("LD_PRELOAD", shim())
+            .env("CQLITE_FAULT_ROOT", &root)
+            .env("CQLITE_FAULT_AT", at)
+            .env("CQLITE_FAULT_MODE", "enospc")
+            .output()
+            .expect("run")
+    };
+    let ok = run("0", &root.join("h"));
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    assert_eq!(std::fs::read(root.join("h")).unwrap(), b"ab1cd2");
+    let faulted = run("1", &root.join("i"));
+    assert_eq!(faulted.status.code(), Some(3));
+    assert_eq!(std::fs::read(root.join("i")).unwrap(), b"cd2");
+}
+
+#[test]
 fn fprintf_to_a_redirected_stderr_inside_the_root_is_a_boundary() {
     // The #4259 case: fprintf(stderr, ...) with fd 2 dup'd onto a file under the fault root.
     let (_d, root) = root();

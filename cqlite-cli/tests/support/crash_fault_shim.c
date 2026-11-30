@@ -608,7 +608,9 @@ int fputc(int c, FILE *f) {
  * faulted call fails whole (-1, errno) before any byte reaches the stream. Every spelling funnels
  * through one helper and forwards via the REAL vfprintf (dlsym), never back through these
  * wrappers, so a call is counted once. The `__*_chk` names are glibc's _FORTIFY_SOURCE variants
- * (which one the linker sees depends on the opt-level); the flag argument is dropped on forward. */
+ * (which one the linker sees depends on the opt-level); they forward the caller's `flag` through
+ * the REAL __vfprintf_chk. FALLBACK: if that symbol is absent (a libc without fortify entry
+ * points) they forward through plain vfprintf and the flag is dropped. */
 static int fmt_fault(FILE *f) {
   char p[PATH_MAX];
   if (fd_path(fileno(f), p, sizeof p) != 0) return 0;
@@ -622,14 +624,23 @@ static int fmt_forward(FILE *f, const char *fmt, va_list ap) {
   if (!real) real = (int (*)(FILE *, const char *, va_list))dlsym(RTLD_NEXT, "vfprintf");
   return real(f, fmt, ap);
 }
+static int fmt_forward_chk(FILE *f, int flag, const char *fmt, va_list ap) {
+  static int (*real)(FILE *, int, const char *, va_list) = 0;
+  static int resolved = 0;
+  if (!resolved) {
+    real = (int (*)(FILE *, int, const char *, va_list))dlsym(RTLD_NEXT, "__vfprintf_chk");
+    resolved = 1;
+  }
+  if (!real) return fmt_forward(f, fmt, ap);
+  return real(f, flag, fmt, ap);
+}
 int vfprintf(FILE *f, const char *fmt, va_list ap) {
   if (fmt_fault(f)) return -1;
   return fmt_forward(f, fmt, ap);
 }
 int __vfprintf_chk(FILE *f, int flag, const char *fmt, va_list ap) {
-  (void)flag;
   if (fmt_fault(f)) return -1;
-  return fmt_forward(f, fmt, ap);
+  return fmt_forward_chk(f, flag, fmt, ap);
 }
 int fprintf(FILE *f, const char *fmt, ...) {
   if (fmt_fault(f)) return -1;
@@ -639,10 +650,9 @@ int fprintf(FILE *f, const char *fmt, ...) {
   return r;
 }
 int __fprintf_chk(FILE *f, int flag, const char *fmt, ...) {
-  (void)flag;
   if (fmt_fault(f)) return -1;
   va_list ap; va_start(ap, fmt);
-  int r = fmt_forward(f, fmt, ap);
+  int r = fmt_forward_chk(f, flag, fmt, ap);
   va_end(ap);
   return r;
 }
