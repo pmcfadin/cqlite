@@ -123,10 +123,26 @@ fn dynamic_symbols(bin: &Path, which: &str) -> Vec<String> {
         .collect()
 }
 
+/// Strip glibc's `_FORTIFY_SOURCE` decoration (`__X_chk`) so the checked variant of a write
+/// function is judged as the function itself. Which variant the linker sees depends on the
+/// optimization level (#4259: `fprintf` at opt-level 0, `__fprintf_chk` at 1), so without this a
+/// `__write_chk` / `__fprintf_chk` import would slip past the `starts_with` scan below.
+///
+/// `fprintf` itself comes from zstd-sys's dictionary trainer (`dictBuilder/{cover,fastcover,zdict}.c`
+/// `DISPLAY` macros, `fprintf(stderr, ...)`). That is NOT exempt: fd 2 can be redirected or dup'd
+/// into a file under the fault root, so the shim interposes `fprintf`/`__fprintf_chk`/`vfprintf`/
+/// `__vfprintf_chk` by the stream's fd, like `fwrite`/`fputc`.
+fn unfortified(sym: &str) -> &str {
+    sym.strip_prefix("__")
+        .and_then(|s| s.strip_suffix("_chk"))
+        .unwrap_or(sym)
+}
+
 /// Imported libc symbols that mutate or may mutate the filesystem. Anything the CLI imports that
 /// matches is a potential write boundary and MUST be interposed by the shim, or be listed in
 /// [`NOT_A_WRITE_BOUNDARY`] with a reason.
 fn is_io_mutating(sym: &str) -> bool {
+    let sym = unfortified(sym);
     [
         "write",
         "pwrite",
