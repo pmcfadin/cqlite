@@ -55,6 +55,7 @@
 #   --from-json FILE...    offline: measure from saved cargo JSON streams (self-test; no cargo)
 #   --baseline FILE        override the baseline path (self-test)
 #   --clippy-toml FILE     override the threshold source (self-test)
+#   --repo-root DIR        override the workspace root diagnostics are relativised to (self-test)
 #   --print-flags          print the `-- ...` lint flags and exit (self-test pins them)
 set -uo pipefail
 
@@ -86,6 +87,7 @@ while [ $# -gt 0 ]; do
     --regenerate) MODE=regenerate ;;
     --print-flags) printf '%s\n' "${LINT_FLAGS[*]}"; printf 'core-features=%s\ncli-features=%s\n' "$CORE_FEATURES" "$CLI_FEATURES"; exit 0 ;;
     --baseline) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --baseline needs a path" >&2; exit 2; }; BASELINE="$1" ;;
+    --repo-root) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --repo-root needs a path" >&2; exit 2; }; REPO_ROOT="$1" ;;
     --clippy-toml) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --clippy-toml needs a path" >&2; exit 2; }; CLIPPY_TOML="$1" ;;
     --from-json) shift
       while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do JSON_FILES+=("$1"); shift; done

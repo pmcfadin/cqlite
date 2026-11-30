@@ -330,7 +330,12 @@ perf = { level = "warn", priority = -1 }
 style = { level = "warn", priority = -1 }
 complexity = { level = "warn", priority = -1 }
 
-# Allow pedantic/nursery during M1 development
+# Allow pedantic/nursery during M1 development.
+# `clippy::cognitive_complexity` (nursery) is deliberately NOT enabled here (#4042): at `warn` the
+# gate's `-D warnings` would fail the build on the grandfathered functions, and plain
+# `cargo clippy -D warnings` must keep passing on this tree. It is enabled BY NAME, with the
+# nursery group still allowed, by the gate's `complexity` component (scripts/ci/check-complexity.sh)
+# and ratcheted against scripts/ci/complexity-baseline.txt.
 pedantic = "allow"
 nursery = "allow"
 cargo = "allow"
