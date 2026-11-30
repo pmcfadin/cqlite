@@ -603,6 +603,49 @@ int fputc(int c, FILE *f) {
   }
   return real(c, f);
 }
+/* Formatted stdio (#4259): the same boundary as fwrite/fputc, decided by the stream's fd, so
+ * fprintf(stderr, ...) is a boundary exactly when fd 2 was redirected under the fault root. A
+ * faulted call fails whole (-1, errno) before any byte reaches the stream. Every spelling funnels
+ * through one helper and forwards via the REAL vfprintf (dlsym), never back through these
+ * wrappers, so a call is counted once. The `__*_chk` names are glibc's _FORTIFY_SOURCE variants
+ * (which one the linker sees depends on the opt-level); the flag argument is dropped on forward. */
+static int fmt_fault(FILE *f) {
+  char p[PATH_MAX];
+  if (fd_path(fileno(f), p, sizeof p) != 0) return 0;
+  int b = boundary("write", p, 1);
+  if (b == 0) return 0;
+  errno = b > 0 ? b : ENOSPC;
+  return -1;
+}
+static int fmt_forward(FILE *f, const char *fmt, va_list ap) {
+  static int (*real)(FILE *, const char *, va_list) = 0;
+  if (!real) real = (int (*)(FILE *, const char *, va_list))dlsym(RTLD_NEXT, "vfprintf");
+  return real(f, fmt, ap);
+}
+int vfprintf(FILE *f, const char *fmt, va_list ap) {
+  if (fmt_fault(f)) return -1;
+  return fmt_forward(f, fmt, ap);
+}
+int __vfprintf_chk(FILE *f, int flag, const char *fmt, va_list ap) {
+  (void)flag;
+  if (fmt_fault(f)) return -1;
+  return fmt_forward(f, fmt, ap);
+}
+int fprintf(FILE *f, const char *fmt, ...) {
+  if (fmt_fault(f)) return -1;
+  va_list ap; va_start(ap, fmt);
+  int r = fmt_forward(f, fmt, ap);
+  va_end(ap);
+  return r;
+}
+int __fprintf_chk(FILE *f, int flag, const char *fmt, ...) {
+  (void)flag;
+  if (fmt_fault(f)) return -1;
+  va_list ap; va_start(ap, fmt);
+  int r = fmt_forward(f, fmt, ap);
+  va_end(ap);
+  return r;
+}
 int symlink(const char *a, const char *b2) {
   REAL(symlink);
   char p[PATH_MAX];

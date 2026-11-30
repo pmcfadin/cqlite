@@ -127,6 +127,11 @@ fn dynamic_symbols(bin: &Path, which: &str) -> Vec<String> {
 /// function is judged as the function itself. Which variant the linker sees depends on the
 /// optimization level (#4259: `fprintf` at opt-level 0, `__fprintf_chk` at 1), so without this a
 /// `__write_chk` / `__fprintf_chk` import would slip past the `starts_with` scan below.
+///
+/// `fprintf` itself comes from zstd-sys's dictionary trainer (`dictBuilder/{cover,fastcover,zdict}.c`
+/// `DISPLAY` macros, `fprintf(stderr, ...)`). That is NOT exempt: fd 2 can be redirected or dup'd
+/// into a file under the fault root, so the shim interposes `fprintf`/`__fprintf_chk`/`vfprintf`/
+/// `__vfprintf_chk` by the stream's fd, like `fwrite`/`fputc`.
 fn unfortified(sym: &str) -> &str {
     sym.strip_prefix("__")
         .and_then(|s| s.strip_suffix("_chk"))
@@ -202,18 +207,7 @@ fn is_io_mutating(sym: &str) -> bool {
 /// Matched by [`is_io_mutating`] but not a data/directory-entry write boundary, each with the reason.
 const META: &str = "metadata only; no data or directory-entry change a crash could tear";
 const MAP: &str = "acts on a mapping already checked (writable shared aborts at mmap)";
-/// zstd's dictionary trainer (zstd-sys 2.0.13+zstd.1.5.6, `lib/dictBuilder/{cover,fastcover,zdict}.c`)
-/// is the ONLY object in the link that imports `fprintf` (`nm -A` over every `.o`/`.rlib` under
-/// the target dir, #4259). Its three call sites are the `DISPLAY`/`DISPLAYLEVEL` macros, each
-/// hard-coded `fprintf(stderr, ...)` (cover.c:63, fastcover.c:59, zdict.c:77): the stream is the
-/// literal `stderr`, never a caller-supplied `FILE*`, so no data file or fd under the fault root
-/// can reach it. At opt-level 0 the C dependency keeps those diagnostics as real `fprintf`
-/// imports; at opt-level 1 they appear as `__fprintf_chk` (fortify). Both spellings are exempt.
-const ZSTD_STDERR: &str =
-    "zstd dictBuilder DISPLAY macro: fprintf(stderr, ...) only, never a data stream";
 const NOT_A_WRITE_BOUNDARY: &[(&str, &str)] = &[
-    ("fprintf", ZSTD_STDERR),
-    ("__fprintf_chk", ZSTD_STDERR),
     ("opendir", "directory read"),
     ("fdopendir", "directory read"),
     ("readlink", "read-only"),

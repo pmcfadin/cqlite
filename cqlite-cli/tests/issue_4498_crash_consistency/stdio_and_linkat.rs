@@ -72,6 +72,84 @@ fn fwrite_boundary_can_be_faulted() {
     assert_eq!(std::fs::read(root.join("f")).unwrap(), b"x");
 }
 
+const FMT: &str = r#"#include <stdio.h>
+#include <stdarg.h>
+static int vf(FILE *f, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfprintf(f, fmt, ap); va_end(ap); return r; }
+int main(int c, char **v) {
+  FILE *f = fopen(v[1], "w");
+  if (!f) return 4;
+  int a = fprintf(f, "ab%d", 1);
+  int b = vf(f, "cd%d", 2);
+  fflush(f); fclose(f);
+  return (a == 3 && b == 3) ? 0 : 3;
+}"#;
+
+#[test]
+fn fprintf_and_vfprintf_are_counted_and_faultable_write_boundaries() {
+    let (_d, root) = root();
+    let src = FMT.replace("v[1]", &format!("\"{}\"", root.join("f").display()));
+    let (status, log, _) = run_c_under_shim("fmt", &src, &root);
+    assert!(status.success(), "fmt program failed: {status:?}");
+    let n = log
+        .lines()
+        .filter(|l| l.contains(" write ") && l.ends_with("/f"))
+        .count();
+    assert_eq!(
+        n, 2,
+        "fprintf + vfprintf must each log one boundary: {log:?}"
+    );
+    assert_eq!(std::fs::read(root.join("f")).unwrap(), b"ab1cd2");
+
+    // Fault boundary 1 (the fprintf): it fails before any byte lands; the vfprintf still writes.
+    let tmp = TempDir::new().unwrap();
+    let (c, exe) = (tmp.path().join("m.c"), tmp.path().join("m"));
+    std::fs::write(&c, FMT).unwrap();
+    let cc = Command::new("cc")
+        .arg(&c)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let target = root.join("g");
+    let run = Command::new(&exe)
+        .arg(&target)
+        .env("LD_PRELOAD", shim())
+        .env("CQLITE_FAULT_ROOT", &root)
+        .env("CQLITE_FAULT_AT", "1")
+        .env("CQLITE_FAULT_MODE", "enospc")
+        .output()
+        .expect("run");
+    assert_eq!(
+        run.status.code(),
+        Some(3),
+        "the faulted fprintf must surface"
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"cd2");
+}
+
+#[test]
+fn fprintf_to_a_redirected_stderr_inside_the_root_is_a_boundary() {
+    // The #4259 case: fprintf(stderr, ...) with fd 2 dup'd onto a file under the fault root.
+    let (_d, root) = root();
+    let err = root.join("err.log");
+    let src = format!(
+        "#include <stdio.h>\n#include <fcntl.h>\n#include <unistd.h>\nint main(void) {{ int fd = open(\"{}\", O_WRONLY|O_CREAT, 0644); dup2(fd, 2); return fprintf(stderr, \"boom\") == 4 ? 0 : 3; }}",
+        err.display()
+    );
+    let (status, log, _) = run_c_under_shim("stderr_redirect", &src, &root);
+    assert!(status.success(), "{status:?}");
+    assert!(
+        log.lines()
+            .any(|l| l.contains(" write ") && l.ends_with("/err.log")),
+        "{log:?}"
+    );
+}
+
 #[test]
 fn linkat_is_a_counted_create_boundary() {
     let (_d, root) = root();
