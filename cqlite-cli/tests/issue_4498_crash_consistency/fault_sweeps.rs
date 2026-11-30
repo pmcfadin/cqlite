@@ -1,4 +1,5 @@
-//! The L-tier tests of the #4498 harness (see `large_crash_consistency.rs`).
+//! The L-tier tests of the #4498 harness (the full sweeps, the #4529 CassandraStrict sweeps at 10-13 s under
+//! parallel load, and the release-build scan) (see `large_crash_consistency.rs`).
 #![allow(dead_code, unused_imports)]
 
 include!("../support/crash_consistency_harness.rs");
@@ -15,6 +16,16 @@ fn rebuild_survives_a_fault_at_every_boundary() {
 #[test]
 fn salvage_survives_a_fault_at_every_boundary() {
     check(Verb::Salvage, Scope::Enforced, fixtures());
+}
+
+#[test]
+fn issue_4529_cassandra_discoverable_partial_sets_rebuild() {
+    check(Verb::Rebuild, Scope::CassandraStrict, fixtures());
+}
+
+#[test]
+fn issue_4529_cassandra_discoverable_partial_sets_salvage() {
+    check(Verb::Salvage, Scope::CassandraStrict, fixtures());
 }
 
 // ---- AC7: the shipped CLI contains no fault hook ----------------------------------------

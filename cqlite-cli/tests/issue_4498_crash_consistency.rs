@@ -100,16 +100,6 @@ fn issue_4549_manifest_is_published_atomically() {
     }
 }
 
-#[test]
-fn issue_4529_cassandra_discoverable_partial_sets_rebuild() {
-    check(Verb::Rebuild, Scope::CassandraStrict, fixtures());
-}
-
-#[test]
-fn issue_4529_cassandra_discoverable_partial_sets_salvage() {
-    check(Verb::Salvage, Scope::CassandraStrict, fixtures());
-}
-
 // ---- Shim coverage guard ---------------------------------------------------------------
 
 /// Run `nm -D` and return the symbol names (version suffix stripped). Fails closed, naming `nm`.
