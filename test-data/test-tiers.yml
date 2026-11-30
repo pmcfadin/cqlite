@@ -227,6 +227,7 @@ tests:
   - {target: "cqlite-core::index_reader_memory_optimization_tests", tier: small}
   - {target: "cqlite-core::index_size_zero_integration_test", tier: medium}
   - {target: "cqlite-core::index_summary_correlation_test", tier: medium}
+  - {target: "cqlite-core::large_find_corpus", tier: large}  # the absent-key corpus sweep (9-12 s; D4 over-10 s rule, task 2.6)
   - {target: "cqlite-core::medium_raw_view", tier: medium}
   - {target: "cqlite-core::medium_raw_view_parity", tier: medium}
   - {target: "cqlite-core::medium_column_decode_surface", tier: medium}

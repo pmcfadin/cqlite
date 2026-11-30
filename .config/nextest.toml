@@ -767,6 +767,7 @@ default-filter = '''
   binary_id(=cqlite-cli::large_crash_consistency) |
   binary_id(=cqlite-core::issue_911_bti_partition_deletion_stats) |
   binary_id(=cqlite-core::issue_911_bti_sstabledump_parity) |
+  binary_id(=cqlite-core::large_find_corpus) |
   binary_id(=cqlite-core::m1_memory_validation) |
   binary_id(=cqlite-core::soak_resource_leak) |
   binary_id(=cqlite-core::tail_latency_harness) |
