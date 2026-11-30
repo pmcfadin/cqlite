@@ -25570,7 +25570,7 @@ run_lite() {
   run_component clippy run_clippy
   # #4042: the cognitive-complexity ratchet runs right after clippy (it shares clippy's dependency
   # artifacts) so a function pushed over the threshold fails the fix-round loop, not only the full gate.
-  dispatch_component complexity
+  AGENT_GATE_FM_COMPONENT=complexity run_complexity
   run_component roborev-lints run_roborev_lints_cmd
   run_scoped_tests
 
