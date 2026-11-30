@@ -123,10 +123,21 @@ fn dynamic_symbols(bin: &Path, which: &str) -> Vec<String> {
         .collect()
 }
 
+/// Strip glibc's `_FORTIFY_SOURCE` decoration (`__X_chk`) so the checked variant of a write
+/// function is judged as the function itself. Which variant the linker sees depends on the
+/// optimization level (#4259: `fprintf` at opt-level 0, `__fprintf_chk` at 1), so without this a
+/// `__write_chk` / `__fprintf_chk` import would slip past the `starts_with` scan below.
+fn unfortified(sym: &str) -> &str {
+    sym.strip_prefix("__")
+        .and_then(|s| s.strip_suffix("_chk"))
+        .unwrap_or(sym)
+}
+
 /// Imported libc symbols that mutate or may mutate the filesystem. Anything the CLI imports that
 /// matches is a potential write boundary and MUST be interposed by the shim, or be listed in
 /// [`NOT_A_WRITE_BOUNDARY`] with a reason.
 fn is_io_mutating(sym: &str) -> bool {
+    let sym = unfortified(sym);
     [
         "write",
         "pwrite",
@@ -191,7 +202,18 @@ fn is_io_mutating(sym: &str) -> bool {
 /// Matched by [`is_io_mutating`] but not a data/directory-entry write boundary, each with the reason.
 const META: &str = "metadata only; no data or directory-entry change a crash could tear";
 const MAP: &str = "acts on a mapping already checked (writable shared aborts at mmap)";
+/// zstd's dictionary trainer (zstd-sys 2.0.13+zstd.1.5.6, `lib/dictBuilder/{cover,fastcover,zdict}.c`)
+/// is the ONLY object in the link that imports `fprintf` (`nm -A` over every `.o`/`.rlib` under
+/// the target dir, #4259). Its three call sites are the `DISPLAY`/`DISPLAYLEVEL` macros, each
+/// hard-coded `fprintf(stderr, ...)` (cover.c:63, fastcover.c:59, zdict.c:77): the stream is the
+/// literal `stderr`, never a caller-supplied `FILE*`, so no data file or fd under the fault root
+/// can reach it. At opt-level 0 the C dependency keeps those diagnostics as real `fprintf`
+/// imports; at opt-level 1 they appear as `__fprintf_chk` (fortify). Both spellings are exempt.
+const ZSTD_STDERR: &str =
+    "zstd dictBuilder DISPLAY macro: fprintf(stderr, ...) only, never a data stream";
 const NOT_A_WRITE_BOUNDARY: &[(&str, &str)] = &[
+    ("fprintf", ZSTD_STDERR),
+    ("__fprintf_chk", ZSTD_STDERR),
     ("opendir", "directory read"),
     ("fdopendir", "directory read"),
     ("readlink", "read-only"),
