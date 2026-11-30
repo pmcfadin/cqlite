@@ -71,6 +71,7 @@ TOOLING_TESTS_SCOPE_PATTERNS=(
   '.github/*'
   '.claude/*'
   '.roborev.toml'
+  '.clippy.toml'
   'rust-toolchain.toml'
   'Cargo.lock'
   'Cargo.toml'

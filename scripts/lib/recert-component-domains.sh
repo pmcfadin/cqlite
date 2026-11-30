@@ -294,6 +294,8 @@ _recert_component_domain_patterns_raw() {
     # kit_dashboard_metric_drift`, same gap as the job-106 path fix above.
     kit-dashboard-drift)
       printf '%s\n' "${_RECERT_DOM_LABKITS[@]}" "${_RECERT_DOM_CORE[@]}" "${_RECERT_DOM_CARGO_ANY[@]}" ;;
+    complexity)
+      printf '%s\n' "${_RECERT_DOM_CARGO_ANY[@]}" "${_RECERT_DOM_RUST_ANY[@]}" '.clippy.toml' 'scripts/ci/check-complexity.sh' 'scripts/ci/complexity-baseline.txt' ;;
     dep-duplicates)
       printf '%s\n' "${_RECERT_DOM_CARGO_ANY[@]}" 'scripts/ci/check-dep-duplicates.sh' 'scripts/ci/dep-duplicates-baseline.txt' ;;
     features-load-bearing)

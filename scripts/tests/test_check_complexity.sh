@@ -20,15 +20,16 @@ GUARD="$REPO_ROOT/scripts/ci/check-complexity.sh"
 TMPROOT=$(mktemp -d "${TMPDIR:-/tmp}/test-complexity.XXXXXX") || { echo "FATAL: mktemp"; exit 1; }
 trap 'rm -rf "$TMPROOT"' EXIT
 
+show_out() { sed 's/^/    | /' <<<"$OUT"; }
 PASS=0; FAIL=0
 ok()  { printf 'ok   - %s\n' "$1"; PASS=$((PASS + 1)); }
 bad() { printf 'FAIL - %s\n' "$1"; FAIL=$((FAIL + 1)); }
 # expect <desc> <want-rc> <want-text-or-empty> ; uses $OUT and $RC from the last run
 expect() {
   local desc="$1" want_rc="$2" want_txt="${3:-}"
-  if [ "$RC" -ne "$want_rc" ]; then bad "$desc (rc=$RC want $want_rc)"; printf '%s\n' "$OUT" | sed 's/^/    | /'; return; fi
+  if [ "$RC" -ne "$want_rc" ]; then bad "$desc (rc=$RC want $want_rc)"; show_out; return; fi
   if [ -n "$want_txt" ] && ! grep -qF -- "$want_txt" <<<"$OUT"; then
-    bad "$desc (rc ok, output lacks: $want_txt)"; printf '%s\n' "$OUT" | sed 's/^/    | /'; return
+    bad "$desc (rc ok, output lacks: $want_txt)"; show_out; return
   fi
   ok "$desc"
 }
@@ -189,7 +190,7 @@ gate_cli=$(grep -c -F -- "\"$cli\"" "$REPO_ROOT/scripts/agent-gate.sh")
 if [ -f "$REPO_ROOT/scripts/ci/complexity-baseline.txt" ]; then
   gen "$J" 1
   OUT=$(bash "$GUARD" --from-json "$J" --baseline "$REPO_ROOT/scripts/ci/complexity-baseline.txt" --clippy-toml "$REPO_ROOT/.clippy.toml" --repo-root "$ROOT" 2>&1); RC=$?
-  [ "$RC" -ne 3 ] && ok "E7 the committed baseline parses (grammar, threshold, scores over threshold)" || { bad "E7 committed baseline REFUSED"; printf '%s\n' "$OUT" | sed 's/^/    | /'; }
+  [ "$RC" -ne 3 ] && ok "E7 the committed baseline parses (grammar, threshold, scores over threshold)" || { bad "E7 committed baseline REFUSED"; show_out; }
 else bad "E7 committed baseline missing"; fi
 
 # ---- L. LIVE: real clippy over a throwaway crate (AC1) ---------------------------------------

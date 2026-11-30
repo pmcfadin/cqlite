@@ -52,6 +52,7 @@ declared_want='scripts/*
 .github/*
 .claude/*
 .roborev.toml
+.clippy.toml
 rust-toolchain.toml
 Cargo.lock
 Cargo.toml
@@ -101,6 +102,7 @@ classify 'scripts/lib/tooling-tests-scope.sh'    RUN "nested scripts/lib/*.sh ->
 classify '.github/workflows/gate.yml'            RUN ".github/workflows/*.yml -> RUN"
 classify '.claude/skills/sstable-parsing/SKILL.md' RUN "nested .claude/skills/*/SKILL.md -> RUN"
 classify '.roborev.toml'                         RUN ".roborev.toml -> RUN"
+classify '.clippy.toml'                           RUN ".clippy.toml -> RUN (#4042: the complexity threshold's source)"
 classify 'rust-toolchain.toml'                   RUN "rust-toolchain.toml -> RUN"
 classify 'Cargo.lock'                            RUN "Cargo.lock -> RUN"
 classify 'Cargo.toml'                            RUN "Cargo.toml (root) -> RUN"
