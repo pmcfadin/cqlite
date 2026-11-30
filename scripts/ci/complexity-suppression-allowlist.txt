@@ -1,0 +1,4 @@
+# complexity-suppression-allowlist.txt (#4706): suppressions of clippy::cognitive_complexity that are PERMITTED.
+# One per line: <repo-relative path> <token> <reason>. token = clippy::cognitive_complexity | warnings |
+# clippy::cognitive_complexity= (the threshold-override attribute). A reason is mandatory. Starts EMPTY on purpose:
+# an entry lets a function leave the ratchet, so add one only with owner approval and say why.

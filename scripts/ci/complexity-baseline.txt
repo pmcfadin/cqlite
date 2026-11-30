@@ -15,25 +15,26 @@
 #
 # GRAMMAR (closed; the reader REFUSES rather than guesses):
 #   `threshold <N>`            exactly once, and equal to .clippy.toml's cognitive-complexity-threshold
-#   `<path>::<fn> <score>`     one per function, score > threshold; `#2`,`#3` suffix on the repeats of a
-#                              name inside one file (source order); sorted (LC_ALL=C), no duplicate keys
+#   `<path>::<item path> <score>`  one per function, score > threshold; the item path is the enclosing
+#                              `mod:`/`trait:`/`impl:`/`fn:` chain joined by `/` (closures aggregate to one
+#                              `<fn path>/closures:max` entry holding their MAX score; #4706); sorted (LC_ALL=C), no duplicate keys
 #   blank lines and lines whose FIRST character is `#` are skipped
 threshold 30
-cqlite-cli/src/commands/export.rs::export_data 42
-cqlite-cli/src/commands/rebuild.rs::execute_rebuild_command 44
-cqlite-cli/src/main.rs::run_main 102
-cqlite-core/src/parser/enhanced_statistics_parser/serialization_header/regular_columns.rs::parse_regular_columns 34
-cqlite-core/src/parser/enhanced_statistics_parser/serialization_header/schema.rs::parse_serialization_header_schema 35
-cqlite-core/src/query/select_executor/execute.rs::execute_sstable_scan 33
-cqlite-core/src/query/select_executor/streaming.rs::execute_streaming_background 47
-cqlite-core/src/storage/sstable/reader/data_access/sequential.rs::sequential_scan 46
-cqlite-core/src/storage/sstable/reader/mod.rs::open_inner 48
-cqlite-core/src/storage/sstable/reader/parsing/block_entries.rs::parse_block_entries_with_state_machine 35
-cqlite-core/src/storage/sstable/reader/parsing/row_decoder/block_emit_windowed.rs::parse_block_emit_windowed 50
-cqlite-core/src/storage/sstable/reader/parsing/row_decoder/complex_column.rs::parse_complex_column_impl 37
-cqlite-core/src/storage/sstable/reader/parsing/row_decoder/raw_type_value.rs::parse_raw_type_value 34
-cqlite-core/src/storage/sstable/reader/parsing/row_decoder/row_data.rs::parse_row_data_with_offset_impl 53
-cqlite-core/src/storage/sstable/writer/data_writer/rows.rs::merge_row_group 49
-cqlite-core/src/storage/write_engine/rebuild/components.rs::rebuild_generation_capturing_stats 43
-cqlite-core/src/storage/write_engine/salvage/recover.rs::salvage_sstable 31
-tools/cassandra-parity/src/lint.rs::lint_scenario 60
+cqlite-cli/src/commands/export.rs::fn:export_data@cfg(feature="state_machine") 42
+cqlite-cli/src/commands/rebuild.rs::fn:execute_rebuild_command 44
+cqlite-cli/src/main.rs::fn:run_main 102
+cqlite-core/src/parser/enhanced_statistics_parser/serialization_header/regular_columns.rs::fn:parse_regular_columns 34
+cqlite-core/src/parser/enhanced_statistics_parser/serialization_header/schema.rs::fn:parse_serialization_header_schema 35
+cqlite-core/src/query/select_executor/execute.rs::impl:SelectExecutor/fn:execute_sstable_scan 33
+cqlite-core/src/query/select_executor/streaming.rs::impl:SelectExecutor/fn:execute_streaming_background 47
+cqlite-core/src/storage/sstable/reader/data_access/sequential.rs::impl:SSTableReader/fn:sequential_scan 46
+cqlite-core/src/storage/sstable/reader/mod.rs::impl:SSTableReader/fn:open_inner 48
+cqlite-core/src/storage/sstable/reader/parsing/block_entries.rs::impl:SSTableReader/fn:parse_block_entries_with_state_machine 35
+cqlite-core/src/storage/sstable/reader/parsing/row_decoder/block_emit_windowed.rs::impl:V5CompressedLegacyParser/fn:parse_block_emit_windowed 50
+cqlite-core/src/storage/sstable/reader/parsing/row_decoder/complex_column.rs::impl:V5CompressedLegacyParser/fn:parse_complex_column_impl 37
+cqlite-core/src/storage/sstable/reader/parsing/row_decoder/raw_type_value.rs::impl:V5CompressedLegacyParser/fn:parse_raw_type_value 34
+cqlite-core/src/storage/sstable/reader/parsing/row_decoder/row_data.rs::impl:V5CompressedLegacyParser/fn:parse_row_data_with_offset_impl 53
+cqlite-core/src/storage/sstable/writer/data_writer/rows.rs::impl:DataWriter/fn:merge_row_group 49
+cqlite-core/src/storage/write_engine/rebuild/components.rs::fn:rebuild_generation_capturing_stats 43
+cqlite-core/src/storage/write_engine/salvage/recover.rs::fn:salvage_sstable 31
+tools/cassandra-parity/src/lint.rs::fn:lint_scenario 60
