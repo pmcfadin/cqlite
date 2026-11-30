@@ -14,14 +14,12 @@
 
 #![cfg(all(feature = "state_machine", feature = "cli-helpers"))]
 
+use crate::datasets_root;
 use std::path::Path;
 
 use cqlite_core::config::ReadPathMode;
 use cqlite_core::ingestion::{ingest, IngestionConfig};
 use cqlite_core::{Config, Database};
-
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
 
 /// Every partition key literal of the generation's golden, in file order.
 fn golden_keys(dir: &Path) -> Vec<String> {

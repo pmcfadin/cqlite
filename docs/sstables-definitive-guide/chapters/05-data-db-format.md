@@ -169,7 +169,7 @@ CQLite implements the same key as `column_order_key(column) -> (is_complex, name
 sides: the header lists at
 `cqlite-core/src/storage/sstable/writer/stats_writer/serialization_header.rs:159` (static) and
 `:186` (regular), and the cell stream from the same key. Regression guard:
-`cqlite-core/tests/issue_2035_collection_roundtrip.rs` (issue #2035 — `map<text,int>` + `set<int>`
+`cqlite-core/tests/small_write_byte_parity/issue_2035_collection_roundtrip.rs` (issue #2035 — `map<text,int>` + `set<int>`
 plus a trailing simple column round-trip; the pre-fix writer sorted the header by name only, so the
 complex columns landed in the wrong positions).
 
@@ -447,7 +447,7 @@ cells — see [Empty Collections](#empty-collections) below.)
   `.../writer/data_writer/encoding.rs::cell_value_uses_length_prefix()` (`:461`, issue #1672), used by
   `write_cell_value_into()` (`:353`) which `cells.rs` calls for simple cells (`:63`, `:108`, `:200`,
   `:230`).
-- Tests: `cqlite-core/tests/issue_2035_collection_roundtrip.rs`,
+- Tests: `cqlite-core/tests/small_write_byte_parity/issue_2035_collection_roundtrip.rs`,
   `cqlite-core/tests/collection_sstable_integration_test.rs`
 
 **UDTs** (User-Defined Types) serialize fields in schema order with 4-byte BE length prefixes:

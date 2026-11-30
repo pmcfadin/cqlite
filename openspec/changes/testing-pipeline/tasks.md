@@ -27,7 +27,8 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
 - [ ] 2.1 Fold the 20 `issue_NNNN` families with three or more binaries. (Part 1: 8 of 20 families attempted, 7 folded, see
       `docs/development/testing-pipeline-consolidation.md`. Part 2: 10 families attempted, 8 folded, see
       `docs/development/testing-pipeline-consolidation-part2.md`. Not yet folded: #953 and #2684 (isolation), #3790 (mixed tiers).)
-- [ ] 2.2 Fold the 143 `issue_*` binaries with fewer than 3 tests into themed binaries.
+- [ ] 2.2 Fold the 143 `issue_*` binaries with fewer than 3 tests into themed binaries. (Part A: 39 of 122 core binaries
+      into six themed binaries, see `docs/development/testing-pipeline-consolidation-small-a.md`.)
 - [ ] 2.3 Compile `cqlite-cli` lib and bin once.
 - [ ] 2.4 `autotests = false` on root `cqlite`; decide each of its 13 never-run binaries.
 - [ ] 2.5 Fix, delete or move to L the 164 quarantined CLI tests.

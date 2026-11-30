@@ -7,9 +7,7 @@
 //! below the offset table (1 entry x 4 = 4 bytes) — and the 31-byte minimised fuzz input
 //! (the same edit, truncated). The control (the unedited file) must still open.
 
-#[path = "support/datasets_root.rs"]
-mod datasets_root;
-
+use crate::datasets_root;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
