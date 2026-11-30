@@ -25514,7 +25514,7 @@ run_scoped_tests() {
 aggregate_lite_components() {
   local -a LN=() LS=() LT=()
   local c rf st secs i
-  for c in file-size fmt clippy roborev-lints; do
+  for c in file-size fmt clippy complexity roborev-lints; do
     rf="$LOG_DIR/$c.result"
     # #3800 (roborev job 319 round 3): "absent" was read as "--only skipped it", which is only
     # ONE of its two causes -- the other is that the component RAN and its verdict never reached
@@ -25558,7 +25558,7 @@ run_lite() {
   echo
   echo "==================================================================="
   echo "  AGENT-GATE --lite  :  FAST ITERATION GATE — *NOT* THE GATE OF RECORD"
-  echo "  Runs: file-size + fmt + scoped workspace clippy + roborev-lints + blast-radius-scoped tests."
+  echo "  Runs: file-size + fmt + scoped workspace clippy + complexity ratchet + roborev-lints + blast-radius-scoped tests."
   echo "  It SKIPS core-tests, write/cli, bindings, parity, smoke, etc."
   echo "  Before merge you MUST run the full  scripts/agent-gate.sh  and it must"
   echo "  PASS — its ==== AGENT-GATE SUMMARY ==== block is the ONLY run that counts."
@@ -25568,6 +25568,9 @@ run_lite() {
   run_file_size
   run_component fmt cargo fmt --all --check
   run_component clippy run_clippy
+  # #4042: the cognitive-complexity ratchet runs right after clippy (it shares clippy's dependency
+  # artifacts) so a function pushed over the threshold fails the fix-round loop, not only the full gate.
+  dispatch_component complexity
   run_component roborev-lints run_roborev_lints_cmd
   run_scoped_tests
 
@@ -25588,7 +25591,7 @@ run_lite() {
   # defect (a HEAD move between finalize and emit certified an unverified sha).
   _tree_commit_meta
   SUMMARY_META+=("$TREE_COMMIT_LINE")
-  SUMMARY_META+=("lite-scope: file-size fmt clippy roborev-lints scoped-tests (full gate NOT run — run it once before merge)")
+  SUMMARY_META+=("lite-scope: file-size fmt clippy complexity roborev-lints scoped-tests (full gate NOT run — run it once before merge)")
   # #3544: the component-set verdict, ADVISORY in --lite (informative; it cannot fail the
   # run — --lite executes every fix round and must not require the network to function).
   [ -n "$COMPONENT_SET_LINE" ] && SUMMARY_META+=("$COMPONENT_SET_LINE")

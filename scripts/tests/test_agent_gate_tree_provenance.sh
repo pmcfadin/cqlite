@@ -370,7 +370,7 @@ case " $mc_full " in
                     esac ;;
   *) bad "J2: the full gate's component set is not COMPONENTS: '$mc_full'" ;;
 esac
-if [ "$mc_lite" = "file-size fmt clippy roborev-lints scoped-tests" ]; then
+if [ "$mc_lite" = "file-size fmt clippy complexity roborev-lints scoped-tests" ]; then
   ok "J2: --lite reports its OWN set, including scoped-tests ($mc_lite)"
 else
   bad "J2: --lite's set is '$mc_lite', expected the LITE_COMPONENTS list"
