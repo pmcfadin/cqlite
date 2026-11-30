@@ -599,7 +599,7 @@ tmutil thinlocalsnapshots / 40000000000 4   # thin to reclaim (field: 9.1Gi -> 7
 **nursery** lint and `Cargo.toml` allows the nursery group, so for years nothing read the line. The
 `complexity` component (after `clippy`, also in `--lite`) enforces it **without enabling the nursery
 group**: `scripts/ci/check-complexity.sh` runs its own `cargo clippy --message-format=json --lib --bins`
-over the same package/feature matrix as `run_clippy` with `-W warnings -W clippy::cognitive_complexity`
+over the same package/feature matrix as `run_clippy` (all five arms) with `-W warnings -W clippy::cognitive_complexity`
 after `--`, parses the diagnostics, and compares them with `scripts/ci/complexity-baseline.txt`.
 
 Why a separate pass and not a lint-table entry: with `RUSTFLAGS=-D warnings` any warn-level lint is an
@@ -626,12 +626,11 @@ per-function `#[allow]` hides the score the ratchet needs. The component therefo
   ordinal among that file's unscanned diagnostics; the guard prints a `NOTE` line for each so it is never
   silent. Several macro-generated functions sharing one span collapse into one key.
 - **Input integrity**: a JSON line that starts with `{` but does not parse (a truncated or corrupt stream) is
-  `REFUSED cause=json-malformed`, never dropped; every one of the four clippy passes must report at least one
+  `REFUSED cause=json-malformed`, never dropped; every one of the five clippy passes must report at least one
   workspace unit, or the run is REFUSED naming that stream.
-- **Matrix parity**: the passes mirror `run_clippy` arms 1, 2, 3 and 4; the feature lists, the `--exclude` list
+- **Matrix parity**: the five passes mirror `run_clippy` arms 1, 2, 3, 3b and 4; the feature lists, the `--exclude` list
   and the arm-4 package list are pinned against `run_clippy` by `test_check_complexity.sh` (E5, E6, E8, E9).
-  **Declared gap (arm 3b)**: `run_clippy`'s `cqlite-cli --no-default-features` read-only build is not measured
-  here; it only compiles the `cfg(not(write-support))` stub arms, which add no new functions of their own.
+  Arm 3b (`cqlite-cli` read-only build, `--no-default-features --features tui,cli-helpers`) is the fifth pass and is pinned too (E10).
 - **Regenerate** the baseline with `bash scripts/ci/check-complexity.sh --regenerate` (the only way to
   change it). A `SHRUNK`/`STALE` report is an invitation to commit the tighter baseline; never raise a
   score to make the gate pass.

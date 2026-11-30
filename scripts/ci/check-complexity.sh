@@ -75,8 +75,8 @@ REGEN_CMD="bash scripts/ci/check-complexity.sh --regenerate"
 # The lint flags, in ONE place. `-W warnings` must come first, then the named lint (measured).
 LINT_FLAGS=(-W warnings -W clippy::cognitive_complexity)
 
-# The package/feature matrix. KEEP IN SYNC with run_clippy in scripts/agent-gate.sh (arms 1,2,3,4;
-# arm 3b is the cfg(not(write-support)) stub build and adds no new functions to measure). The
+# The package/feature matrix. KEEP IN SYNC with run_clippy in scripts/agent-gate.sh (all five arms: 1, 2, 3,
+# 3b = cqlite-cli read-only build, 4). The
 # self-test test_check_complexity.sh case "matrix-drift" fails if these feature lists diverge.
 CORE_FEATURES="all-compression,arrow,bench-internals,benchmarks,cli-helpers,deflate,delta-scan,dhat-heap,docker-integration,enhanced-index-validation,experimental,extended-index-validation,fuzz,legacy-heuristics,lz4,parquet,pest,result-corruption-injection,scan-offload-probe,snappy,state_machine,test-infrastructure,tombstones,work-counters,write-support,zstd"
 CLI_FEATURES="benchmarks,cli-helpers,delta-export,experimental,integration-tests,state_machine,tui,write-support"
@@ -85,6 +85,7 @@ CLI_FEATURES="benchmarks,cli-helpers,delta-export,experimental,integration-tests
 EXCLUDES=(cqlite-core cqlite-cli cqlite-flight cqlite-py cqlite-node)
 ARM4_PACKAGES=(cqlite-flight cqlite-py cqlite-node)
 ARM4_FEATURES="cqlite-node/write-support"
+CLI_RO_FEATURES="tui,cli-helpers"
 
 MODE=check
 JSON_FILES=()
@@ -96,7 +97,7 @@ usage() {
 while [ $# -gt 0 ]; do
   case "$1" in
     --regenerate) MODE=regenerate ;;
-    --print-flags) printf '%s\n' "${LINT_FLAGS[*]}"; printf 'core-features=%s\ncli-features=%s\nexcludes=%s\narm4-packages=%s\narm4-features=%s\n' "$CORE_FEATURES" "$CLI_FEATURES" "${EXCLUDES[*]}" "${ARM4_PACKAGES[*]}" "$ARM4_FEATURES"; exit 0 ;;
+    --print-flags) printf '%s\n' "${LINT_FLAGS[*]}"; printf 'core-features=%s\ncli-features=%s\nexcludes=%s\narm4-packages=%s\narm4-features=%s\ncli-ro-features=%s\n' "$CORE_FEATURES" "$CLI_FEATURES" "${EXCLUDES[*]}" "${ARM4_PACKAGES[*]}" "$ARM4_FEATURES" "$CLI_RO_FEATURES"; exit 0 ;;
     --baseline) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --baseline needs a path" >&2; exit 2; }; BASELINE="$1" ;;
     --repo-root) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --repo-root needs a path" >&2; exit 2; }; REPO_ROOT="$1" ;;
     --clippy-toml) shift; [ $# -gt 0 ] || { echo "check-complexity.sh: --clippy-toml needs a path" >&2; exit 2; }; CLIPPY_TOML="$1" ;;
@@ -139,6 +140,8 @@ if [ "${#JSON_FILES[@]}" -eq 0 ]; then
   run_pass --workspace --all-features "${ex_args[@]}"
   run_pass -p cqlite-core --features "$CORE_FEATURES"
   run_pass -p cqlite-cli --features "$CLI_FEATURES"
+  # arm 3b (#4379 read-only build): cqlite-cli without write-support, linted by run_clippy too.
+  run_pass -p cqlite-cli --no-default-features --features "$CLI_RO_FEATURES"
   run_pass "${a4_args[@]}" --features "$ARM4_FEATURES"
 fi
 
@@ -225,7 +228,9 @@ for idx, path in enumerate(json_files, 1):
                 name = ident if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", ident) else "<closure>"
                 score = int(sm.group(1))
                 diag_count += 1
-                site = (fname, sp["line_start"])
+                # (file, line, column, name): two functions or closures on ONE line, including ones
+                # expanded from one macro invocation, are distinct sites.
+                site = (fname, sp["line_start"], sp.get("column_start", 0), name)
                 prev = by_site.get(site)
                 if prev is None or score > prev[1]:
                     by_site[site] = [name, score]
@@ -260,11 +265,15 @@ def fn_lines(fname, name):
 
 measured = {}
 unscanned_seen = {}
-for (fname, line) in sorted(by_site):
-    name, score = by_site[(fname, line)]
+line_rank = {}
+for site in sorted(by_site):
+    fname, line, col, name = site
+    score = by_site[site][1]
     placed = fn_lines(fname, name) if name != "<closure>" else []
-    if line in placed:
-        k = placed.index(line) + 1
+    rank = line_rank.get((fname, line, name), 0)
+    line_rank[(fname, line, name)] = rank + 1
+    if line in placed and rank < placed.count(line):
+        k = placed.index(line) + rank + 1
         key = "%s::%s" % (fname, name) + ("" if k == 1 else "#%d" % k)
     else:
         ub = "%s::<unscanned-%s>" % (fname, name.strip("<>"))

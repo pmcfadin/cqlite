@@ -53,10 +53,10 @@ specs = sys.argv[4:]
 # an UNDER-threshold definition: source only, no diagnostic). `macro:` names get no `fn` line.
 src, top = {}, {}
 for spec in specs:
-    f, line, name, score = spec.split(":")
+    f, line, name, score = (spec.split(":") + ["1"])[:4]
     lines = src.setdefault(f, {})
     top[f] = max(top.get(f, 0), int(line))
-    if not name.startswith("macro_"):
+    if not name.startswith("macro_") and name != "closure":
         lines[int(line)] = "pub fn %s(x: u32) -> u32 {" % name
 for f, lines in src.items():
     os.makedirs(os.path.dirname(os.path.join(root, f)) or root, exist_ok=True)
@@ -67,18 +67,24 @@ with open(out, "w") as fh:
         fh.write(json.dumps({"reason": "compiler-artifact", "package_id": "p%d" % i,
                              "target": {"kind": ["lib"], "name": "u%d" % i, "src_path": root + "/u%d/src/lib.rs" % i}}) + "\n")
     for spec in specs:
-        f, line, name, score = spec.split(":")
+        parts = spec.split(":")
+        f, line, name, score = parts[:4]
         if score == "0":
             continue
-        txt = "pub fn %s(x: u32) -> u32 {" % name
-        col = txt.index(name) + 1
+        if name == "closure":      # a closure: span starts at its column, text is not an identifier
+            col = int(parts[4])
+            txt = " " * (col - 1) + "|x| {x}" + " " * 40
+            name = "|x| {"
+        else:
+            txt = "pub fn %s(x: u32) -> u32 {" % name
+            col = txt.index(name) + 1
         thr = 30
         if score.startswith("T"):   # T<thr>/<score>: lint reporting a different threshold
             thr, score = [int(v) for v in score[1:].split("/")]
         fh.write(json.dumps({"reason": "compiler-message", "target": {"kind": ["lib"], "name": "u0", "src_path": root + "/" + f},
             "message": {"code": {"code": "clippy::cognitive_complexity"},
                         "message": "the function has a cognitive complexity of (%s/%d)" % (score, thr),
-                        "spans": [{"is_primary": True, "file_name": f, "line_start": int(line),
+                        "spans": [{"is_primary": True, "file_name": f, "line_start": int(line), "column_start": col,
                                    "text": [{"text": txt, "highlight_start": col, "highlight_end": col + len(name)}]}]}}) + "\n")
         # a different lint on the same function must be ignored
         fh.write(json.dumps({"reason": "compiler-message", "target": {"kind": ["lib"], "name": "u0", "src_path": root + "/" + f},
@@ -255,6 +261,22 @@ gen "$TMPROOT/j2.json" 1
 OUT=$(bash "$GUARD" --from-json "$J" "$TMPROOT/j2.json" --baseline "$B" --clippy-toml "$TOML" --repo-root "$ROOT" 2>&1); RC=$?
 expect "G6 control: two streams that each checked a unit PASS" 0 "across 2 clippy stream(s)"
 
+# ---- I. two over-threshold closures on ONE line stay distinct (dedupe key has the column) ------
+gen "$J" 1 a/x.rs:10:closure:40:13 a/x.rs:10:closure:35:40
+baseline "$B" 'a/x.rs::<unscanned-closure>=40' 'a/x.rs::<unscanned-closure>#2=35'
+run "$J" "$B"
+expect "I1 two closures on one line are TWO functions (not collapsed by a (file,line) key)" 0 "2 function(s) over 30 RECOGNISED, 0 new, 0 grown"
+gen "$J" 1 a/x.rs:10:closure:41:13 a/x.rs:10:closure:35:40
+run "$J" "$B"
+expect "I2 NEG-CONTROL: growth of the FIRST closure FAILs" 1 "GROWN a/x.rs::<unscanned-closure> 40 -> 41"
+gen "$J" 1 a/x.rs:10:closure:40:13 a/x.rs:10:closure:36:40
+run "$J" "$B"
+expect "I3 NEG-CONTROL: growth of the SECOND closure FAILs" 1 "GROWN a/x.rs::<unscanned-closure>#2 35 -> 36"
+baseline "$B" 'a/x.rs::<unscanned-closure>=40'
+gen "$J" 1 a/x.rs:10:closure:40:13 a/x.rs:10:closure:35:40
+run "$J" "$B"
+expect "I4 NEG-CONTROL: a second closure on the line that is not baselined is NEW" 1 "NEW a/x.rs::<unscanned-closure>#2"
+
 # ---- H. real-mode failures -------------------------------------------------------------------
 mkdir -p "$TMPROOT/stub"; printf '#!/bin/sh\nexit 101\n' >"$TMPROOT/stub/cargo"; chmod +x "$TMPROOT/stub/cargo"
 OUT=$(PATH="$TMPROOT/stub:$PATH" bash "$GUARD" --baseline "$B" --clippy-toml "$TOML" --repo-root "$ROOT" 2>&1); RC=$?
@@ -268,7 +290,8 @@ guard_ex=$(bash "$GUARD" --print-flags | sed -n 's/^excludes=//p')
 a4p=$(bash "$GUARD" --print-flags | sed -n 's/^arm4-packages=//p'); a4f=$(bash "$GUARD" --print-flags | sed -n 's/^arm4-features=//p')
 a4s=""; for p in $a4p; do a4s="$a4s-p $p "; done; a4s="$a4s--features $a4f"
 grep -qF -- "$a4s" <<<"$rc_body" && ok "E9 matrix-drift: arm-4 packages and features equal run_clippy's ($a4s)" || bad "E9 matrix-drift: arm 4 '$a4s' not found in run_clippy"
-grep -q 'arm 3b' "$REPO_ROOT/docs/development/gate-ops.md" && ok "E10 the arm-3b (cli without write-support) gap is stated in gate-ops.md" || bad "E10 arm-3b gap not documented"
+ro=$(bash "$GUARD" --print-flags | sed -n 's/^cli-ro-features=//p')
+grep -qF -- "-p cqlite-cli --all-targets" <<<"$rc_body" && grep -qF -- "--no-default-features --features \"$ro\"" <<<"$rc_body" && ok "E10 matrix-drift: arm 3b (cqlite-cli read-only build, --no-default-features --features $ro) equals run_clippy's" || bad "E10 matrix-drift: arm 3b '$ro' not found in run_clippy"
 
 # ---- L. LIVE: real clippy over a throwaway crate (AC1) ---------------------------------------
 if command -v cargo >/dev/null 2>&1; then

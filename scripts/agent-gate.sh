@@ -10679,7 +10679,7 @@ _fm_component_class() {
     # anybody could have observed here even in the gate's own shell.
     dep-duplicates)  printf 'indirect:check-dep-duplicates.sh (cargo tree -d --workspace --target all; a metadata probe, compiles nothing)' ;;
     node-bindings)   printf 'indirect:npm run build (napi)' ;;
-    # complexity (#4042): four `cargo clippy --lib --bins` passes run inside
+    # complexity (#4042): five `cargo clippy --lib --bins` passes run inside
     # scripts/ci/check-complexity.sh, a CHILD PROCESS the unexported interceptors cannot see, so
     # class `cargo` would render UNDECLARED. There is ONE nameable driver and reach is recorded
     # from an EXPLICIT signal (the guard prints `complexity: probe cargo clippy ... INVOKED (rc N)`
@@ -22097,7 +22097,7 @@ run_dep_duplicates() {
 # build on the grandfathered functions), and compares the over-threshold functions with
 # scripts/ci/complexity-baseline.txt. FAILs on a NEW function or a GROWN score.
 #
-# PASS REQUIRES AN AFFIRMATIVE MEASUREMENT, not a zero exit: all four `probe ... INVOKED
+# PASS REQUIRES AN AFFIRMATIVE MEASUREMENT, not a zero exit: all five `probe ... INVOKED
 # (rc 0)` lines (cargo really ran each pass), a MEASURED line stating a NONZERO number of
 # checked workspace units, the census line, and `verdict NO-INCREASE`, whose numbers must
 # cohere (new == 0, grown == 0). A guard that exits 0 having printed less is an early return
@@ -22158,7 +22158,7 @@ run_complexity() {
     nover="$(sed -nE 's/^complexity: ([0-9]+) function\(s\) over [0-9]+ RECOGNISED, [0-9]+ new, [0-9]+ grown, [0-9]+ shrunk, [0-9]+ stale$/\1/p' <<<"$census")"
     nnew="$(sed -nE 's/.* RECOGNISED, ([0-9]+) new, .*/\1/p' <<<"$census")"
     ngrown="$(sed -nE 's/.* new, ([0-9]+) grown, .*/\1/p' <<<"$census")"
-    if [ "$probes" -ge 4 ] && [ -n "$units" ] && [ "$units" -gt 0 ] && [ -n "$nover" ] \
+    if [ "$probes" -ge 5 ] && [ -n "$units" ] && [ "$units" -gt 0 ] && [ -n "$nover" ] \
        && [ "$verdict" = NO-INCREASE ] && [ "$nnew" = 0 ] && [ "$ngrown" = 0 ]; then
       status=PASS
       echo "$measured"
@@ -22166,7 +22166,7 @@ run_complexity() {
     else
       status=FAIL
       echo "--- [$name] FAILED: the guard exited 0 but printed NO coherent affirmative measurement"
-      echo "    (need >=4 'probe ... INVOKED (rc 0)' lines, a MEASURED line with >0 workspace units, a census"
+      echo "    (need >=5 'probe ... INVOKED (rc 0)' lines, a MEASURED line with >0 workspace units, a census"
       echo "    line with 0 new / 0 grown, and 'verdict NO-INCREASE'; saw probes=$probes units='${units}' verdict='${verdict}')."
       echo "    An exit 0 with less is an early return inside $guard, a defect in the guard."
       echo "--- last 40 lines of $log ---"; tail -40 "$log"; echo "--- end of $name output ---"
