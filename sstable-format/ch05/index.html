@@ -299,7 +299,7 @@ simple cells do not) — desynchronizing the rest of the row.</p>
 sides: the header lists at
 <code dir="auto">cqlite-core/src/storage/sstable/writer/stats_writer/serialization_header.rs:159</code> (static) and
 <code dir="auto">:186</code> (regular), and the cell stream from the same key. Regression guard:
-<code dir="auto">cqlite-core/tests/issue_2035_collection_roundtrip.rs</code> (issue #2035 — <code dir="auto">map&#x3C;text,int></code> + <code dir="auto">set&#x3C;int></code>
+<code dir="auto">cqlite-core/tests/small_write_byte_parity/issue_2035_collection_roundtrip.rs</code> (issue #2035 — <code dir="auto">map&#x3C;text,int></code> + <code dir="auto">set&#x3C;int></code>
 plus a trailing simple column round-trip; the pre-fix writer sorted the header by name only, so the
 complex columns landed in the wrong positions).</p>
 <div class="sl-heading-wrapper level-h4"><h4 id="frozen-collection-serialization">Frozen Collection Serialization</h4><a class="sl-anchor-link" href="#frozen-collection-serialization"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentcolor" d="m12.11 15.39-3.88 3.88a2.52 2.52 0 0 1-3.5 0 2.47 2.47 0 0 1 0-3.5l3.88-3.88a1 1 0 0 0-1.42-1.42l-3.88 3.89a4.48 4.48 0 0 0 6.33 6.33l3.89-3.88a1 1 0 1 0-1.42-1.42Zm8.58-12.08a4.49 4.49 0 0 0-6.33 0l-3.89 3.88a1 1 0 0 0 1.42 1.42l3.88-3.88a2.52 2.52 0 0 1 3.5 0 2.47 2.47 0 0 1 0 3.5l-3.88 3.88a1 1 0 1 0 1.42 1.42l3.88-3.89a4.49 4.49 0 0 0 0-6.33ZM8.83 15.17a1 1 0 0 0 1.1.22 1 1 0 0 0 .32-.22l4.92-4.92a1 1 0 0 0-1.42-1.42l-4.92 4.92a1 1 0 0 0 0 1.42Z"></path></svg></span><span class="sr-only">Section titled “Frozen Collection Serialization”</span></a></div>
@@ -518,7 +518,7 @@ accounting. See Appendix F.</li>
 <code dir="auto">.../writer/data_writer/encoding.rs::cell_value_uses_length_prefix()</code> (<code dir="auto">:461</code>, issue #1672), used by
 <code dir="auto">write_cell_value_into()</code> (<code dir="auto">:353</code>) which <code dir="auto">cells.rs</code> calls for simple cells (<code dir="auto">:63</code>, <code dir="auto">:108</code>, <code dir="auto">:200</code>,
 <code dir="auto">:230</code>).</li>
-<li>Tests: <code dir="auto">cqlite-core/tests/issue_2035_collection_roundtrip.rs</code>,
+<li>Tests: <code dir="auto">cqlite-core/tests/small_write_byte_parity/issue_2035_collection_roundtrip.rs</code>,
 <code dir="auto">cqlite-core/tests/collection_sstable_integration_test.rs</code></li>
 </ul>
 <p><strong>UDTs</strong> (User-Defined Types) serialize fields in schema order with 4-byte BE length prefixes:</p>
