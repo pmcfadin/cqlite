@@ -1926,7 +1926,7 @@ o22b=$(
   _pool_selected() { [ -z "$ONLY" ] && return 0; case " ${ONLY//,/ } " in *" $1 "*) return 0 ;; esac; return 1; }
   printf 'PASS 3\n' > "$d/file-size.result"
   printf 'PASS 9\n' > "$d/fmt.result"
-  # clippy + roborev-lints ran but their verdicts never reached the disk.
+  # clippy + complexity + roborev-lints ran but their verdicts never reached the disk.
   ONLY=""; OVERALL=PASS; NAMES=(); STATUSES=(); TIMES=(); DISK_UNREAD_VERDICTS=()
   aggregate_lite_components
   printf 'PLAIN %s rows=%s recorded=%s\n' "$OVERALL" "${#NAMES[@]}" "${#DISK_UNREAD_VERDICTS[@]}"
@@ -1936,10 +1936,10 @@ o22b=$(
   aggregate_lite_components
   printf 'ONLY %s rows=%s recorded=%s\n' "$OVERALL" "${#NAMES[@]}" "${#DISK_UNREAD_VERDICTS[@]}"
 )
-exp22b='PLAIN FAIL rows=4 recorded=2
+exp22b='PLAIN FAIL rows=5 recorded=3
 ONLY PASS rows=2 recorded=0'
 if [ "$o22b" = "$exp22b" ]; then
-  ok "22b-lite-absent: with no --only, a SELECTED component whose verdict never reached the disk FAILS the lite run and is recorded as an unread verdict (4 rows, not 2); with --only naming the other two, the IDENTICAL absences are legitimate skips and the run still passes"
+  ok "22b-lite-absent: with no --only, a SELECTED component whose verdict never reached the disk FAILS the lite run and is recorded as an unread verdict (5 rows, not 2); with --only naming the other components, the IDENTICAL absences are legitimate skips and the run still passes"
 else
   bad "22b-lite-absent: absence is not being discriminated by SELECTION.
 --- got ---
@@ -1953,7 +1953,7 @@ o22bm=$(
   # The pre-fix reading: absent => skip, unconditionally.
   aggregate_lite_components() {
     local -a LN=() LS=() LT=(); local c rf st secs
-    for c in file-size fmt clippy roborev-lints; do
+    for c in file-size fmt clippy complexity roborev-lints; do
       rf="$LOG_DIR/$c.result"; [ -f "$rf" ] || continue
       _disk_verdict_read_aggregate "$c" "$rf" || OVERALL=FAIL
       st="$DISK_VERDICT_ST"; secs="$DISK_VERDICT_SECS"
