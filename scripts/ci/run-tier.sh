@@ -51,7 +51,7 @@ fi
 # nothing to build, so the pre-build step is skipped.
 from_archive=""
 for a in "$@"; do
-  case "$a" in --archive-file|--archive-file=*) from_archive=1 ;; esac
+  case "$a" in --) break ;; --archive-file|--archive-file=*) from_archive=1 ;; esac  # options end at `--`
 done
 if [ -z "$from_archive" ] && ! cargo nextest run --no-run --profile small "$@"; then
   echo "run-tier: the build failed (outside the namespace); nothing was run" >&2
