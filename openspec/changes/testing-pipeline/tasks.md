@@ -50,7 +50,11 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
 
 ## 4. M check (surface: `.github/workflows/medium.yml`)
 
-- [ ] 4.1 Cached build to nextest archives per feature set; S and M shards from the archive. (Prototype: `medium.yml`, default set only, non-required; other feature sets and timings next.)
+- [ ] 4.1 Cached build to nextest archives per feature set; S and M shards from the archive. (Prototype: `medium.yml`, default set only, non-required, PR trigger scoped to the
+      pipeline's files until green. First timings, ubuntu-24.04, 2026-12-04: S 6,814 tests in 34 s, M 3,336 in
+      81 s; the default-set archive was 6.9 GiB with line tables and 2.1 GiB without debug info, and moving it
+      dominates: end to end 28.5 min, then 17.8 min (build 12, S 4.6, M 5.8; artifact download 2.6–3.4 min per
+      tier job). Not yet within the 10 min M budget. Other feature sets next.)
 - [ ] 4.2 Python and Node lanes in parallel, ≤ 7 min each.
 - [ ] 4.3 Cassandra-reads-output harness (D6): pinned 5.0.8 image, one invocation per run, committed
       expected rows; first wired for the existing flush/compaction writer and `rebuild`/`salvage`
