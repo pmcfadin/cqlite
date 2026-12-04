@@ -77,7 +77,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$(dirname "$ARCHIVE_FILE")"
-          cargo nextest archive --workspace --archive-file "$ARCHIVE_FILE"
+          # cqlite-py is a PyO3 extension-module cdylib: its test binary cannot link libpython under cargo
+          # (undefined PyExc_* symbols), the same reason agent-gate.sh never runs `cargo test -p cqlite-py`.
+          # Its tests run through maturin + pytest (the python lane, a later PR).
+          cargo nextest archive --workspace --exclude cqlite-py --archive-file "$ARCHIVE_FILE"
           ls -l "$ARCHIVE_FILE"
 
       - name: Upload archive
