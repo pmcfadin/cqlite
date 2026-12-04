@@ -18,7 +18,7 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
       `unshare -n` where available.
 - [x] 1.5 Determinism: `proptest_cfg.rs` uses committed seeds outside `large` or `campaign`; seed and
       case-count overrides are refused in M.
-- [ ] 1.6 Cassandra pin check: every image reference is the 5.0.8 digest. (Moved to the 5.0.8 PR, task 4.5:
+- [x] 1.6 Cassandra pin check: every image reference is the 5.0.8 digest. (Moved to the 5.0.8 PR, task 4.5:
       today's CI uses 5.0.2, so the check would fail main until that switch lands.)
 - [x] 1.7 `.config/nextest.toml` profiles `small`, `medium` and `large`.
 
@@ -37,7 +37,9 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
       `large_find_corpus`; the flight lib tests need `cfg(test)` `testutil` and the registry has no lib-module prefix, so
       they stay in the S lib: registry gap, phase 2.7. See `docs/development/testing-pipeline-consolidation-large.md`.)
 - [ ] 2.7 Move fixture-reading core lib tests to M.
-- [ ] 2.8 Collapse the core-lib reruns to one run per declared feature set (Q63: about 6 sets).
+- [x] 2.8 Closed as measured, not done (Q69). Was: collapse the core-lib reruns to one run per declared feature set
+      (Q63: about 6 sets). Measured: the safe merges save about 1.3% of gate CPU, so the gate is unchanged;
+      13 of the 15 effective sets remain. See `docs/development/testing-pipeline-feature-sets.md`.
 
 ## 3. Budgets (surface: the `test-budget:` summary line)
 
@@ -54,7 +56,7 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
       expected rows; first wired for the existing flush/compaction writer and `rebuild`/`salvage`
       outputs (#4496 AC3/AC4).
 - [ ] 4.4 The #4496 A relation module in `tests/support/`, with its first callers (#4496 AC1/AC2).
-- [ ] 4.5 Move CI's Cassandra from 5.0.2 to the pinned 5.0.8 (Q65: first PR of phase 4).
+- [x] 4.5 Move CI's Cassandra from 5.0.2 to the pinned 5.0.8 (Q65: first PR of phase 4).
 - [ ] 4.6 `agent-gate.sh --reproduce-m` runs the same lanes locally.
 - [ ] 4.7 Fold or move the duplicate non-required workflows.
 

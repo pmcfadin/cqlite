@@ -22,7 +22,8 @@ The census measured where the testing cost goes:
    the tests and cost 69% of build time. 143 of them hold fewer than 3 tests each.
 3. **Each test runs about twice.** The full gate makes 22,023 Rust test executions for 10,647 distinct
    tests. Most of the repeats are the 4,417-test core lib, rerun under four feature sets. The core lib is
-   compiled under 17 feature sets.
+   compiled under 17 feature sets (Q69 measured 15 effective cqlite-core sets, 13 after the safe merges; see
+   `docs/development/testing-pipeline-feature-sets.md`).
 4. **CI repeats the local gate.** Every PR pays for the local full gate (about 24 min) and then for CI
    (the `required` check: median 58 min). Three of CI's five required tiers run
    `agent-gate.sh --only <components>`, which re-executes the local gate's own components.
