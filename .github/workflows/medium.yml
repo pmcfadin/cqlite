@@ -1,0 +1,259 @@
+# Runner pinned to ubuntu-24.04: ubuntu-latest moved to 26.04 and broke duckdb + Python 3.9 (#4473).
+name: Medium check (prototype)
+
+# PROTOTYPE of the M check (issue #4259, OpenSpec change testing-pipeline, task 4.1, design D5).
+# NOT REQUIRED: it is registered under `exempt:` in .github/ci-gating-tiers.yml and no branch-protection
+# context points at it. One cached build produces a nextest archive; the S and M tiers then run from that
+# archive through scripts/ci/run-tier.sh.
+#
+# Scope of this prototype: the workspace DEFAULT feature set only. The other declared feature sets
+# (test-data/test-tiers.yml feature_sets), the python/node lanes, the Cassandra-reads-output job (D6) and
+# the static job come in follow-up PRs.
+#
+# Budgets (D4) are ADVISORY here: each job writes its wall time against the budget to the step summary and
+# never fails on it. Budget enforcement is phase 3.
+
+on:
+  pull_request:
+    # Prototype scope: runs only when the pipeline's own files change, until the M tier is green on main
+    # (first runs found stale quarantined CLI tests registered as runnable, and a 4-core timing failure).
+    # Running on every PR would cost ~40 runner-minutes for a red, non-required check. Widen to every PR
+    # when it is green; workflow_dispatch runs it on demand meanwhile.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.github/workflows/medium.yml'
+      - '.config/nextest.toml'
+      - 'test-data/test-tiers.yml'
+      - 'scripts/ci/run-tier.sh'
+      - 'scripts/ci/check_test_tiers.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: medium-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  DATASET_TAG: datasets-v4
+  DATASET_ASSET: cassandra5-small-full-v4.0.tar.gz
+  DATASET_SHA256: 820a8031cfbd8badb690b22f5966123def6e2e84dada64131f63355deaffe714
+  ARCHIVE_NAME: medium-default-archive
+  ARCHIVE_FILE: target/nextest/medium-default.tar.zst
+
+jobs:
+  build:
+    name: Build nextest archive (default feature set)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      build_wall: ${{ steps.build_wall.outputs.secs }}
+    steps:
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Free disk space (issue #722)
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust-ci
+        with:
+          cache-key: medium
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.10
+
+      - name: Enable sccache
+        run: |
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
+
+      - name: Archive the workspace tests (default features)
+        # No debug info in the CI archive: with line tables the default-set archive was 6.9 GiB, and moving it
+        # (upload ~3 min, download 1-9 min, extract ~3 min per tier job) cost far more than running the tests
+        # (S 34 s, M 81 s). Backtraces keep function names, without file:line.
+        env:
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$ARCHIVE_FILE")"
+          # cqlite-py is a PyO3 extension-module cdylib: its test binary cannot link libpython under cargo
+          # (undefined PyExc_* symbols), the same reason agent-gate.sh never runs `cargo test -p cqlite-py`.
+          # Its tests run through maturin + pytest (the python lane, a later PR).
+          cargo nextest archive --workspace --exclude cqlite-py --archive-file "$ARCHIVE_FILE"
+          ls -l "$ARCHIVE_FILE"
+          echo "### archive: $(du -m "$ARCHIVE_FILE" | cut -f1) MiB" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ env.ARCHIVE_NAME }}
+          path: ${{ env.ARCHIVE_FILE }}
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Show sccache stats
+        if: always()
+        run: ${SCCACHE_PATH:-sccache} --show-stats
+
+      - name: Record wall time (advisory)
+        id: build_wall
+        if: always()
+        run: |
+          wall=$(( $(date +%s) - JOB_START ))
+          echo "secs=$wall" >> "$GITHUB_OUTPUT"
+          echo "### build: wall ${wall}s (no D4 budget of its own; counts toward the M total of 600 s, advisory)" >> "$GITHUB_STEP_SUMMARY"
+
+  small:
+    name: S tier (from archive)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust-ci
+        with:
+          cache-key: medium
+          cache-targets: 'false'
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+
+      - name: Download archive
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ env.ARCHIVE_NAME }}
+          path: target/nextest
+
+      # --extract-to . puts target/ back at the build job's absolute path: tests that spawn a binary through
+      # env!("CARGO_BIN_EXE_...") have that path fixed at compile time, and the default temp-dir extraction
+      # leaves it dangling (first run: cassandra-parity corpus_audit_cli_tests, ENOENT).
+      - name: Run the S tier
+        run: |
+          start=$(date +%s)
+          rc=0
+          bash scripts/ci/run-tier.sh small --archive-file "$ARCHIVE_FILE" --workspace-remap . \
+            --extract-to . --extract-overwrite --no-fail-fast || rc=$?
+          echo "RUN_SECS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+          exit "$rc"
+
+      - name: Upload JUnit
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: junit-small
+          path: target/nextest/small/junit.xml
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Record wall time against the D4 budget (advisory)
+        if: always()
+        run: |
+          wall=$(( $(date +%s) - JOB_START ))
+          echo "### small: run ${RUN_SECS:-n/a}s against the S run budget of 60 s; job wall ${wall}s (advisory, never fails)" >> "$GITHUB_STEP_SUMMARY"
+
+  medium:
+    name: M tier (from archive)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust-ci
+        with:
+          cache-key: medium
+          cache-targets: 'false'
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+
+      - name: Restore dataset cache
+        uses: actions/cache@v5
+        with:
+          path: test-data/datasets
+          key: datasets-fmt2-${{ env.DATASET_TAG }}-${{ env.DATASET_SHA256 }}
+
+      - name: Fetch and reconcile datasets
+        run: bash ./test-data/scripts/fetch-datasets.sh
+
+      - name: Re-assert committed dataset fixtures over the cache/bundle (#4356)
+        run: git restore --source=HEAD -- test-data/datasets
+
+      - name: Sanity check dataset
+        run: |
+          set -euo pipefail
+          test -f test-data/datasets/metadata.yml
+          bash test-data/scripts/check-dataset-manifest.sh test-data/datasets
+
+      - name: Download archive
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ env.ARCHIVE_NAME }}
+          path: target/nextest
+
+      - name: Run the M tier
+        env:
+          CQLITE_DATASETS_ROOT: ${{ github.workspace }}/test-data/datasets
+          CQLITE_PARITY_REQUIRE_DATASETS: "1"
+          RUST_BACKTRACE: full
+        run: |
+          start=$(date +%s)
+          rc=0
+          bash scripts/ci/run-tier.sh medium --archive-file "$ARCHIVE_FILE" --workspace-remap . \
+            --extract-to . --extract-overwrite --no-fail-fast || rc=$?
+          echo "RUN_SECS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+          exit "$rc"
+
+      - name: Upload JUnit
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: junit-medium
+          path: target/nextest/medium/junit.xml
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Record wall time against the D4 budget (advisory)
+        if: always()
+        env:
+          BUILD_WALL: ${{ needs.build.outputs.build_wall }}
+        run: |
+          wall=$(( $(date +%s) - JOB_START ))
+          build_wall="${BUILD_WALL:-}"
+          if [ -n "$build_wall" ]; then
+            total=$(( build_wall + wall ))
+            verdict=$([ "$total" -le 600 ] && echo within || echo OVER)
+            echo "### medium: run ${RUN_SECS:-n/a}s; M total = build ${build_wall}s + medium ${wall}s = ${total}s, ${verdict} the 600 s budget (advisory, never fails)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### medium: run ${RUN_SECS:-n/a}s; job wall ${wall}s; build wall unknown, so the M total (build + medium, 600 s budget) is not computed (advisory)" >> "$GITHUB_STEP_SUMMARY"
+          fi

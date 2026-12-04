@@ -7,7 +7,7 @@
 # test-data/test-tiers.yml by scripts/ci/check_test_tiers.py).
 #   small : also UNSETS CQLITE_DATASETS_ROOT (an S test reads no committed fixture) and, on Linux, runs in a
 #           network namespace with no interfaces (`unshare -n`, else `unshare -rn`) so any socket use fails.
-#           Builds (`nextest run --no-run`) OUTSIDE the namespace, then executes INSIDE it with CARGO_NET_OFFLINE=true.
+#           Builds (`nextest run --no-run`, skipped with --archive-file) OUTSIDE the namespace, then executes INSIDE it with CARGO_NET_OFFLINE=true.
 #           Prints `isolation: netns` or `isolation: none (<reason>)`; it never silently skips the question.
 #           `-rn` (only when plain `-n` is not permitted) makes the tests run as uid 0 inside a user namespace.
 #   medium/large : no namespace (M uses loopback); prints `isolation: none (<tier> tier needs the network)`.
@@ -47,8 +47,13 @@ if [ -z "$ns" ]; then
   exec "${cmd[@]}"
 fi
 # BUILD OUTSIDE the namespace (cargo may need the network for the registry, and compiling is not under test);
-# only the test EXECUTION runs inside it, offline.
-if ! cargo nextest run --no-run --profile small "$@"; then
+# only the test EXECUTION runs inside it, offline. With --archive-file (a prebuilt nextest archive) there is
+# nothing to build, so the pre-build step is skipped.
+from_archive=""
+for a in "$@"; do
+  case "$a" in --) break ;; --archive-file|--archive-file=*) from_archive=1 ;; esac  # options end at `--`
+done
+if [ -z "$from_archive" ] && ! cargo nextest run --no-run --profile small "$@"; then
   echo "run-tier: the build failed (outside the namespace); nothing was run" >&2
   exit 1
 fi

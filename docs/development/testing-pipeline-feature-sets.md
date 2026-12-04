@@ -87,3 +87,7 @@ are outside this list.
 | core `--all-features` check | 292 |
 
 The bindings' optimized `release-unwind` builds, about 800 CPU-s together, are the next lever to measure.
+
+## Bindings build profile (Q70, record only)
+
+Measured 2026-12-04 on a core-touching rebuild under sccache: each binding's shipped `release-unwind` build (fat LTO, one codegen unit) takes about 130 s wall and 128 CPU-s, most of it the serial LTO link. Building the gate's bindings with the `dev` profile would save about 160 CPU-s and 3.5 min of component wall per gate, with identical test results (jest 602 passed, pytest 855 passed); pytest runs about 20 s slower. An opt3 profile without LTO saves the wall time but uses more CPU. The owner kept the shipped profile in the gate so the LTO build stays checked before merge.

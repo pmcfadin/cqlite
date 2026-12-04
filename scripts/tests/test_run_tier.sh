@@ -69,5 +69,12 @@ run PATH="$P" "$RUN"
 [ "$RC" -eq 2 ] && ok "S10 no tier is a usage error (exit 2)" || bad "S10 rc=$RC"
 run PATH="$P" RUN_TIER_UNAME=Darwin "$RUN" small
 [ "$RC" -eq 0 ] && grep -q '^isolation: none (not linux)$' <<<"$OUT" && ! grep -q FAKE-UNSHARE <<<"$OUT" && grep -q 'CARGO-ARGS: nextest run --profile small' <<<"$OUT" && ok "S11 non-Linux uname prints 'isolation: none (not linux)' and runs without a namespace" || bad "S11 rc=$RC: $OUT"
+# S12: --archive-file (both spellings) skips the --no-run pre-build and still runs inside the namespace
+run PATH="$P" "$RUN" small --archive-file /x/a.tar.zst --workspace-remap .
+[ "$RC" -eq 0 ] && ! grep -q -- '--no-run' <<<"$OUT" && grep -q 'FAKE-UNSHARE: -n' <<<"$OUT" && grep -q 'CARGO-ARGS: nextest run --profile small --archive-file /x/a.tar.zst --workspace-remap \.' <<<"$OUT" && [ "$(grep -c '^CARGO-ARGS:' <<<"$OUT")" -eq 1 ] && ok "S12 --archive-file skips the pre-build, one cargo run inside the namespace" || bad "S12 rc=$RC: $OUT"
+run PATH="$P" "$RUN" small --archive-file=/x/a.tar.zst
+[ "$RC" -eq 0 ] && ! grep -q -- '--no-run' <<<"$OUT" && ok "S12b --archive-file=PATH form also skips the pre-build" || bad "S12b rc=$RC: $OUT"
+run PATH="$P" "$RUN" small -- --archive-file
+[ "$RC" -eq 0 ] && grep -q -- '--no-run' <<<"$OUT" && ok "S12c --archive-file after -- is a test argument: the pre-build still runs" || bad "S12c rc=$RC: $OUT"
 echo "run-tier self-test: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]
