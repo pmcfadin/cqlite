@@ -17,7 +17,8 @@ The measurement ran on 2026-12-04 against main at 15f4dc8a, with test `opt-level
 
 Cargo adds a package's default features to `--features` unless `--no-default-features` is passed. So
 `--features write-support` and `--features "state_machine cli-helpers"` are just "default" and "default plus
-cli-helpers", and the gate's invocations reduce to **14 distinct effective cqlite-core sets**.
+cli-helpers", and the gate's invocations reduce to **15 distinct effective cqlite-core sets**. A first count said 14,
+because the analyzer read a space-separated `--features` list as one feature.
 
 ## Marginal cold build cost per set (CPU-s, after core-tests' set)
 
@@ -42,7 +43,7 @@ A set can join core-tests' set only if switching its feature on changes nothing 
 |---------|------------|----------|
 | `cli-helpers` | yes | adds a TOC-walk counter only |
 | `arrow`, `parquet`, `vortex`, `delta-scan` | yes | purely additive: no `not(feature = ...)` sites |
-| `result-corruption-injection` | yes | inert unless a test arms its `ARMS` registry |
+| `result-corruption-injection` | yes | inert unless a test arms its `ARMS` registry: with no arm, `corrupt_with` returns `false` (`query/result_corruption.rs:104-115`) |
 | `scan-offload-probe` | **no** | `set_test_limit` installs a process-wide low-cap admission semaphore and zeroes the global in-flight counters. `issue_1594_fanout_deadlock_test` calls it from the lib, so in `write-tests`' in-process `cargo test --lib` it would throttle and perturb about 4,700 concurrent lib tests |
 | plain default | **no** | `write-tests --lib` is the only cqlite-core lib run in the exact shipping configuration, the probes-off posture that #2647 keeps on purpose (`gate-ops.md`, "Guard-cluster compile/link/exec profile") |
 | `tombstones` | **no** | 196 `not(feature = "tombstones")` sites; changes read semantics |
@@ -50,7 +51,27 @@ A set can join core-tests' set only if switching its feature on changes nothing 
 | `legacy-heuristics` | **no** | 20 `not()` sites |
 
 What can merge is `arrow`, `result-corruption-injection` and the default-config integration targets: about 100 CPU-s,
-or 1.3%. Q63's "about 6 sets" would have needed the unsafe merges. The floor without them is about 9.
+or 1.3%. Q63's "about 6 sets" would have needed the unsafe merges. With only the safe ones, 13 of today's 15 effective sets
+remain:
+
+| # | effective cqlite-core set | runs in |
+|---|---------------------------|---------|
+| 1 | default + `cli-helpers` (would absorb `arrow` and `result-corruption-injection`) | core-tests and most guards |
+| 2 | default (shipping configuration) | `write-tests --lib`, compaction-byte-parity, kit-dashboard-drift |
+| 3 | default + `cli-helpers,scan-offload-probe` | scan-offload-guard |
+| 4 | default + `cli-helpers,tombstones` | tombstones-scan |
+| 5 | default + `cli-helpers,work-counters` | work-counters-guard |
+| 6 | default + `legacy-heuristics` | legacy-heuristics |
+| 7 | default + `parquet,vortex` | vortex-parquet-differential |
+| 8 | default + `arrow,cli-helpers,dhat-heap` | memory-budget (L tier) |
+| 9 | no-default + `all-compression` | minimal-build |
+| 10 | no-default + `write-support` | minimal-build |
+| 11 | no-default + `all-compression,parquet` | feature-iso-parquet |
+| 12 | no-default + `all-compression,vortex` | feature-iso-vortex |
+| 13 | no-default + `all-compression,write-support,delta-scan` | feature-iso-delta-scan |
+
+Rows 9 to 13 are deliberate no-default-features checks (#1699, #3725). Only `--all-features` check/clippy runs
+are outside this list.
 
 ## Where the cost is instead (CPU-s in the cold gate)
 

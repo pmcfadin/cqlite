@@ -155,8 +155,8 @@ counter burn are #4257's own OpenSpec change.
    **Q69 note (2026-12-04):** measured, and not done. The merges that are safe (`arrow`,
    `result-corruption-injection`, the default-config integration targets) save about 1.3% of gate cargo CPU.
    `scan-offload-probe` (a process-wide test semaphore override), the plain default (the only shipping-config
-   lib run, #2647), `tombstones`, `work-counters` and `legacy-heuristics` cannot merge, so the floor is
-   about 9 sets, not 6. Record: `docs/development/testing-pipeline-feature-sets.md`.
+   lib run, #2647), `tombstones`, `work-counters` and `legacy-heuristics` cannot merge, so 13 of today's 15
+   effective cqlite-core sets remain, not 6. Record: `docs/development/testing-pipeline-feature-sets.md`.
 3. **Q64 — campaign observability = a published Artifact page** with live data (task 7.4). A Wintermute
    Grafana is not used: claude-dev is not in its agents list.
 4. **Q65 — CI moves from Cassandra 5.0.2 to the pinned 5.0.8 at the start of 0.20**, as the first PR of

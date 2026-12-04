@@ -37,9 +37,9 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
       `large_find_corpus`; the flight lib tests need `cfg(test)` `testutil` and the registry has no lib-module prefix, so
       they stay in the S lib: registry gap, phase 2.7. See `docs/development/testing-pipeline-consolidation-large.md`.)
 - [ ] 2.7 Move fixture-reading core lib tests to M.
-- [x] 2.8 Collapse the core-lib reruns to one run per declared feature set (Q63: about 6 sets).
-      Closed as measured (Q69): the safe merges save about 1.3% of gate CPU, so the gate is unchanged;
-      the floor is about 9 sets. See `docs/development/testing-pipeline-feature-sets.md`.
+- [x] 2.8 Closed as measured, not done (Q69). Was: collapse the core-lib reruns to one run per declared feature set
+      (Q63: about 6 sets). Measured: the safe merges save about 1.3% of gate CPU, so the gate is unchanged;
+      13 of the 15 effective sets remain. See `docs/development/testing-pipeline-feature-sets.md`.
 
 ## 3. Budgets (surface: the `test-budget:` summary line)
 
