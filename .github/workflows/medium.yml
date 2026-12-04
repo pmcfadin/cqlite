@@ -15,11 +15,17 @@ name: Medium check (prototype)
 
 on:
   pull_request:
-    # Always-fire sentinel (same as core-tests-ci.yml): validate-workflows.rb demands a path filter on
-    # PR triggers, and this one can never match, so the prototype runs on every PR.
+    # Prototype scope: runs only when the pipeline's own files change, until the M tier is green on main
+    # (first runs found stale quarantined CLI tests registered as runnable, and a 4-core timing failure).
+    # Running on every PR would cost ~40 runner-minutes for a red, non-required check. Widen to every PR
+    # when it is green; workflow_dispatch runs it on demand meanwhile.
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore:
-      - '__required_ci_context_never_matches__'
+    paths:
+      - '.github/workflows/medium.yml'
+      - '.config/nextest.toml'
+      - 'test-data/test-tiers.yml'
+      - 'scripts/ci/run-tier.sh'
+      - 'scripts/ci/check_test_tiers.py'
   workflow_dispatch:
 
 permissions:

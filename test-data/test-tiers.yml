@@ -116,7 +116,7 @@ tests:
   - {target: "cqlite-cli::cli_dml_integration_tests", tier: medium}
   - {target: "cqlite-cli::cli_schema_validation_tests", tier: medium}
   - {target: "cqlite-cli::cli_security_tests", tier: medium}
-  - {target: "cqlite-cli::comprehensive_select_test", tier: medium}
+  - {target: "cqlite-cli::comprehensive_select_test", tier: medium, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # in agent-gate.sh cli-tests QUARANTINE (never run by the gate); fate decided in task 2.5
   - {target: "cqlite-cli::comprehensive_test_framework", tier: medium}
   - {target: "cqlite-cli::config_discovery_tests", tier: small}
   - {target: "cqlite-cli::config_env_edge_cases", tier: small}
@@ -126,15 +126,15 @@ tests:
   - {target: "cqlite-cli::diagnose_cli_tests", tier: medium}
   - {target: "cqlite-cli::diff_cli_tests", tier: medium}
   - {target: "cqlite-cli::duckdb_parquet_validation", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
-  - {target: "cqlite-cli::end_to_end_tests", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
-  - {target: "cqlite-cli::error_handling_tests", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::end_to_end_tests", tier: small, provisional: true, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # in agent-gate.sh cli-tests QUARANTINE (never run by the gate); fate decided in task 2.5
+  - {target: "cqlite-cli::error_handling_tests", tier: small, provisional: true, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # in agent-gate.sh cli-tests QUARANTINE (never run by the gate); fate decided in task 2.5
   - {target: "cqlite-cli::exit_code_validation_tests", tier: medium}
   - {target: "cqlite-cli::explain_cli_tests", tier: medium}
   - {target: "cqlite-cli::export_integration_tests", tier: medium}
   - {target: "cqlite-cli::find_cli_tests", tier: medium}
   - {target: "cqlite-cli::graceful_shutdown_tests", tier: medium}
-  - {target: "cqlite-cli::integration_sstable_tests", tier: medium}
-  - {target: "cqlite-cli::integration_tests", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
+  - {target: "cqlite-cli::integration_sstable_tests", tier: medium, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # in agent-gate.sh cli-tests QUARANTINE (never run by the gate); fate decided in task 2.5
+  - {target: "cqlite-cli::integration_tests", tier: small, provisional: true, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # in agent-gate.sh cli-tests QUARANTINE (never run by the gate); fate decided in task 2.5
   - {target: "cqlite-cli::issue_1388_compact_major_drop", tier: small}
   - {target: "cqlite-cli::medium_parquet_parity", tier: medium}
   - {target: "cqlite-cli::issue_1490_parquet_golden_admission", tier: medium}
@@ -175,7 +175,7 @@ tests:
   - {target: "cqlite-cli::output_format_tests", tier: small}
   - {target: "cqlite-cli::parquet_dataset_roundtrip_tests", tier: medium}
   - {target: "cqlite-cli::parquet_golden_tests", tier: medium}
-  - {target: "cqlite-cli::parquet_writer_tests", tier: small}
+  - {target: "cqlite-cli::parquet_writer_tests", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # in agent-gate.sh cli-tests QUARANTINE (never run by the gate); fate decided in task 2.5
   - {target: "cqlite-cli::read_commitlog_cli_tests", tier: medium}
   - {target: "cqlite-cli::read_sstable_stdout_tests", tier: medium}
   - {target: "cqlite-cli::rebuild_cli_tests", tier: medium}
@@ -185,9 +185,9 @@ tests:
   - {target: "cqlite-cli::select_fallback_tests", tier: medium}
   - {target: "cqlite-cli::sweep_cli_tests", tier: medium}
   - {target: "cqlite-cli::table_formatter_integration", tier: small}
-  - {target: "cqlite-cli::table_snapshot_tests", tier: medium}
+  - {target: "cqlite-cli::table_snapshot_tests", tier: medium, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # in agent-gate.sh cli-tests QUARANTINE (never run by the gate); fate decided in task 2.5
   - {target: "cqlite-cli::test_helpers", tier: medium}
-  - {target: "cqlite-cli::test_runner", tier: medium}
+  - {target: "cqlite-cli::test_runner", tier: medium, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # in agent-gate.sh cli-tests QUARANTINE (never run by the gate); fate decided in task 2.5
   - {target: "cqlite-cli::tier_admission", tier: medium, isolation_reason: "process-global env (CQLITE_TIER) per subprocess probe"}
   - {target: "cqlite-cli::unit_tests", tier: medium}
   - {target: "cqlite-cli::unsupported_query_tests", tier: small}
