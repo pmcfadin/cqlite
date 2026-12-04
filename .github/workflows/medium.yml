@@ -48,6 +48,8 @@ jobs:
     name: Build nextest archive (default feature set)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      build_wall: ${{ steps.build_wall.outputs.secs }}
     steps:
       - name: Record job start
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
@@ -109,9 +111,11 @@ jobs:
         run: ${SCCACHE_PATH:-sccache} --show-stats
 
       - name: Record wall time (advisory)
+        id: build_wall
         if: always()
         run: |
           wall=$(( $(date +%s) - JOB_START ))
+          echo "secs=$wall" >> "$GITHUB_OUTPUT"
           echo "### build: wall ${wall}s (no D4 budget of its own; counts toward the M total of 600 s, advisory)" >> "$GITHUB_STEP_SUMMARY"
 
   small:
@@ -241,6 +245,15 @@ jobs:
 
       - name: Record wall time against the D4 budget (advisory)
         if: always()
+        env:
+          BUILD_WALL: ${{ needs.build.outputs.build_wall }}
         run: |
           wall=$(( $(date +%s) - JOB_START ))
-          echo "### medium: run ${RUN_SECS:-n/a}s; job wall ${wall}s against the M total budget of 600 s (the M total also includes the build job; advisory, never fails)" >> "$GITHUB_STEP_SUMMARY"
+          build_wall="${BUILD_WALL:-}"
+          if [ -n "$build_wall" ]; then
+            total=$(( build_wall + wall ))
+            verdict=$([ "$total" -le 600 ] && echo within || echo OVER)
+            echo "### medium: run ${RUN_SECS:-n/a}s; M total = build ${build_wall}s + medium ${wall}s = ${total}s, ${verdict} the 600 s budget (advisory, never fails)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### medium: run ${RUN_SECS:-n/a}s; job wall ${wall}s; build wall unknown, so the M total (build + medium, 600 s budget) is not computed (advisory)" >> "$GITHUB_STEP_SUMMARY"
+          fi
