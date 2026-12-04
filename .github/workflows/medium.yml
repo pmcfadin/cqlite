@@ -130,11 +130,15 @@ jobs:
           name: ${{ env.ARCHIVE_NAME }}
           path: target/nextest
 
+      # --extract-to . puts target/ back at the build job's absolute path: tests that spawn a binary through
+      # env!("CARGO_BIN_EXE_...") have that path fixed at compile time, and the default temp-dir extraction
+      # leaves it dangling (first run: cassandra-parity corpus_audit_cli_tests, ENOENT).
       - name: Run the S tier
         run: |
           start=$(date +%s)
           rc=0
-          bash scripts/ci/run-tier.sh small --archive-file "$ARCHIVE_FILE" --workspace-remap . || rc=$?
+          bash scripts/ci/run-tier.sh small --archive-file "$ARCHIVE_FILE" --workspace-remap . \
+            --extract-to . --extract-overwrite --no-fail-fast || rc=$?
           echo "RUN_SECS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
           exit "$rc"
 
@@ -208,7 +212,8 @@ jobs:
         run: |
           start=$(date +%s)
           rc=0
-          bash scripts/ci/run-tier.sh medium --archive-file "$ARCHIVE_FILE" --workspace-remap . || rc=$?
+          bash scripts/ci/run-tier.sh medium --archive-file "$ARCHIVE_FILE" --workspace-remap . \
+            --extract-to . --extract-overwrite --no-fail-fast || rc=$?
           echo "RUN_SECS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
           exit "$rc"
 

@@ -695,7 +695,7 @@ tests:
   - {target: "cqlite-integration-tests::golden_path_partition_lookup_tests", tier: medium}
   - {target: "cqlite-integration-tests::golden_path_scan_operations_tests", tier: medium}
   - {target: "cqlite-integration-tests::golden_path_summary_index_integration_tests", tier: medium}
-  - {target: "cqlite-integration-tests::index_summary_statistics_smoke", tier: small}
+  - {target: "cqlite-integration-tests::index_summary_statistics_smoke", tier: medium}  # reads a dataset fixture (medium.yml run 47365638194: S had no CQLITE_DATASETS_ROOT)
   - {target: "cqlite-integration-tests::integration_e2e", tier: small, provisional: true}  # no census row (feature-gated or 0 tests when measured)
   # --- cqlite-node ---
   - {target: "cqlite-node", tier: medium}  # split S:16 M:37 L:0; per-module split is phase 2.7
