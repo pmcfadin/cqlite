@@ -50,7 +50,7 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
 
 ## 4. M check (surface: `.github/workflows/medium.yml`)
 
-- [ ] 4.1 Cached build to nextest archives per feature set; S and M shards from the archive.
+- [ ] 4.1 Cached build to nextest archives per feature set; S and M shards from the archive. (Prototype: `medium.yml`, default set only, non-required; other feature sets and timings next.)
 - [ ] 4.2 Python and Node lanes in parallel, ≤ 7 min each.
 - [ ] 4.3 Cassandra-reads-output harness (D6): pinned 5.0.8 image, one invocation per run, committed
       expected rows; first wired for the existing flush/compaction writer and `rebuild`/`salvage`

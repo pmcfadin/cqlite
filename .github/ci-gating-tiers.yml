@@ -663,6 +663,18 @@ exempt:
       - kind: ci-tier
         tier: core-tests
 
+  - workflow: medium.yml
+    reason: >-
+      PROTOTYPE of the M check (#4259, testing-pipeline task 4.1, design D5). NON-REQUIRED: not in
+      `tiers:` and no branch-protection context waits on it. Builds one nextest archive (default
+      feature set only) and runs the S and M tiers from it; D4 budgets are advisory step-summary lines.
+    issue: "#4259"
+    merge_gating_half:
+      - kind: none
+        ground: >-
+          Nothing merge-gating runs from this workflow yet. It is a non-required prototype; the local
+          full gate and the registered tiers remain the merge gate until the D5 cutover.
+
   - workflow: tooling-tests-ci.yml
     reason: >-
       ADVISORY FOR NOW, by owner decision (2026-11-05, #4437). Runs the local
