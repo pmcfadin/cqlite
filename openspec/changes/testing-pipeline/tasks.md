@@ -50,11 +50,16 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
 
 ## 4. M check (surface: `.github/workflows/medium.yml`)
 
-- [ ] 4.1 Cached build to nextest archives per feature set; S and M shards from the archive. (Prototype: `medium.yml`, default set only, non-required, PR trigger scoped to the
-      pipeline's files until green. First timings, ubuntu-24.04, 2026-12-04: S 6,814 tests in 34 s, M 3,336 in
-      81 s; the default-set archive was 6.9 GiB with line tables and 2.1 GiB without debug info, and moving it
-      dominates: end to end 28.5 min, then 17.8 min (build 12, S 4.6, M 5.8; artifact download 2.6–3.4 min per
-      tier job). Not yet within the 10 min M budget. Other feature sets next.)
+- [ ] 4.1 Cached build to nextest archives per feature set; S and M shards from the archive. (Prototype:
+      `medium.yml`, default set only, non-required, PR trigger scoped to the pipeline's files until green.
+      First timings, ubuntu-24.04, 2026-12-04: S 6,814 tests in 34 s, M 3,336 in 81 s; the default-set
+      archive was 6.9 GiB with line tables and 2.1 GiB without debug info, and moving it dominated: end to
+      end 17.8 min (build job 12 min, artifact download 2.6-3.4 min per tier job); sccache never hit,
+      because incremental compilation is non-cacheable (643 of 675 requests). 2026-12-15: one job that
+      builds once and runs M then S from the same tree, with no archive and no transfer, measured M total
+      (setup + build + M) 7.6 min with a warm target/ cache and 7.5 min cold, within the 10 min budget;
+      whole job 8.6 min warm, including S. The archive-per-job shape returns only if per-feature-set
+      sharding needs it.)
 - [ ] 4.2 Python and Node lanes in parallel, ≤ 7 min each.
 - [ ] 4.3 Cassandra-reads-output harness (D6): pinned 5.0.8 image, one invocation per run, committed
       expected rows; first wired for the existing flush/compaction writer and `rebuild`/`salvage`
