@@ -135,13 +135,9 @@ fn test_chunk_for_offset_matrix() {
     }
 }
 
-/// Verify that max_compressed_length field is accessible (Bug #638 — old struct lacked it).
-#[test]
-fn test_max_compressed_length_accessible() {
-    let info = make_compression_info("LZ4Compressor", 65536);
-    // Default is i32::MAX when minCompressRatio=0 (the Cassandra default)
-    assert_eq!(info.max_compressed_length, i32::MAX as u32);
-}
+// `test_max_compressed_length_accessible` was dropped in the #4259 task 2.4 fold: its only assertion
+// (`max_compressed_length == i32::MAX as u32` for the LZ4/65536 `make_compression_info`) is already made
+// for every algorithm and chunk size by `test_compression_info_construction_matrix`.
 
 /// Verify that option_pairs are accessible (Bug #638 — old parser skipped options).
 #[test]
