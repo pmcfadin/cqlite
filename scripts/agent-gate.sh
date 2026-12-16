@@ -28780,8 +28780,9 @@ dispatch_component() {
   #  (a) PRE-EXISTING RED — stale dataset-snapshot / SELECT-output tests that NO gate
   #      or CI lane ever ran (the ci.yml "CLI unit tests" job runs the old 3-target
   #      allowlist), bit-rotted against regenerated dataset binaries:
-  #      comprehensive_select_test, integration_sstable_tests, parquet_writer_tests,
-  #      table_snapshot_tests.
+  #      integration_sstable_tests. (comprehensive_select_test, parquet_writer_tests and
+  #      table_snapshot_tests were fixed and released from this list by #4259 task 2.5;
+  #      the five remaining entries are deleted in a follow-up PR.)
   #  (b) NEVER EXECUTED, UNVERIFIED — whole-file gated on the `integration-tests`
   #      Cargo feature (cqlite-cli/Cargo.toml), which NO CI workflow or gate
   #      component has ever enabled, so these have literally never run a single test
@@ -28799,7 +28800,7 @@ dispatch_component() {
   #      test_helpers;`, or moving that helper elsewhere) would silently drop
   #      test_runner to a real 0 and trip the zero-tests guard below for a reason
   #      unrelated to test_runner itself, hence quarantining it here instead.
-  QUARANTINE="comprehensive_select_test integration_sstable_tests parquet_writer_tests table_snapshot_tests end_to_end_tests error_handling_tests integration_tests test_runner"
+  QUARANTINE="integration_sstable_tests end_to_end_tests error_handling_tests integration_tests test_runner"
   #
   # Anchor enumeration to REPO_ROOT (roborev finding, #2039): unlike the
   # CWD-independent `cargo test --package cqlite-cli` invocations below, bare

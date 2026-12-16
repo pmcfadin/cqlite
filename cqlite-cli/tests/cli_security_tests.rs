@@ -255,3 +255,144 @@ fn test_dataset_name_handles_unicode() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Ported from the deleted `error_handling_tests::security_tests` (#4259 task 2.5).
+// The originals only printed the outcome; these assert the invariant that was
+// the point: a hostile `--database` path or query string is data, never an
+// action. Each case runs with a scratch working directory so a failure cannot
+// touch the repository.
+// ---------------------------------------------------------------------------
+
+/// Hostile `--database` values must never leak or modify the file they name.
+/// Every target lives inside a scratch hierarchy, so even a real traversal bug
+/// cannot read or damage anything on the host.
+#[test]
+fn test_database_path_traversal_does_not_read_or_modify_target() {
+    let scratch = TempDir::new().unwrap();
+    // The CLI runs three levels down; the secret sits outside its working directory.
+    let cwd = scratch.path().join("a").join("b").join("c");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let secret = scratch.path().join("secret.txt");
+    let secret_text = "cqlite-traversal-sentinel-7f3a9c";
+    std::fs::write(&secret, secret_text).unwrap();
+    let secret_abs = secret.to_str().unwrap().to_string();
+
+    for path in [
+        "../../../secret.txt".to_string(),
+        "./../b/../../../secret.txt".to_string(),
+        secret_abs.clone(),
+        "..\\..\\..\\secret.txt".to_string(),
+    ] {
+        let output = Command::cargo_bin("cqlite")
+            .unwrap()
+            .current_dir(&cwd)
+            .args(["--database", &path, "admin", "info"])
+            .output()
+            .unwrap();
+
+        // Terminated by an exit code, not a signal (a crash is not a safe failure).
+        assert!(
+            output.status.code().is_some(),
+            "database path {path:?} killed the CLI: {:?}",
+            output.status
+        );
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !combined.contains(secret_text),
+            "database path {path:?} leaked file contents: {combined}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&secret).unwrap(),
+            secret_text,
+            "database path {path:?} modified the file it named"
+        );
+    }
+}
+
+/// Shell metacharacters in the query text must be treated as query text: the
+/// query is rejected and no side effect (a sentinel file) occurs.
+#[test]
+fn test_query_text_command_injection_is_not_executed() {
+    let scratch = TempDir::new().unwrap();
+    let db_path = scratch.path().join("injection_test.db");
+    let sentinel = scratch.path().join("pwned");
+    let s = sentinel.to_str().unwrap();
+    // A file the deletion payload targets; it must survive every attempt.
+    let keep = scratch.path().join("keep.txt");
+    std::fs::write(&keep, "keep").unwrap();
+    let k = keep.to_str().unwrap();
+
+    let run = |query: &str| {
+        Command::cargo_bin("cqlite")
+            .unwrap()
+            .current_dir(scratch.path())
+            .args(["--database", db_path.to_str().unwrap(), "query", query])
+            .output()
+            .unwrap()
+    };
+
+    // Control: a benign query against the same scratch database succeeds, so the
+    // payloads below fail in query handling, not because the database won't open.
+    let control = run("SELECT * FROM system.local");
+    assert!(
+        control.status.success(),
+        "control query must succeed against the scratch database: {}",
+        String::from_utf8_lossy(&control.stderr)
+    );
+
+    let attempts = [
+        format!("; touch {s}"),
+        format!("| touch {s}"),
+        format!("&& touch {s}"),
+        format!("`touch {s}`"),
+        format!("$(touch {s})"),
+        format!("; rm -f {k}"),
+        "&& echo hacked".to_string(),
+    ];
+
+    for injection in &attempts {
+        let output = run(injection);
+
+        assert!(
+            !output.status.success(),
+            "injection text {injection:?} must be rejected as an invalid query"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("Failed to execute query"),
+            "injection text {injection:?} must be rejected by query handling, not earlier: {stderr}"
+        );
+        assert!(
+            !sentinel.exists(),
+            "injection text {injection:?} executed a shell command"
+        );
+        assert!(
+            keep.exists(),
+            "injection text {injection:?} executed a shell deletion"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !stdout.lines().any(|l| l.trim() == "hacked"),
+            "injection text {injection:?} executed a shell command: {stdout}"
+        );
+    }
+
+    // A payload behind a valid SELECT is currently ACCEPTED: the CLI ignores
+    // trailing text after a statement (#4722). Until that is a parse error, the
+    // invariant pinned here is the security one: nothing is executed.
+    let output = run(&format!("SELECT * FROM system.local; touch {s}"));
+    assert!(
+        output.status.code().is_some(),
+        "SELECT-prefixed injection killed the CLI: {:?}",
+        output.status
+    );
+    assert!(
+        !sentinel.exists(),
+        "SELECT-prefixed injection executed a shell command"
+    );
+}

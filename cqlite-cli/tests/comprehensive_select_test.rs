@@ -3,8 +3,10 @@
 //! Tests that `SELECT * FROM keyspace.table LIMIT 10` succeeds on all tables
 //! across all 4 keyspaces: test_basic, test_collections, test_timeseries, test_wide_rows
 //!
-//! Requirements:
-//! - Test data must exist at test-data/datasets/sstables/
+//! Requirements (FAIL CLOSED, #3220 / #4259 task 2.5):
+//! - Each table's SSTables are resolved PER TABLE with `sstables_root_for_table` (the first
+//!   candidate root that really carries `<keyspace>/<table>-*/*-Data.db`). A table with no data
+//!   FAILS its case; nothing here skips, and there is no suite-wide `ran > 0` tally.
 //! - All 4 schema files must exist in test-data/schemas/
 //!
 //! Validates:
@@ -16,7 +18,7 @@
 //!
 //! Run with:
 //! ```bash
-//! env CQLITE_DATASETS_ROOT=$PWD/test-data/datasets \
+//! env CQLITE_DATASETS_ROOT=<root printed by fetch-datasets.sh> \
 //!     cargo test --package cqlite-cli comprehensive_select -- --nocapture
 //! ```
 
@@ -30,24 +32,26 @@ use std::process::Command;
 // Test Configuration
 // =============================================================================
 
-/// Get datasets root from environment or default path
-fn get_datasets_root() -> PathBuf {
-    std::env::var("CQLITE_DATASETS_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .join("test-data/datasets")
-        })
+#[path = "../../cqlite-core/tests/support/datasets_root.rs"]
+mod datasets_root;
+
+/// The `sstables/` root that carries `keyspace.table`, resolved per table. Panics (fails the
+/// case) when no candidate root has the table's Data.db, so a missing fixture can never pass.
+#[track_caller]
+fn sstables_root(keyspace: &str, table: &str) -> PathBuf {
+    datasets_root::sstables_root_for_table(keyspace, table).unwrap_or_else(|| {
+        panic!(
+            "{keyspace}.{table}: no SSTable data found (fail closed, #3220): {}",
+            datasets_root::describe_search(keyspace, table)
+        )
+    })
 }
 
-/// Get schemas directory
-fn get_schemas_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("test-data/schemas")
+/// Schema file path via the shared resolver; panics when the committed schema is missing.
+#[track_caller]
+fn schema_file_path(schema_file: &str) -> PathBuf {
+    datasets_root::schema_path(schema_file)
+        .unwrap_or_else(|| panic!("schema file {schema_file} not found (fail closed)"))
 }
 
 // =============================================================================
@@ -104,8 +108,8 @@ impl QueryTestResult {
 
 /// Run SELECT * FROM keyspace.table LIMIT 10 and return results
 fn run_select_query(keyspace: &str, table: &str, schema_file: &str) -> QueryTestResult {
-    let data_dir = get_datasets_root().join("sstables");
-    let schema_path = get_schemas_dir().join(schema_file);
+    let data_dir = sstables_root(keyspace, table);
+    let schema_path = schema_file_path(schema_file);
     let query = format!("SELECT * FROM {}.{} LIMIT 10", keyspace, table);
 
     let output = Command::new(env!("CARGO_BIN_EXE_cqlite"))
@@ -159,33 +163,8 @@ fn run_select_query(keyspace: &str, table: &str, schema_file: &str) -> QueryTest
     }
 }
 
-/// Assert test data is available, skip test if not
-fn ensure_test_data_available() -> bool {
-    let data_dir = get_datasets_root().join("sstables");
-    let schemas_dir = get_schemas_dir();
-
-    if !data_dir.exists() {
-        eprintln!(
-            "SKIP: Test data not available at {:?}. Set CQLITE_DATASETS_ROOT.",
-            data_dir
-        );
-        return false;
-    }
-
-    if !schemas_dir.exists() {
-        eprintln!("SKIP: Schema files not available at {:?}", schemas_dir);
-        return false;
-    }
-
-    true
-}
-
 /// Run a test for a specific table
 fn run_table_test(keyspace: &str, table: &str, schema_file: &str) {
-    if !ensure_test_data_available() {
-        return;
-    }
-
     let result = run_select_query(keyspace, table, schema_file);
 
     // Diagnostic output
@@ -254,26 +233,26 @@ fn run_table_test(keyspace: &str, table: &str, schema_file: &str) {
 /// to this since the CLI SELECT is `... LIMIT 10`.
 const SELECT_LIMIT: usize = 10;
 
-/// Locate the `*-Data.db.jsonl` sstabledump golden for `keyspace.table`.
-/// Returns `None` when the datasets root, the table directory, or the golden is
-/// absent (so callers can distinguish "no fixture" from "0 live rows").
-fn find_golden_jsonl(keyspace: &str, table: &str) -> Option<PathBuf> {
-    let ks_dir = get_datasets_root().join("sstables").join(keyspace);
-    let table_dir = std::fs::read_dir(&ks_dir).ok()?.flatten().find_map(|e| {
-        let name = e.file_name();
-        let s = name.to_str()?;
-        // Directory names are `<table>-<uuid>`; match the exact table prefix.
-        if s.starts_with(&format!("{}-", table)) {
-            Some(e.path())
-        } else {
-            None
-        }
-    })?;
-    std::fs::read_dir(&table_dir).ok()?.flatten().find_map(|e| {
-        let name = e.file_name();
-        let s = name.to_str()?;
-        (s.ends_with("-Data.db.jsonl")).then(|| e.path())
-    })
+/// Locate the `*-Data.db.jsonl` sstabledump golden for `keyspace.table`, in the same root that
+/// carries the table's SSTables. Panics when the golden is absent: a TTL-aware case with no
+/// golden has no expectation to check, which must fail rather than skip.
+#[track_caller]
+fn find_golden_jsonl(keyspace: &str, table: &str) -> PathBuf {
+    let root = sstables_root(keyspace, table);
+    datasets_root::table_generation_dirs(&root, keyspace, table)
+        .into_iter()
+        .find_map(|dir| {
+            std::fs::read_dir(&dir).ok()?.flatten().find_map(|e| {
+                let name = e.file_name();
+                name.to_str()?.ends_with("-Data.db.jsonl").then(|| e.path())
+            })
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{keyspace}.{table}: no *-Data.db.jsonl golden under {}",
+                root.display()
+            )
+        })
 }
 
 /// Count rows in a sstabledump JSONL golden that are LIVE under Cassandra
@@ -345,45 +324,24 @@ fn count_live_golden_rows(jsonl_path: &Path) -> Option<usize> {
 /// TTL-aware table test (issue #1935). Instead of asserting `row_count > 0`
 /// (wrong for a wall-clock-expired TTL fixture), assert the CLI's live row count
 /// equals the golden-derived expected LIVE count, capped at the query LIMIT.
-/// Preserves the missing-fixture guard: 0 live rows is only accepted when the
-/// golden is present AND non-empty, so an absent/empty dataset still surfaces as
-/// a skip (no fixture) rather than a false pass.
+/// Fail-closed on fixtures: 0 live rows is only accepted when the golden is present AND
+/// non-empty; an absent/empty dataset fails the case.
 fn run_ttl_aware_table_test(keyspace: &str, table: &str, schema_file: &str) {
-    if !ensure_test_data_available() {
-        return;
-    }
-
-    let Some(golden_path) = find_golden_jsonl(keyspace, table) else {
-        eprintln!(
-            "SKIP: {}.{}: no sstabledump JSONL golden found; cannot derive TTL-aware expectation",
-            keyspace, table
-        );
-        return;
-    };
-
-    let Some(physical_rows) = count_golden_physical_rows(&golden_path) else {
-        eprintln!(
-            "SKIP: {}.{}: could not read golden {}",
-            keyspace,
-            table,
+    let golden_path = find_golden_jsonl(keyspace, table);
+    let physical_rows = count_golden_physical_rows(&golden_path).unwrap_or_else(|| {
+        panic!(
+            "{keyspace}.{table}: could not read golden {}",
             golden_path.display()
-        );
-        return;
-    };
+        )
+    });
     // Guard against a vacuous pass on an empty golden (issue #1853 finding):
     // 0 live rows must provably mean "expired", not "nothing was written".
-    if physical_rows == 0 {
-        eprintln!(
-            "SKIP: {}.{}: golden has 0 physical rows (empty fixture)",
-            keyspace, table
-        );
-        return;
-    }
-
-    let Some(live_rows) = count_live_golden_rows(&golden_path) else {
-        eprintln!("SKIP: {}.{}: could not parse golden", keyspace, table);
-        return;
-    };
+    assert!(
+        physical_rows > 0,
+        "{keyspace}.{table}: golden has 0 physical rows (empty fixture, fail closed)"
+    );
+    let live_rows = count_live_golden_rows(&golden_path)
+        .unwrap_or_else(|| panic!("{keyspace}.{table}: could not parse golden"));
     let expected = live_rows.min(SELECT_LIMIT);
 
     let result = run_select_query(keyspace, table, schema_file);
@@ -588,10 +546,6 @@ fn test_select_test_wide_rows(#[case] table: &str) {
 #[ignore]
 #[cfg(feature = "state_machine")]
 fn test_all_tables_summary() {
-    if !ensure_test_data_available() {
-        return;
-    }
-
     let mut passed = Vec::new();
     let mut failed = Vec::new();
 
@@ -675,8 +629,7 @@ fn test_all_tables_summary() {
             let full_name = format!("{}.{}", keyspace, table);
 
             let success = if is_ttl_aware(keyspace, table) {
-                let expected = find_golden_jsonl(keyspace, table)
-                    .and_then(|p| count_live_golden_rows(&p))
+                let expected = count_live_golden_rows(&find_golden_jsonl(keyspace, table))
                     .map(|n| n.min(SELECT_LIMIT));
                 result.exit_code == Some(0)
                     && result.is_valid_json

@@ -31,7 +31,7 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
       into six themed binaries, see `docs/development/testing-pipeline-consolidation-small-a.md`.)
 - [ ] 2.3 Compile `cqlite-cli` lib and bin once.
 - [ ] 2.4 `autotests = false` on root `cqlite`; decide each of its 13 never-run binaries.
-- [ ] 2.5 Fix, delete or move to L the 164 quarantined CLI tests.
+- [ ] 2.5 Fix, delete or move to L the 164 quarantined CLI tests. Half done (owner decisions 2026-12-16): "164" is the default-feature test count of the 8 gate-quarantined `cqlite-cli` binaries (211 with the never-enabled `integration-tests` feature). Fixed and released: `parquet_writer_tests` (S), `comprehensive_select_test` (M, fails closed per table), `table_snapshot_tests` (M, goldens refreshed); `error_handling_tests`' injection and traversal cases are ported to `cli_security_tests`. Still quarantined exactly as before, to be deleted in a separate PR (the deletions are split out so roborev can review the diff, #3252): `integration_sstable_tests`, `end_to_end_tests`, `error_handling_tests`, `integration_tests`, `test_runner`. That PR also drops the `integration-tests` feature and the gate's `QUARANTINE=` list; tick this task there.
 - [x] 2.6 Move flight memory-scaling tests and other duration-rule L tests (crash-consistency's two 39 s
       tests, `find_corpus`) to L binaries. (Crash-consistency and `find_corpus` moved to `large_crash_consistency` and
       `large_find_corpus`; the flight lib tests need `cfg(test)` `testutil` and the registry has no lib-module prefix, so
