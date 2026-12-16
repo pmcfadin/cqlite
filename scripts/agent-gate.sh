@@ -28774,7 +28774,7 @@ dispatch_component() {
   # There is no quarantine: every tests/*.rs target either runs in Pass 1 or Pass 2, or is a
   # required-features target named loudly in the EXCLUDED line below. A NEW failing (or
   # newly-silent) test must be fixed or deleted, never parked (#4259 task 2.5 retired the last
-  # eight quarantined targets; test-data/test-tiers.yml's `disposition: quarantined` is the only
+  # eight quarantined targets; the `disposition: quarantined` entry in test-data/test-tiers.yml is the only
   # remaining parking mechanism and it carries an expiry).
   #
   # Anchor enumeration to REPO_ROOT (roborev finding, #2039): unlike the
