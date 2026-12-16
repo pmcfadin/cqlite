@@ -96,7 +96,7 @@ LINT_FLAGS=(-W warnings -W clippy::cognitive_complexity)
 # 3b = cqlite-cli read-only build, 4). The
 # self-test test_check_complexity.sh case "matrix-drift" fails if these feature lists diverge.
 CORE_FEATURES="all-compression,arrow,bench-internals,benchmarks,cli-helpers,deflate,delta-scan,dhat-heap,docker-integration,enhanced-index-validation,experimental,extended-index-validation,fuzz,legacy-heuristics,lz4,parquet,pest,result-corruption-injection,scan-offload-probe,snappy,state_machine,test-infrastructure,tombstones,work-counters,write-support,zstd"
-CLI_FEATURES="benchmarks,cli-helpers,delta-export,experimental,state_machine,tui,write-support"
+CLI_FEATURES="benchmarks,cli-helpers,delta-export,experimental,integration-tests,state_machine,tui,write-support"
 
 # Packages carved out of arm 1 and the arm-4 selection; pinned against run_clippy by the self-test.
 EXCLUDES=(cqlite-core cqlite-cli cqlite-flight cqlite-py cqlite-node)

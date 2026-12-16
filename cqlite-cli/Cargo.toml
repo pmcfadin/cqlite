@@ -322,6 +322,7 @@ required-features = ["cli-helpers"]
 default = ["tui", "cli-helpers", "write-support"]
 tui = ["ratatui", "crossterm"]
 benchmarks = []
+integration-tests = []
 # Issue #1581: gates the dhat-based bounded-memory query allocation test
 # (tests/issue_1581_query_stream_memory.rs). Off by default so the dhat global
 # allocator is never installed in a normal build/test; the test opts in via
