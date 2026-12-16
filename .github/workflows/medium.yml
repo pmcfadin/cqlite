@@ -116,7 +116,7 @@ jobs:
           exit "$rc"
 
       - name: Run the S tier
-        if: always() && env.BUILD_DONE != ''
+        if: ${{ !cancelled() && env.BUILD_DONE != '' }}
         run: |
           start=$(date +%s)
           rc=0
