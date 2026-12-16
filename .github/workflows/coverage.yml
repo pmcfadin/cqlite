@@ -290,8 +290,8 @@ jobs:
         echo "disk before comprehensive coverage: $(df -h / | tail -1)"
         cargo llvm-cov clean --workspace
         # --no-fail-fast: this leg runs EVERY test target of both packages,
-        # including targets the agent-gate quarantines (e.g. cqlite-cli
-        # integration_sstable_tests). A failing test must not stop the coverage
+        # including targets the agent-gate excludes (required-features
+        # targets). A failing test must not stop the coverage
         # report from being produced. The failure is still surfaced: a warning
         # annotation, and the step exits non-zero after the report is written.
         TEST_RC=0

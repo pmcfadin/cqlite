@@ -28283,7 +28283,7 @@ run_file_size
 #     integration-tests, write-tests, smoke (read Data.db / golden fixtures),
 #     cli-tests (issue #2039: now ENUMERATES every cqlite-cli/tests/*.rs target,
 #     several of which — one_shot_real_data_integration_tests, repl_real_data_tests,
-#     integration_sstable_tests, read_sstable_stdout_tests, … — read real Data.db;
+#     comprehensive_select_test, read_sstable_stdout_tests, … — read real Data.db;
 #     was formerly dataset-free when it ran only the 3-target allowlist), and
 #     python-bindings — the pytest suite resolves CQLITE_DATASETS_ROOT and calls
 #     skip_if_no_datasets() (bindings/python/tests/conftest.py), so with data

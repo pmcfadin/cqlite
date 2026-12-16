@@ -15,28 +15,7 @@ The CQLite CLI test suite is designed to ensure reliability, performance, and co
    - Error handling functions
    - Utility function validation
 
-2. **Integration Tests** (`tests/integration_tests.rs`)
-   - CLI command execution
-   - Database operations
-   - File I/O operations
-   - Cross-module interactions
-   - Output format validation
-
-3. **End-to-End Tests** (`tests/end_to_end_tests.rs`)
-   - Complete user workflows
-   - Real-world usage scenarios
-   - Performance under load
-   - Cross-platform compatibility
-   - Memory usage patterns
-
-4. **Error Handling Tests** (`tests/error_handling_tests.rs`)
-   - Invalid input validation
-   - Resource constraint handling
-   - Security vulnerability prevention
-   - Graceful failure scenarios
-   - Recovery mechanisms
-
-5. **Test Infrastructure** (`tests/test_helpers.rs`)
+2. **Test Infrastructure** (`tests/test_helpers.rs`)
    - Common test utilities
    - Test data generation
    - Environment setup/teardown
@@ -53,9 +32,6 @@ cargo test
 
 # Run specific test category
 cargo test unit_tests
-cargo test integration_tests
-cargo test end_to_end_tests
-cargo test error_handling_tests
 
 # Run with output
 cargo test -- --nocapture
@@ -85,13 +61,9 @@ export PARALLEL_TESTS=1
 cargo test
 ```
 
-### Using the Test Runner
+### Running specific test patterns
 
 ```bash
-# Use the comprehensive test runner
-cargo run --bin test_runner
-
-# Or run specific test patterns
 cargo test test_cli_help
 cargo test test_output_formats
 cargo test test_sstable_operations
