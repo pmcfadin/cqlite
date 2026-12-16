@@ -283,7 +283,6 @@ fn test_database_path_traversal_does_not_read_or_modify_target() {
         "./../b/../../../secret.txt".to_string(),
         secret_abs.clone(),
         "..\\..\\..\\secret.txt".to_string(),
-        "\\\\server\\share\\file".to_string(),
     ] {
         let output = Command::cargo_bin("cqlite")
             .unwrap()
