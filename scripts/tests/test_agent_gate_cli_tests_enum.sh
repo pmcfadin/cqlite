@@ -73,7 +73,7 @@ fi
 ct_pkg_re='(cqlite-cli|'"'"'"\$ct_pkg"'"'"')'
 
 # 1. PASS 1 — default-feature enumeration: derives its target set from the tests/*.rs
-#    glob (all_targets) minus required-features minus quarantine (def_flags), run
+#    glob (all_targets) minus required-features (def_flags), run
 #    under default features (no --features flag on the first cargo invocation).
 if grep -q 'all_targets=' <<<"$CLI_BLOCK" && grep -q 'def_flags' <<<"$CLI_BLOCK" \
    && grep -qE "cargo test --package $ct_pkg_re \"\\\$\{def_flags\[@\]\}\"" <<<"$CLI_BLOCK"; then
