@@ -144,8 +144,8 @@
 #   write-tests        cargo test -p cqlite-core --features write-support (lib + roundtrip + compaction)
 #   cli-tests          ENUMERATES the cqlite-cli/tests/*.rs glob (#2039), not a
 #                      hardcoded allowlist. Pass 1 (default = write-capable since #4379): the glob minus
-#                      required-features targets minus a documented QUARANTINE of
-#                      pre-existing-red targets. Pass 2 (--features write-support):
+#                      required-features targets (no quarantine since #4259
+#                      task 2.5). Pass 2 (--features write-support):
 #                      the write-support-gated targets derived from Cargo.toml
 #                      required-features + two self-gated ground-truth targets. Pass 3
 #                      (read-only, --no-default-features --features tui,cli-helpers,
@@ -15662,7 +15662,7 @@ run_clippy() {
   #     parquet/arrow via state_machine and delta-scan via delta-export, so the
   #     normal-build reachable surface stays linted.
   env RUSTFLAGS="-D warnings" cargo clippy -p cqlite-cli --all-targets --features \
-"benchmarks,cli-helpers,delta-export,experimental,integration-tests,state_machine,tui,write-support" \
+"benchmarks,cli-helpers,delta-export,experimental,state_machine,tui,write-support" \
     || return 1
 
   # (3b) cqlite-cli READ-ONLY configuration (issue #4379). `write-support` became a
@@ -28758,7 +28758,7 @@ dispatch_component() {
   #  (a) targets that DECLARE required-features (cargo would error on `--test X` when
   #  X`s features are unmet) — those are handled by Pass 2 or deliberately excluded
   #  (delta-export/duckdb-tests source-built DuckDB, #916; dhat-heap global
-  #  allocator) — and MINUS (b) the QUARANTINE set below. A NEW read-only test file
+  #  allocator). A NEW read-only test file
   #  lands here automatically and its failure FAILs the gate (acceptance #2). Targets
   #  with no required-features but write-support-#[cfg]-gated bodies
   #  (write_readback_content_tests, graceful_shutdown_tests) ran 0 tests here before
@@ -28771,35 +28771,11 @@ dispatch_component() {
   #  are read out of cqlite-cli/Cargo.toml, UNIONed with the two self-gated
   #  ground-truth targets (write_readback_content_tests, graceful_shutdown_tests).
   #
-  # QUARANTINE (issue #2039 follow-up, tracked under #2188): targets excluded from
-  # both passes with a KNOWN reason, loudly here rather than silently unrun. Two
-  # distinct sub-classes surfaced by enumeration, both requiring out-of-scope triage
-  # rather than an inline fix — this is NOT a license to add new entries casually: a
-  # NEW failing (or newly-silent) test must be fixed, never quarantined, unless it
-  # matches one of these two documented shapes.
-  #  (a) PRE-EXISTING RED — stale dataset-snapshot / SELECT-output tests that NO gate
-  #      or CI lane ever ran (the ci.yml "CLI unit tests" job runs the old 3-target
-  #      allowlist), bit-rotted against regenerated dataset binaries:
-  #      comprehensive_select_test, integration_sstable_tests, parquet_writer_tests,
-  #      table_snapshot_tests.
-  #  (b) NEVER EXECUTED, UNVERIFIED — whole-file gated on the `integration-tests`
-  #      Cargo feature (cqlite-cli/Cargo.toml), which NO CI workflow or gate
-  #      component has ever enabled, so these have literally never run a single test
-  #      anywhere. Caught by the Pass-1 zero-tests guard below (they would otherwise
-  #      silently pass as "0 tests" default-feature targets — exactly the false-green
-  #      shape it exists to close): end_to_end_tests, error_handling_tests,
-  #      integration_tests, test_runner. test_runner OWN #[test] fns (lines
-  #      684/694 as of this writing) live inside the SAME
-  #      `#[cfg(all(test, feature = "integration-tests"))] mod tests` as the other
-  #      three — its real, non-incidental test count is 0. It only APPEARS to run
-  #      >0 tests today because it does `mod test_helpers;` (line 8), and
-  #      test_helpers.rs carries its own UNRELATED always-on `#[cfg(test)] mod
-  #      tests { #[test] fn test_helper_functions }` that gets transitively
-  #      compiled in — a routine future refactor (dropping the unused `mod
-  #      test_helpers;`, or moving that helper elsewhere) would silently drop
-  #      test_runner to a real 0 and trip the zero-tests guard below for a reason
-  #      unrelated to test_runner itself, hence quarantining it here instead.
-  QUARANTINE="comprehensive_select_test integration_sstable_tests parquet_writer_tests table_snapshot_tests end_to_end_tests error_handling_tests integration_tests test_runner"
+  # There is no quarantine: every tests/*.rs target either runs in Pass 1 or Pass 2, or is a
+  # required-features target named loudly in the EXCLUDED line below. A NEW failing (or
+  # newly-silent) test must be fixed or deleted, never parked (#4259 task 2.5 retired the last
+  # eight quarantined targets; test-data/test-tiers.yml's `disposition: quarantined` is the only
+  # remaining parking mechanism and it carries an expiry).
   #
   # Anchor enumeration to REPO_ROOT (roborev finding, #2039): unlike the
   # CWD-independent `cargo test --package cqlite-cli` invocations below, bare
@@ -28822,13 +28798,12 @@ dispatch_component() {
   # each [[test]] block) — excluded from the default-feature Pass 1.
   rf_targets=$(awk -F\" "/^[[:space:]]*name[[:space:]]*=/{cur=\$2} /^[[:space:]]*required-features[[:space:]]*=/{if(cur!=\"\")print cur}" "$cli_cargo_toml" | sort -u)
   # Write-support target set for Pass 2: required-features naming write-support, plus
-  # the self-gated ground-truth targets. Minus quarantine (defensive; none overlap).
+  # the self-gated ground-truth targets.
   ws_targets=$( { awk -F\" "/^[[:space:]]*name[[:space:]]*=/{cur=\$2} /^[[:space:]]*required-features[[:space:]]*=/ && /write-support/{print cur}" "$cli_cargo_toml"; \
-    printf "%s\n" write_readback_content_tests graceful_shutdown_tests; } | sort -u \
-    | grep -vxF -f <(printf "%s\n" $QUARANTINE) )
-  # Pass 1 default set = all targets, minus required-features targets, minus quarantine.
+    printf "%s\n" write_readback_content_tests graceful_shutdown_tests; } | sort -u )
+  # Pass 1 default set = all targets, minus required-features targets.
   default_targets=$(printf "%s\n" "$all_targets" \
-    | grep -vxF -f <(printf "%s\n" $rf_targets $QUARANTINE) )
+    | grep -vxF -f <(printf "%s\n" $rf_targets) )
   if [ -z "$default_targets" ]; then
     echo "cli-tests: FAIL-CLOSED — derived zero default (read-only) targets (#2039)" >&2
     exit 1
@@ -28844,13 +28819,12 @@ dispatch_component() {
   # required-features targets that run in NEITHER pass (deliberately: delta-export/
   # duckdb-tests source-built DuckDB #916; dhat-heap global allocator) — named here
   # loudly (roborev finding, #2039) rather than only living in a source comment, the
-  # same honesty standard as the QUARANTINE notice below. Collapsed to a single
+  # same honesty standard as the EXCLUDED notice below. Collapsed to a single
   # space-separated line (not the newline-per-entry pipeline output) so it prints as
   # one visible line like the other notices, rather than silently line-wrapping.
   excluded_both=$(printf "%s\n" "$rf_targets" | grep -vxF -f <(printf "%s\n" $ws_targets) | tr "\n" " " | sed "s/ *\$//")
   echo "cli-tests: ${cli_test_count} tests/*.rs file(s); Pass 1 (default) targets: ${def_flags[*]}"
   echo "cli-tests: Pass 2 (write-support) targets: ${ws_flags[*]}"
-  echo "cli-tests: QUARANTINED pre-existing-red targets (NOT run, #2039 follow-up): $QUARANTINE"
   echo "cli-tests: EXCLUDED from BOTH passes (delta-export/duckdb-tests/dhat-heap; deliberate, #916): ${excluded_both:-(none)}"
 
   # Zero-tests guard (roborev finding on #2039): a target whose body is entirely

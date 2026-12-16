@@ -255,3 +255,97 @@ fn test_dataset_name_handles_unicode() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Ported from the deleted `error_handling_tests::security_tests` (#4259 task 2.5).
+// The originals only printed the outcome; these assert the invariant that was
+// the point: a hostile `--database` path or query string is data, never an
+// action. Each case runs with a scratch working directory so a failure cannot
+// touch the repository.
+// ---------------------------------------------------------------------------
+
+/// Hostile `--database` values must never leak or modify the file they name.
+#[test]
+fn test_database_path_traversal_does_not_read_or_modify_target() {
+    let scratch = TempDir::new().unwrap();
+    let passwd_before = std::fs::read("/etc/passwd").ok();
+
+    for path in [
+        "../../../../../../../../etc/passwd",
+        "/proc/self/mem",
+        "..\\..\\..\\windows\\system32\\config\\sam",
+        "\\\\server\\share\\file",
+    ] {
+        let output = Command::cargo_bin("cqlite")
+            .unwrap()
+            .current_dir(scratch.path())
+            .args(["--database", path, "admin", "info"])
+            .output()
+            .unwrap();
+
+        // Terminated by an exit code, not a signal (a crash is not a safe failure).
+        assert!(
+            output.status.code().is_some(),
+            "database path {path:?} killed the CLI: {:?}",
+            output.status
+        );
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !combined.contains("root:x:0:0"),
+            "database path {path:?} leaked file contents: {combined}"
+        );
+    }
+
+    assert_eq!(
+        std::fs::read("/etc/passwd").ok(),
+        passwd_before,
+        "a traversal --database path modified /etc/passwd"
+    );
+}
+
+/// Shell metacharacters in the query text must be treated as query text: the
+/// query is rejected and no side effect (a sentinel file) occurs.
+#[test]
+fn test_query_text_command_injection_is_not_executed() {
+    let scratch = TempDir::new().unwrap();
+    let db_path = scratch.path().join("injection_test.db");
+    let sentinel = scratch.path().join("pwned");
+    let s = sentinel.to_str().unwrap();
+
+    let attempts = [
+        format!("; touch {s}"),
+        format!("| touch {s}"),
+        format!("&& touch {s}"),
+        format!("`touch {s}`"),
+        format!("$(touch {s})"),
+        "; rm -rf /".to_string(),
+        "&& echo hacked".to_string(),
+    ];
+
+    for injection in &attempts {
+        let output = Command::cargo_bin("cqlite")
+            .unwrap()
+            .current_dir(scratch.path())
+            .args(["--database", db_path.to_str().unwrap(), "query", injection])
+            .output()
+            .unwrap();
+
+        assert!(
+            !output.status.success(),
+            "injection text {injection:?} must be rejected as an invalid query"
+        );
+        assert!(
+            !sentinel.exists(),
+            "injection text {injection:?} executed a shell command"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !stdout.lines().any(|l| l.trim() == "hacked"),
+            "injection text {injection:?} executed a shell command: {stdout}"
+        );
+    }
+}
