@@ -4,8 +4,7 @@
 use cqlite_core::{
     platform::Platform,
     schema::{
-        ClusteringColumn, ClusteringOrder, SchemaParser, SchemaRegistry, SchemaRegistryConfig,
-        TableSchema,
+        ClusteringColumn, ClusteringOrder, SchemaRegistry, SchemaRegistryConfig, TableSchema,
     },
     types::ComparatorType,
     Config,
