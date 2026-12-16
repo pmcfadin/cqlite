@@ -70,7 +70,7 @@ else
   # golden_path_partition_lookup_tests.rs flaked a full gate of record. Scan the
   # TOP-LEVEL files here NON-RECURSIVELY (each `tests/*.rs` passed as an explicit file
   # arg, so os.walk does not descend). The deeper subtrees (tests/src,
-  # tests/bulletproof, tests/integration, tests/benchmarks) carry
+  # tests/sstable_reading, tests/bulletproof, tests/integration, tests/benchmarks) carry
   # a broad pre-existing set of latency asserts PLUS genuine false positives — a
   # `config.timeout.as_secs() > 0` config check and a `timer.elapsed() >= 20ms`
   # deliberate-delay LOWER bound — so a full recursive sweep is deferred (cf. the #2705

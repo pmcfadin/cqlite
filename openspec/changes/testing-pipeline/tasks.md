@@ -37,7 +37,10 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
       (the three CRC files, 2 exact-duplicate tests dropped), `small_header_security` (sstable_security_test),
       `small_database_contracts` (test_query_fix + 3 of schema_parity_test's 7 tests; the 3 are the ones no other
       test covers, one more than the decision's 2 because `validate_schema` has no other test). The root keeps
-      six explicit `[[test]]` entries, the files the gate runs through `cqlite-integration-tests`.)
+      six explicit `[[test]]` entries, the files the gate runs through `cqlite-integration-tests`. The 8 "deleted"
+      files and `tests/sstable_reading/` are unbuilt now (`autotests = false`, no `[[test]]` entry, their
+      `test-tiers.yml` entries removed) but still on disk: the file deletions are split out into a separate PR
+      so roborev can review this diff, #3252.)
 - [ ] 2.5 Fix, delete or move to L the 164 quarantined CLI tests. Half done (owner decisions 2026-12-16): "164" is the default-feature test count of the 8 gate-quarantined `cqlite-cli` binaries (211 with the never-enabled `integration-tests` feature). Fixed and released: `parquet_writer_tests` (S), `comprehensive_select_test` (M, fails closed per table), `table_snapshot_tests` (M, goldens refreshed); `error_handling_tests`' injection and traversal cases are ported to `cli_security_tests`. Still quarantined exactly as before, to be deleted in a separate PR (the deletions are split out so roborev can review the diff, #3252): `integration_sstable_tests`, `end_to_end_tests`, `error_handling_tests`, `integration_tests`, `test_runner`. That PR also drops the `integration-tests` feature and the gate's `QUARANTINE=` list; tick this task there.
 - [x] 2.6 Move flight memory-scaling tests and other duration-rule L tests (crash-consistency's two 39 s
       tests, `find_corpus`) to L binaries. (Crash-consistency and `find_corpus` moved to `large_crash_consistency` and
