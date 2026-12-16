@@ -327,6 +327,24 @@ fn test_query_text_command_injection_is_not_executed() {
     std::fs::write(&keep, "keep").unwrap();
     let k = keep.to_str().unwrap();
 
+    let run = |query: &str| {
+        Command::cargo_bin("cqlite")
+            .unwrap()
+            .current_dir(scratch.path())
+            .args(["--database", db_path.to_str().unwrap(), "query", query])
+            .output()
+            .unwrap()
+    };
+
+    // Control: a benign query against the same scratch database succeeds, so the
+    // payloads below fail in query handling, not because the database won't open.
+    let control = run("SELECT * FROM system.local");
+    assert!(
+        control.status.success(),
+        "control query must succeed against the scratch database: {}",
+        String::from_utf8_lossy(&control.stderr)
+    );
+
     let attempts = [
         format!("; touch {s}"),
         format!("| touch {s}"),
@@ -338,16 +356,16 @@ fn test_query_text_command_injection_is_not_executed() {
     ];
 
     for injection in &attempts {
-        let output = Command::cargo_bin("cqlite")
-            .unwrap()
-            .current_dir(scratch.path())
-            .args(["--database", db_path.to_str().unwrap(), "query", injection])
-            .output()
-            .unwrap();
+        let output = run(injection);
 
         assert!(
             !output.status.success(),
             "injection text {injection:?} must be rejected as an invalid query"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("Failed to execute query"),
+            "injection text {injection:?} must be rejected by query handling, not earlier: {stderr}"
         );
         assert!(
             !sentinel.exists(),
@@ -363,4 +381,18 @@ fn test_query_text_command_injection_is_not_executed() {
             "injection text {injection:?} executed a shell command: {stdout}"
         );
     }
+
+    // A payload behind a valid SELECT is currently ACCEPTED: the CLI ignores
+    // trailing text after a statement (#4722). Until that is a parse error, the
+    // invariant pinned here is the security one: nothing is executed.
+    let output = run(&format!("SELECT * FROM system.local; touch {s}"));
+    assert!(
+        output.status.code().is_some(),
+        "SELECT-prefixed injection killed the CLI: {:?}",
+        output.status
+    );
+    assert!(
+        !sentinel.exists(),
+        "SELECT-prefixed injection executed a shell command"
+    );
 }
