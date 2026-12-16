@@ -265,21 +265,30 @@ fn test_dataset_name_handles_unicode() {
 // ---------------------------------------------------------------------------
 
 /// Hostile `--database` values must never leak or modify the file they name.
+/// Every target lives inside a scratch hierarchy, so even a real traversal bug
+/// cannot read or damage anything on the host.
 #[test]
 fn test_database_path_traversal_does_not_read_or_modify_target() {
     let scratch = TempDir::new().unwrap();
-    let passwd_before = std::fs::read("/etc/passwd").ok();
+    // The CLI runs three levels down; the secret sits outside its working directory.
+    let cwd = scratch.path().join("a").join("b").join("c");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let secret = scratch.path().join("secret.txt");
+    let secret_text = "cqlite-traversal-sentinel-7f3a9c";
+    std::fs::write(&secret, secret_text).unwrap();
+    let secret_abs = secret.to_str().unwrap().to_string();
 
     for path in [
-        "../../../../../../../../etc/passwd",
-        "/proc/self/mem",
-        "..\\..\\..\\windows\\system32\\config\\sam",
-        "\\\\server\\share\\file",
+        "../../../secret.txt".to_string(),
+        "./../b/../../../secret.txt".to_string(),
+        secret_abs.clone(),
+        "..\\..\\..\\secret.txt".to_string(),
+        "\\\\server\\share\\file".to_string(),
     ] {
         let output = Command::cargo_bin("cqlite")
             .unwrap()
-            .current_dir(scratch.path())
-            .args(["--database", path, "admin", "info"])
+            .current_dir(&cwd)
+            .args(["--database", &path, "admin", "info"])
             .output()
             .unwrap();
 
@@ -295,16 +304,15 @@ fn test_database_path_traversal_does_not_read_or_modify_target() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(
-            !combined.contains("root:x:0:0"),
+            !combined.contains(secret_text),
             "database path {path:?} leaked file contents: {combined}"
         );
+        assert_eq!(
+            std::fs::read_to_string(&secret).unwrap(),
+            secret_text,
+            "database path {path:?} modified the file it named"
+        );
     }
-
-    assert_eq!(
-        std::fs::read("/etc/passwd").ok(),
-        passwd_before,
-        "a traversal --database path modified /etc/passwd"
-    );
 }
 
 /// Shell metacharacters in the query text must be treated as query text: the
@@ -315,6 +323,10 @@ fn test_query_text_command_injection_is_not_executed() {
     let db_path = scratch.path().join("injection_test.db");
     let sentinel = scratch.path().join("pwned");
     let s = sentinel.to_str().unwrap();
+    // A file the deletion payload targets; it must survive every attempt.
+    let keep = scratch.path().join("keep.txt");
+    std::fs::write(&keep, "keep").unwrap();
+    let k = keep.to_str().unwrap();
 
     let attempts = [
         format!("; touch {s}"),
@@ -322,7 +334,7 @@ fn test_query_text_command_injection_is_not_executed() {
         format!("&& touch {s}"),
         format!("`touch {s}`"),
         format!("$(touch {s})"),
-        "; rm -rf /".to_string(),
+        format!("; rm -f {k}"),
         "&& echo hacked".to_string(),
     ];
 
@@ -341,6 +353,10 @@ fn test_query_text_command_injection_is_not_executed() {
         assert!(
             !sentinel.exists(),
             "injection text {injection:?} executed a shell command"
+        );
+        assert!(
+            keep.exists(),
+            "injection text {injection:?} executed a shell deletion"
         );
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
