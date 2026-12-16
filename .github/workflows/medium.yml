@@ -112,7 +112,7 @@ jobs:
           echo "M_RUN_SECS=$(( end - start ))" >> "$GITHUB_ENV"
           wall=$(( end - JOB_START ))
           verdict=$([ "$wall" -le 600 ] && echo within || echo OVER)
-          echo "### M total (build and setup + M run) = ${wall}s (build done at +$(( BUILD_DONE - JOB_START ))s, M run ${end}-${start}), ${verdict} the 600 s budget (advisory, never fails)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### M total (build and setup + M run) = ${wall}s (build done at +$(( BUILD_DONE - JOB_START ))s, M run $(( end - start ))s), ${verdict} the 600 s budget (advisory, never fails)" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
       - name: Run the S tier
