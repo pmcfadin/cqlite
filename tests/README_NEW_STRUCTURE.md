@@ -20,7 +20,6 @@ tests/
 ├── unit/                              ← Unit test suites  
 ├── benchmarks/                        ← Performance benchmarks
 ├── e2e/                               ← End-to-end tests
-├── sstable_reading/                   ← SSTable format tests
 ├── TESTING_CONSOLIDATION_PLAN.md      ← Full consolidation plan
 └── README_NEW_STRUCTURE.md            ← This file
 ```
