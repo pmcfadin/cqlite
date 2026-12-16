@@ -85,9 +85,11 @@ runner after D2, and then change only by a reviewed diff.
 ### D5: The M check, and the cutover
 
 **Chosen:** a new workflow `medium.yml` with one required context. Its jobs:
-1. `build`: one cached build (rust-cache plus sccache) producing a nextest archive per declared feature
-   set;
-2. `small` and `medium` shards running from the archive;
+1. one job per declared feature set (a matrix), each doing a cached build of that set's test binaries
+   and running its `small` and `medium` tiers in place, in the same job;
+2. a nextest archive only if a feature set ever needs its tiers sharded across jobs (amended by owner
+   decision Q71, 2026-12-16: on the #4718 prototype, moving a 2.1 GiB archive between jobs cost more
+   than it saved, 17.8 min end to end against about 7.5 min for build and M in one job);
 3. the `python` and `node` lanes in parallel;
 4. the Cassandra-reads-output job (D6);
 5. `static`: fmt, clippy over the declared matrix, and the policy and inventory checks.

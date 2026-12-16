@@ -50,7 +50,7 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
 
 ## 4. M check (surface: `.github/workflows/medium.yml`)
 
-- [ ] 4.1 Cached build to nextest archives per feature set; S and M shards from the archive. (Prototype:
+- [ ] 4.1 One job per feature set: cached build, S and M run in place (D5 as amended, Q71). (Prototype:
       `medium.yml`, default set only, non-required, PR trigger scoped to the pipeline's files until green.
       First timings, ubuntu-24.04, 2026-12-04: S 6,814 tests in 34 s, M 3,336 in 81 s; the default-set
       archive was 6.9 GiB with line tables and 2.1 GiB without debug info, and moving it dominated: end to
