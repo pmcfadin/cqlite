@@ -205,7 +205,7 @@ if [ "$METADATA_PARSER" -eq 1 ]; then
   assert_verdict "test-only-allows" ALLOW \
     "cqlite-core/tests/write_read_roundtrip.rs" \
     "cqlite-core/tests/compaction_integration.rs" \
-    "cqlite-cli/tests/integration_tests.rs" \
+    "cqlite-cli/tests/cli_security_tests.rs" \
     "tests/cache_metrics_test.rs" \
     "bindings/python/tests/test_parity.py"
 else
@@ -215,7 +215,7 @@ else
   assert_verdict "test-only-allows (no parser, fail-closed)" REFUSE \
     "cqlite-core/tests/write_read_roundtrip.rs" \
     "cqlite-core/tests/compaction_integration.rs" \
-    "cqlite-cli/tests/integration_tests.rs" \
+    "cqlite-cli/tests/cli_security_tests.rs" \
     "tests/cache_metrics_test.rs" \
     "bindings/python/tests/test_parity.py"
 fi
