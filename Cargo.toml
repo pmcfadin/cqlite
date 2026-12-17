@@ -42,6 +42,10 @@ version = "0.19.0"
 edition = "2021"
 rust-version.workspace = true
 publish = false
+# #4259 task 2.4: no auto-discovered tests/*.rs binaries. The six explicit [[test]] entries below
+# are the files the gate runs through `cqlite-integration-tests` (tests/Cargo.toml points at the
+# same sources); everything else formerly auto-discovered was deleted or folded into cqlite-core.
+autotests = false
 
 [dependencies]
 cqlite-core = { path = "cqlite-core" }
@@ -63,6 +67,30 @@ crc32fast = { workspace = true }
 # Required so that the integration tests in tests/ that import cqlite_tests
 # (issue #514) can compile when the root cqlite package is also a target.
 cqlite-integration-tests = { path = "tests" }
+
+[[test]]
+name = "comprehensive_component_integration_tests"
+path = "tests/comprehensive_component_integration_tests.rs"
+
+[[test]]
+name = "fixture_specific_integration_tests"
+path = "tests/fixture_specific_integration_tests.rs"
+
+[[test]]
+name = "golden_path_get_operations_tests"
+path = "tests/golden_path_get_operations_tests.rs"
+
+[[test]]
+name = "golden_path_partition_lookup_tests"
+path = "tests/golden_path_partition_lookup_tests.rs"
+
+[[test]]
+name = "golden_path_scan_operations_tests"
+path = "tests/golden_path_scan_operations_tests.rs"
+
+[[test]]
+name = "golden_path_summary_index_integration_tests"
+path = "tests/golden_path_summary_index_integration_tests.rs"
 
 [workspace.package]
 version = "0.19.0"

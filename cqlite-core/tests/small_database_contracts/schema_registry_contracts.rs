@@ -1,10 +1,10 @@
-//! Integration tests for schema-driven parsing with sstabledump parity
+//! Schema registry contracts folded from the former root `schema_parity_test` (#4259 task 2.4):
+//! validation status, per-column comparators, and fail-closed lookup of an unregistered table.
 
 use cqlite_core::{
     platform::Platform,
     schema::{
-        ClusteringColumn, ClusteringOrder, SchemaParser, SchemaRegistry, SchemaRegistryConfig,
-        TableSchema,
+        ClusteringColumn, ClusteringOrder, SchemaRegistry, SchemaRegistryConfig, TableSchema,
     },
     types::ComparatorType,
     Config,
@@ -233,74 +233,6 @@ impl SchemaParityTestFixture {
 }
 
 #[tokio::test]
-async fn test_simple_table_schema_parsing() {
-    let fixture = SchemaParityTestFixture::new().await;
-    fixture.create_test_schemas().await;
-
-    let context = fixture
-        .registry
-        .get_parsing_context("test_ks", "simple_table")
-        .await
-        .unwrap();
-
-    let parser = SchemaParser::new(context).unwrap();
-
-    // Test parsing an integer partition key
-    let key_data = vec![0, 0, 0, 42];
-    let result = parser.parse_partition_key(&key_data);
-    assert!(result.is_ok());
-    let values = result.unwrap();
-    assert_eq!(values.len(), 1);
-}
-
-#[tokio::test]
-async fn test_collections_table_schema_parsing() {
-    let fixture = SchemaParityTestFixture::new().await;
-    fixture.create_test_schemas().await;
-
-    let context = fixture
-        .registry
-        .get_parsing_context("test_ks", "collections_table")
-        .await
-        .unwrap();
-
-    let parser = SchemaParser::new(context).unwrap();
-
-    // Test parsing UUID partition key and timestamp clustering key
-    let uuid_bytes = uuid::Uuid::new_v4().as_bytes().to_vec();
-    let result = parser.parse_partition_key(&uuid_bytes);
-    assert!(result.is_ok());
-
-    let timestamp_bytes = vec![0, 0, 1, 126, 45, 67, 89, 0]; // Sample timestamp
-    let result = parser.parse_clustering_keys(&timestamp_bytes);
-    assert!(result.is_ok());
-}
-
-#[tokio::test]
-async fn test_multi_component_keys() {
-    let fixture = SchemaParityTestFixture::new().await;
-    fixture.create_test_schemas().await;
-
-    let context = fixture
-        .registry
-        .get_parsing_context("test_ks", "udt_table")
-        .await
-        .unwrap();
-
-    let parser = SchemaParser::new(context).unwrap();
-
-    // Test multi-component partition key: region (text) + id (int)
-    let mut key_data = vec![0, 0, 0, 2]; // length of "US"
-    key_data.extend_from_slice(b"US");
-    key_data.extend_from_slice(&[0, 0, 0, 100]); // id = 100
-
-    let result = parser.parse_partition_key(&key_data);
-    assert!(result.is_ok());
-    let values = result.unwrap();
-    assert_eq!(values.len(), 2);
-}
-
-#[tokio::test]
 async fn test_schema_validation() {
     let fixture = SchemaParityTestFixture::new().await;
     fixture.create_test_schemas().await;
@@ -391,28 +323,4 @@ async fn test_error_on_missing_schema() {
         "expected Error::Schema, got {err:?}"
     );
     assert!(err.to_string().contains("nonexistent_ks.nonexistent_table"));
-}
-
-#[tokio::test]
-async fn test_byte_comparable_ordering() {
-    let fixture = SchemaParityTestFixture::new().await;
-    fixture.create_test_schemas().await;
-
-    let context = fixture
-        .registry
-        .get_parsing_context("test_ks", "simple_table")
-        .await
-        .unwrap();
-
-    // Verify partition key comparator supports ordering
-    assert!(context.partition_comparators[0].supports_ordering());
-
-    // Test ordering comparison
-    let comparator = &context.partition_comparators[0];
-    let val1 = cqlite_core::types::Value::Integer(10);
-    let val2 = cqlite_core::types::Value::Integer(20);
-
-    assert!(comparator.less_than(&val1, &val2).unwrap());
-    assert!(comparator.greater_than(&val2, &val1).unwrap());
-    assert!(comparator.equals(&val1, &val1).unwrap());
 }

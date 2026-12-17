@@ -9,7 +9,6 @@
 
 use cqlite_core::storage::sstable::chunk_decompressor::ChunkDecompressor;
 use cqlite_core::storage::sstable::compression_info::CompressionInfo;
-use std::io::Cursor;
 
 #[cfg(test)]
 mod tests {
@@ -148,34 +147,7 @@ mod tests {
         }
     }
 
-    /// Verify that corrupt inline CRC bytes in a fake Data.db record cause an error
-    /// that references CRC/checksum/mismatch — not a vague decompression guess.
-    #[test]
-    fn test_corrupt_data_db_inline_crc_rejected() {
-        // 8-byte fake "compressed" payload + 4-byte wrong CRC
-        let mut fake_data_db: Vec<u8> = vec![0xFF; 8];
-        fake_data_db.extend_from_slice(&0xDEADBEEFu32.to_be_bytes());
-
-        // Two offsets so delta = 12 → compressed_len = 12 - 4 = 8
-        let info = CompressionInfo {
-            algorithm: "LZ4Compressor".to_string(),
-            option_pairs: vec![],
-            chunk_length: 65536,
-            max_compressed_length: i32::MAX as u32,
-            data_length: 65536,
-            chunk_offsets: vec![0, 12],
-        };
-
-        let mut decomp = ChunkDecompressor::new(info, CassandraVersion::V5_0Release).unwrap();
-        let mut reader = Cursor::new(fake_data_db);
-
-        let result = decomp.read_data(&mut reader, 0, 4);
-        assert!(result.is_err(), "Expected CRC error, got Ok");
-
-        let msg = result.unwrap_err().to_string().to_lowercase();
-        assert!(
-            msg.contains("crc") || msg.contains("checksum") || msg.contains("mismatch"),
-            "Error should reference CRC, got: {msg}"
-        );
-    }
+    // `test_corrupt_data_db_inline_crc_rejected` was dropped in the #4259 task 2.4 fold: it was
+    // input-for-input identical (payload 0xFF*8, CRC 0xDEADBEEF, offsets [0, 12], same CRC/checksum/
+    // mismatch assertion) to `comprehensive_compression_crc_validation::test_corrupt_inline_crc_detected`.
 }

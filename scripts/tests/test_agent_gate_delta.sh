@@ -206,7 +206,7 @@ if [ "$METADATA_PARSER" -eq 1 ]; then
     "cqlite-core/tests/write_read_roundtrip.rs" \
     "cqlite-core/tests/compaction_integration.rs" \
     "cqlite-cli/tests/integration_tests.rs" \
-    "tests/cache_metrics_test.rs" \
+    "tests/golden_path_get_operations_tests.rs" \
     "bindings/python/tests/test_parity.py"
 else
   skip "SKIP: no jq/python3 metadata parser — .rs ALLOW cases require cargo metadata (test-only-allows)"
@@ -216,7 +216,7 @@ else
     "cqlite-core/tests/write_read_roundtrip.rs" \
     "cqlite-core/tests/compaction_integration.rs" \
     "cqlite-cli/tests/integration_tests.rs" \
-    "tests/cache_metrics_test.rs" \
+    "tests/golden_path_get_operations_tests.rs" \
     "bindings/python/tests/test_parity.py"
 fi
 
@@ -336,7 +336,7 @@ nested_out=$(printf '%s\n' "cqlite-core/tests/write_read_roundtrip/type_coverage
   | bash "$GATE" --delta-classify 2>/dev/null)
 if [ "$METADATA_PARSER" -eq 1 ]; then
   assert_verdict "top-level-integration-target-allows" ALLOW "cqlite-core/tests/compaction_integration.rs"
-  assert_verdict "top-level-integration-root-allows" ALLOW "tests/cache_metrics_test.rs"
+  assert_verdict "top-level-integration-root-allows" ALLOW "tests/golden_path_get_operations_tests.rs"
   # Per-file check: in a mixed nested-helper + top-level-target diff, the nested
   # helper is the one marked REFUSE while the top-level target stays ALLOW.
   if grep -qxF "REFUSE cqlite-core/tests/write_read_roundtrip/type_coverage.rs" <<<"$nested_out" \
@@ -351,7 +351,7 @@ else
   # Degraded fail-closed: without a parser even a real top-level --test target
   # REFUSES, so both the nested helper and the top-level target REFUSE.
   assert_verdict "top-level-integration-target-refuses (no parser, fail-closed)" REFUSE "cqlite-core/tests/compaction_integration.rs"
-  assert_verdict "top-level-integration-root-refuses (no parser, fail-closed)" REFUSE "tests/cache_metrics_test.rs"
+  assert_verdict "top-level-integration-root-refuses (no parser, fail-closed)" REFUSE "tests/golden_path_get_operations_tests.rs"
   if grep -qxF "REFUSE cqlite-core/tests/write_read_roundtrip/type_coverage.rs" <<<"$nested_out" \
      && grep -qxF "REFUSE cqlite-core/tests/write_read_roundtrip.rs" <<<"$nested_out"; then
     ok "nested-vs-target (no parser): both nested helper and top-level target REFUSE (fail-closed)"

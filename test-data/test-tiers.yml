@@ -90,26 +90,12 @@ tests:
   - {target: "cassandra-parity::tier_contract_tests", tier: medium}
   - {target: "cassandra-parity::workflow_check_tests", tier: medium}
   # --- cqlite ---
-  - {target: "cqlite::P0_4_modern_format_tests", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::cache_metrics_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::ci_crc_corruption_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
   - {target: "cqlite::comprehensive_component_integration_tests", tier: medium}
-  - {target: "cqlite::comprehensive_compression_crc_validation", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::compression_crc_validation_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
   - {target: "cqlite::fixture_specific_integration_tests", tier: medium}
   - {target: "cqlite::golden_path_get_operations_tests", tier: medium}
   - {target: "cqlite::golden_path_partition_lookup_tests", tier: medium}
   - {target: "cqlite::golden_path_scan_operations_tests", tier: medium}
   - {target: "cqlite::golden_path_summary_index_integration_tests", tier: medium}
-  - {target: "cqlite::schema_discovery_integration_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::schema_discovery_simple_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::schema_integration_tests", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::schema_parity_test", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::security_integration_tests", tier: small, provisional: true, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::sstable_reading_validation", tier: medium, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::sstable_security_test", tier: medium, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::test_import_validation", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
-  - {target: "cqlite::test_query_fix", tier: small, disposition: quarantined, issue: 4259, expires: 2027-03-31}  # runs in NO gate component today; fate decided in task 2.4
   # --- cqlite-cli ---
   - {target: "cqlite-cli", tier: small}  # split S:322 M:0 L:0; per-module split is phase 2.7
   - {target: "cqlite-cli::bin/cqlite", tier: small}  # split S:311 M:0 L:0; per-module split is phase 2.7
@@ -419,6 +405,9 @@ tests:
   - {target: "cqlite-core::medium_vector", tier: medium}
   - {target: "cqlite-core::small_write_byte_parity", tier: small}
   - {target: "cqlite-core::small_compaction_reconcile", tier: small}
+  - {target: "cqlite-core::small_crc_synthetic", tier: small}
+  - {target: "cqlite-core::small_header_security", tier: small}
+  - {target: "cqlite-core::small_database_contracts", tier: small}
   - {target: "cqlite-core::medium_bti_read_paths", tier: medium}
   - {target: "cqlite-core::medium_sstable_components", tier: medium}
   - {target: "cqlite-core::medium_compression_scan", tier: medium}
