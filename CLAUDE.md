@@ -9,12 +9,13 @@ Each rule says what, why, how it is checked, and one issue to read.
 CQLite is a Rust library for local Apache Cassandra SSTable access: it reads (and writes) Cassandra 5.0
 data files without a cluster. Single Linux dev box; the multi-machine fleet was retired 2026-11-01.
 
-**Status** (Nov 2026): v0.18.0 shipped as the SSTable toolbox release (`cqlite verify`/`sweep` #4194,
-`salvage` #4196, `rebuild` #4197, raw SSTable view #4222, arrow 59 / DataFusion 55.1 with Rust floor 1.95
-#4236). Milestone 0.19 is a read-only forensics release: Vortex export #4237, audit #4195, find #4205,
-diagnose #4204, explain #4193, with extract/split #4199 as a stretch item. Plan, work order and release
-criteria: `docs/development/release-0.19-plan.md`. Milestone 0.20: the write verbs of epic #4192 (scrub /
-convert / rekey / tombstones / diff / purge). Later: M6 (WASM bindings), M7 (perf validation, v1.0).
+**Status** (Dec 2026): v0.19.1 is the latest release (0.19 = read-only forensics: Vortex export, audit,
+find, diagnose, explain; shipped 2026-11-27, patch 2026-11-28). Milestone 0.20 is the testing-pipeline
+release, epic #4259: S/M/L test tiers, with M as the single required CI check and gate of record (~10 min);
+L runs nightly, weekly and at release; property and fuzz campaigns run off CI. Plan of record: OpenSpec
+change `openspec/changes/testing-pipeline/` (proposal, design, `tasks.md` for progress). Milestone 0.21: the
+write verbs of epic #4192 (scrub / convert / rekey / tombstones / diff / purge). Later: M6 (WASM bindings),
+M7 (perf validation, v1.0).
 
 ## Where things are
 
