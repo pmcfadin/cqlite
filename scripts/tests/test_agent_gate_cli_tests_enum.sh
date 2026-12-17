@@ -14,8 +14,8 @@
 #
 # The fix runs TWO feature-correct passes, both derived off the tests/*.rs glob:
 #   PASS 1  cargo test --package cqlite-cli --test <default...>  (default/read-only)
-#           — the glob MINUS required-features targets MINUS a documented QUARANTINE
-#             of pre-existing-red targets. Auto-covers current AND future read-only
+#           — the glob MINUS required-features targets (no quarantine since
+#             #4259 task 2.5). Auto-covers current AND future read-only
 #             files.
 #   PASS 2  cargo test --package cqlite-cli --features write-support --test <ws...>
 #           — the write-support-gated targets, DERIVED (not hardcoded) from
@@ -25,10 +25,10 @@
 #             a write-capable binary and fail them).
 #
 # Fast + hermetic by design: it asserts the SHAPE of the cli-tests command in
-# agent-gate.sh (two derived passes, no unit_tests allowlist, documented quarantine,
+# agent-gate.sh (two derived passes, no unit_tests allowlist, no quarantine,
 # fail-closed guards, dataset-guarded) and behaviorally exercises the fail-closed
 # zero-file guard, the write-support target-derivation awk, and the Pass-1
-# set-subtraction (glob - required-features - quarantine). It NEVER runs cargo.
+# set-subtraction (glob - required-features). It NEVER runs cargo.
 #
 # Run standalone:   bash scripts/tests/test_agent_gate_cli_tests_enum.sh
 # Or via the gate:  scripts/agent-gate.sh runs it as part of `tooling-tests`.
@@ -103,12 +103,13 @@ else
   ok "cli-tests no longer names unit_tests explicitly (covered by the PASS 1 glob; #2039 fixed)"
 fi
 
-# 4. Quarantine: pre-existing-red targets must be EXCLUDED loudly + tracked, never
-#    silently unrun. Assert the QUARANTINE var + the loud runtime notice exist.
-if grep -q 'QUARANTINE=' <<<"$CLI_BLOCK" && grep -q 'QUARANTINED pre-existing-red' <<<"$CLI_BLOCK"; then
-  ok "cli-tests declares a documented QUARANTINE and prints it loudly at runtime"
+# 4. No quarantine (#4259 task 2.5): the QUARANTINE list and its notice are retired. Every
+#    target runs in a pass or is a required-features target named loudly (check 5). A parked
+#    target would be silently unrun again, so assert the mechanism is gone.
+if grep -q 'QUARANTINE' <<<"$CLI_BLOCK"; then
+  bad "cli-tests reintroduced a QUARANTINE list (#4259 task 2.5 retired it; fix or delete, never park)"
 else
-  bad "cli-tests lacks a documented + loudly-printed QUARANTINE (#2039 honesty rule)"
+  ok "cli-tests has no QUARANTINE list (every tests/*.rs target runs or is named EXCLUDED)"
 fi
 
 # 5. Honesty: required-features targets excluded from BOTH passes (delta-export/
@@ -238,29 +239,28 @@ else
 fi
 
 # 11. Behavioral check of the Pass-1 default set subtraction (glob - required-features
-#    - quarantine). Build a synthetic tests/ + reuse the synthetic Cargo.toml above,
+#    ). Build a synthetic tests/ + reuse the synthetic Cargo.toml above,
 #    then reproduce the gate's derivation and assert the excluded targets are gone and
 #    a plain new read-only file is INCLUDED.
 mkdir -p "$tmp/pass1/tests"
 for n in unit_tests read_sstable_stdout_tests a_new_readonly_test \
          delta_export_tests cli_dml_integration_tests issue_1581_query_stream_memory \
-         new_write_target comprehensive_select_test table_snapshot_tests; do
+         new_write_target; do
   : >"$tmp/pass1/tests/$n.rs"
 done
-QUARANTINE_T="comprehensive_select_test table_snapshot_tests"
 all_t=$(for f in "$tmp"/pass1/tests/*.rs; do basename "$f" .rs; done | sort -u)
 rf_t=$(awk -F\" "/^[[:space:]]*name[[:space:]]*=/{cur=\$2} /^[[:space:]]*required-features[[:space:]]*=/{if(cur!=\"\")print cur}" "$tmp/Cargo.toml" | sort -u)
-default_t=$(grep -vxF -f <(printf "%s\n" $rf_t $QUARANTINE_T) <<<"$all_t")
+default_t=$(grep -vxF -f <(printf "%s\n" $rf_t) <<<"$all_t")
 
-# Required-features targets and quarantined targets must be EXCLUDED from Pass 1.
+# Required-features targets must be EXCLUDED from Pass 1.
 excluded_ok=1
-for n in delta_export_tests cli_dml_integration_tests issue_1581_query_stream_memory new_write_target comprehensive_select_test table_snapshot_tests; do
+for n in delta_export_tests cli_dml_integration_tests issue_1581_query_stream_memory new_write_target; do
   grep -qx "$n" <<<"$default_t" && excluded_ok=0
 done
 if [ "$excluded_ok" -eq 1 ]; then
-  ok "Pass-1 subtraction excludes required-features + quarantined targets"
+  ok "Pass-1 subtraction excludes required-features targets"
 else
-  bad "Pass-1 subtraction leaked a required-features or quarantined target into the default set"
+  bad "Pass-1 subtraction leaked a required-features target into the default set"
 fi
 # A plain new read-only file must be INCLUDED (auto-coverage of future files).
 if grep -qx 'a_new_readonly_test' <<<"$default_t" && grep -qx 'read_sstable_stdout_tests' <<<"$default_t"; then
