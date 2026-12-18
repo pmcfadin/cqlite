@@ -21,6 +21,8 @@ pub(crate) mod comparator_value_parsing; // Standalone comparator-based parsing 
 mod custom_scalar;
 mod frozen_value_parsing; // FROZEN collection i32-BE element framing (issue #2339)
 mod key_parsing;
+// Per-thread memo of resolved schema type strings.
+mod resolved_type_memo;
 // `pub(crate)` (not `pub`) so the in-crate `fuzz_support` driver (issue #1614)
 // can reach `V5CompressedLegacyParser::parse_block_emit` for the block-emit fuzz
 // target. This widens crate-internal visibility only — the module and its

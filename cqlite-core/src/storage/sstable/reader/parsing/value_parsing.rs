@@ -429,8 +429,8 @@ impl SSTableReader {
         value_data: &[u8],
         data_type: &str,
     ) -> Result<Value> {
-        // Convert data type string directly to ComparatorType for decoding
-        let comparator = ComparatorType::from_data_type(data_type)?;
+        // Resolve the type string to its ComparatorType (memoised per thread).
+        let comparator = super::resolved_type_memo::resolve_data_type(data_type)?;
 
         // Structural types keep this reader's recursion + modern-format guards;
         // every scalar (incl. schema-derived Custom) routes through the ONE scalar
@@ -440,7 +440,7 @@ impl SSTableReader {
         // inner types accumulate depth and are capped by MAX_VALUE_NESTING_DEPTH
         // (issue #1632) so a corrupt/adversarial deeply-nested type errors rather
         // than overflowing the stack.
-        match &comparator {
+        match &*comparator {
             ComparatorType::List(element_comparator) => {
                 self.parse_list_value(value_data, element_comparator, 0)
             }
