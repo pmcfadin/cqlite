@@ -213,6 +213,79 @@ async fn collection_scalar_elements_decode_typed_not_blob() {
     );
 }
 
+/// `parse_value_with_schema_type` resolves its type string through a per-thread
+/// memo (`resolved_type_memo`). A repeat of a type string (a memo hit) must
+/// decode exactly as its first sighting (a miss, which runs
+/// `ComparatorType::from_data_type`) did, for values that decode and for values
+/// and type strings that are refused.
+#[tokio::test]
+async fn repeated_type_string_decodes_as_first_sighting() {
+    let Some(reader) = open_reader().await else {
+        return;
+    };
+
+    let int = 42i32.to_be_bytes();
+    let bigint = 42i64.to_be_bytes();
+    let mut list_int = Vec::new();
+    list_int.extend_from_slice(&encode_vuint(2));
+    for v in [7i32, -7i32] {
+        list_int.extend_from_slice(&encode_vuint(4));
+        list_int.extend_from_slice(&v.to_be_bytes());
+    }
+    // (type string, value bytes, must decode)
+    let cases: [(&str, &[u8], bool); 16] = [
+        ("int", &int, true),
+        ("INT", &int, true),
+        (" int ", &int, true),
+        ("integer", &int, true),
+        ("bigint", &bigint, true),
+        ("boolean", &[1], true),
+        ("text", b"hello", true),
+        ("list<int>", &list_int, true),
+        ("int", &[1, 2], false),
+        ("set<int>", &list_int, false),
+        ("map<text,text>", &[0xff], false),
+        ("tuple<int,text>", &[0xff], false),
+        ("frozen<list<int>>", &[0xff], false),
+        ("json", b"{}", false),
+        ("map<int>", &int, false),
+        ("frozen<int>", &int, false),
+    ];
+    for (data_type, bytes, must_decode) in cases {
+        let first = format!(
+            "{:?}",
+            reader.parse_value_with_schema_type(bytes, data_type)
+        );
+        for _ in 0..3 {
+            let again = reader.parse_value_with_schema_type(bytes, data_type);
+            if must_decode {
+                assert!(again.is_ok(), "{data_type:?} must decode: {again:?}");
+            }
+            assert_eq!(
+                format!("{again:?}"),
+                first,
+                "a repeat of {data_type:?} must decode as its first sighting"
+            );
+        }
+    }
+    // The two refused type strings stay refused on every call.
+    for data_type in ["map<int>", "frozen<int>"] {
+        assert!(reader
+            .parse_value_with_schema_type(&int, data_type)
+            .is_err());
+    }
+    // Spellings of one type are separate memo keys with the same decode.
+    let lower = reader.parse_value_with_schema_type(&int, "int").unwrap();
+    for data_type in ["INT", " int ", "integer"] {
+        assert_eq!(
+            reader
+                .parse_value_with_schema_type(&int, data_type)
+                .unwrap(),
+            lower
+        );
+    }
+}
+
 /// Always-run coverage of the core scalar-decode fix (issue #1627, roborev
 /// finding 2).
 ///
@@ -225,9 +298,11 @@ async fn collection_scalar_elements_decode_typed_not_blob() {
 /// produced only by `SSTableReader::open`), so these tests instead drive, with
 /// no binary fixture, the exact two-step decode the block-path methods perform:
 ///
-/// 1. `ComparatorType::from_data_type(<schema type string>)` — the first line of
-///    `parse_value_with_schema_type` — mapping the schema-derived type to a
-///    concrete (non-blob) `ComparatorType` variant, and
+/// 1. `ComparatorType::from_data_type(<schema type string>)` — the resolution
+///    `parse_value_with_schema_type` starts with (through `resolved_type_memo`,
+///    which runs it on a type string's first sighting and reuses its result) —
+///    mapping the schema-derived type to a concrete (non-blob) `ComparatorType`
+///    variant, and
 /// 2. the authoritative decoders those methods delegate every scalar arm to:
 ///    the free [`parse_value_with_comparator`] in `comparator_value_parsing`
 ///    (for Float32/Float/Timestamp/Varint/Decimal/Duration/Json) and
