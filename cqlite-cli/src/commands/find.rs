@@ -385,8 +385,22 @@ fn note_rows(listing: &cqlite_core::storage::sstable::generation::Listing) -> Ve
         .collect()
 }
 
+/// Probe each `Data.db` path as a generation the listing did not refuse. Never short-circuits:
+/// each failure becomes its own named row. This is the `fuzz_find` target's entry point, kept
+/// public with its pre-#4671 signature (#4724); `find` itself goes through `probe_targets`.
+pub async fn probe_generations(gens: &[PathBuf], key: &[u8], schema: &TableSchema) -> Vec<GenRow> {
+    let targets: Vec<ProbeTarget> = gens
+        .iter()
+        .map(|p| ProbeTarget {
+            data_path: p.clone(),
+            refusal: None,
+        })
+        .collect();
+    probe_targets(&targets, key, schema).await
+}
+
 /// Probe every generation. Never short-circuits: each failure becomes its own named row.
-async fn probe_generations(gens: &[ProbeTarget], key: &[u8], schema: &TableSchema) -> Vec<GenRow> {
+async fn probe_targets(gens: &[ProbeTarget], key: &[u8], schema: &TableSchema) -> Vec<GenRow> {
     let mut rows = Vec::with_capacity(gens.len());
     for target in gens {
         let path = &target.data_path;
@@ -475,7 +489,7 @@ pub async fn execute_find_command(
             std::process::exit(2);
         }
     };
-    let mut generations = probe_generations(&gens, &key, &schema).await;
+    let mut generations = probe_targets(&gens, &key, &schema).await;
     generations.extend(blocking_rows);
     let commitlog = args
         .commitlog
