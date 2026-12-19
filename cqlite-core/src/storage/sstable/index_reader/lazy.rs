@@ -48,19 +48,116 @@ pub(super) struct MaterializedIndex {
     /// read by [`IndexReader::lookup_partition`]. The keys are partition keys
     /// stored in this SSTable's own `Index.db`, so SipHash's flooding defence
     /// buys nothing on this per-request path. `key_lookup` (a `pub` field) is
-    /// left unchanged; the keys share their bytes with it through the `Arc`.
-    fast_lookup: FxHashMap<Arc<[u8]>, usize>,
+    /// left unchanged.
+    fast_lookup: FastLookup,
+}
+
+/// Longest key [`ShortKey`] holds. Covers the fixed-width partition keys
+/// (`uuid`/`timeuuid` 16 bytes, `bigint` 8, `int` 4).
+const SHORT_KEY_MAX: usize = 16;
+
+/// A key of at most [`SHORT_KEY_MAX`] bytes, held by value as its length and
+/// two machine words, so that equality is three integer compares in line
+/// instead of a call to `bcmp` on bytes behind an `Arc` pointer.
+///
+/// `(len, lo, hi)` is a lossless encoding of the key bytes: [`ShortKey::new`]
+/// maps two keys to the same value only if they are byte-for-byte equal, so a
+/// hit is still decided by a comparison of every byte of the key.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ShortKey {
+    len: usize,
+    lo: u64,
+    hi: u64,
+}
+
+impl ShortKey {
+    /// `None` when `key` is longer than [`SHORT_KEY_MAX`].
+    ///
+    /// Every byte of `key` is read into `lo` or `hi` at a position fixed by
+    /// `key.len()` alone, and `len` is part of the value:
+    /// - 8 to 16 bytes: `lo` is the first 8 bytes, `hi` the last 8 (they
+    ///   overlap when the key is shorter than 16);
+    /// - 4 to 7 bytes: `lo` is the first 4 bytes, `hi` the last 4;
+    /// - 0 to 3 bytes: the bytes one by one.
+    #[inline]
+    fn new(key: &[u8]) -> Option<Self> {
+        let len = key.len();
+        if len > SHORT_KEY_MAX {
+            return None;
+        }
+        let (lo, hi) = if let (Some(first), Some(last)) =
+            (key.first_chunk::<8>(), key.last_chunk::<8>())
+        {
+            (u64::from_ne_bytes(*first), u64::from_ne_bytes(*last))
+        } else if let (Some(first), Some(last)) = (key.first_chunk::<4>(), key.last_chunk::<4>()) {
+            (
+                u64::from(u32::from_ne_bytes(*first)),
+                u64::from(u32::from_ne_bytes(*last)),
+            )
+        } else {
+            match *key {
+                [a] => (u64::from(a), 0),
+                [a, b] => (u64::from(a), u64::from(b)),
+                [a, b, c] => (u64::from(a), u64::from(b) | (u64::from(c) << 8)),
+                _ => (0, 0),
+            }
+        };
+        Some(Self { len, lo, hi })
+    }
+}
+
+/// The map behind [`MaterializedIndex::entry_index`]: keys of at most
+/// [`SHORT_KEY_MAX`] bytes live in `short`, stored in the table itself; longer
+/// keys live in `long`, sharing their bytes with `key_lookup` through the
+/// `Arc` and compared with the ordinary slice equality. A key is in exactly
+/// one of the two, chosen by its length alone.
+struct FastLookup {
+    short: FxHashMap<ShortKey, usize>,
+    long: FxHashMap<Arc<[u8]>, usize>,
+}
+
+impl FastLookup {
+    /// Same key-to-index pairs as `key_lookup`, entry for entry.
+    fn new(key_lookup: &std::collections::HashMap<Arc<[u8]>, usize>) -> Self {
+        let short_count = key_lookup
+            .keys()
+            .filter(|key| key.len() <= SHORT_KEY_MAX)
+            .count();
+        let mut short = FxHashMap::with_capacity_and_hasher(short_count, Default::default());
+        let mut long =
+            FxHashMap::with_capacity_and_hasher(key_lookup.len() - short_count, Default::default());
+        for (key, &index) in key_lookup {
+            match ShortKey::new(key) {
+                Some(short_key) => {
+                    short.insert(short_key, index);
+                }
+                None => {
+                    long.insert(Arc::clone(key), index);
+                }
+            }
+        }
+        Self { short, long }
+    }
+
+    #[inline]
+    fn get(&self, key: &[u8]) -> Option<usize> {
+        match ShortKey::new(key) {
+            Some(short_key) => self.short.get(&short_key).copied(),
+            None => self.long.get(key).copied(),
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.short.len() + self.long.len()
+    }
 }
 
 impl MaterializedIndex {
     /// Build the cell, deriving the fast lookup map from `index_data.key_lookup`
     /// entry for entry, so both maps hold the same key-to-index pairs.
     pub(super) fn new(index_data: IndexData, fully_parsed: bool) -> Self {
-        let mut fast_lookup =
-            FxHashMap::with_capacity_and_hasher(index_data.key_lookup.len(), Default::default());
-        for (key, &index) in &index_data.key_lookup {
-            fast_lookup.insert(Arc::clone(key), index);
-        }
+        let fast_lookup = FastLookup::new(&index_data.key_lookup);
         Self {
             index_data,
             fully_parsed,
@@ -71,7 +168,7 @@ impl MaterializedIndex {
     /// Index into `index_data.partition_entries` for `key_digest`; the same
     /// answer `index_data.key_lookup.get(key_digest)` gives.
     pub(super) fn entry_index(&self, key_digest: &[u8]) -> Option<usize> {
-        self.fast_lookup.get(key_digest).copied()
+        self.fast_lookup.get(key_digest)
     }
 }
 
@@ -543,6 +640,78 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Keys of every length from 0 to 40 bytes, with pairs that share a prefix,
+    /// share a suffix, differ in one byte or differ only in length (zero bytes
+    /// included, since a short key is held zero-extended in two words).
+    fn boundary_keys() -> Vec<Vec<u8>> {
+        let mut keys: Vec<Vec<u8>> = Vec::new();
+        for len in 0..=40usize {
+            keys.push(vec![0x00; len]);
+            keys.push(vec![0xff; len]);
+            keys.push((0..len).map(|i| i as u8 + 1).collect());
+            for at in 0..len {
+                let mut one = vec![0x00; len];
+                one[at] = 0x01;
+                keys.push(one);
+                let mut high = vec![0x00; len];
+                high[at] = 0x80;
+                keys.push(high);
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+
+    /// `ShortKey` is a lossless encoding: two keys get the same `ShortKey` only
+    /// if they are the same bytes, and it exists exactly for keys of at most
+    /// `SHORT_KEY_MAX` bytes.
+    #[test]
+    fn short_key_is_injective_and_bounded() {
+        let keys = boundary_keys();
+        let mut seen: std::collections::HashMap<(usize, u64, u64), Vec<u8>> =
+            std::collections::HashMap::new();
+        for key in &keys {
+            match ShortKey::new(key) {
+                Some(short) => {
+                    assert!(key.len() <= SHORT_KEY_MAX, "key {key:?}");
+                    assert_eq!(short.len, key.len(), "key {key:?}");
+                    if let Some(other) = seen.insert((short.len, short.lo, short.hi), key.clone()) {
+                        panic!("keys {other:?} and {key:?} share a ShortKey");
+                    }
+                }
+                None => assert!(key.len() > SHORT_KEY_MAX, "key {key:?}"),
+            }
+        }
+        assert!(ShortKey::new(&[0u8; SHORT_KEY_MAX]).is_some());
+        assert!(ShortKey::new(&[0u8; SHORT_KEY_MAX + 1]).is_none());
+    }
+
+    /// `FastLookup` answers exactly as the std map it was built from, for short
+    /// keys, long keys, the empty key, and keys that are absent but share a
+    /// prefix, a suffix or a length with a present one.
+    #[test]
+    fn fast_lookup_agrees_with_std_map_at_every_length() {
+        let keys = boundary_keys();
+        // Every other key is present; the rest are probed as misses.
+        let mut std_map: std::collections::HashMap<Arc<[u8]>, usize> =
+            std::collections::HashMap::new();
+        for (i, key) in keys.iter().enumerate() {
+            if i % 2 == 0 {
+                std_map.insert(Arc::from(key.as_slice()), i);
+            }
+        }
+        let fast = FastLookup::new(&std_map);
+        assert_eq!(fast.len(), std_map.len());
+        assert!(!fast.short.is_empty());
+        assert!(!fast.long.is_empty());
+        for (i, key) in keys.iter().enumerate() {
+            let want = std_map.get(key.as_slice()).copied();
+            assert_eq!(want.is_some(), i % 2 == 0, "key {key:?}");
+            assert_eq!(fast.get(key), want, "key {key:?}");
+        }
     }
 
     /// Issue #2412 (coordinator-flagged regression, re-anchor of the #2383 fix-C
