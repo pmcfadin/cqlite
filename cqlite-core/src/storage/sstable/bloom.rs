@@ -392,7 +392,10 @@ mod empty_filter_tests {
         let mut r: &[u8] = &bytes;
         let loaded = BloomFilter::load(&mut r).await.expect("valid filter loads");
         assert!(loaded.might_contain(b"present-key"));
-        assert!(!loaded.might_contain(b"definitely-absent-key-0123456789"));
+        assert_eq!(loaded.bit_count, bloom.bit_count);
+        assert_eq!(loaded.bits.len(), bloom.bits.len());
+        assert_eq!(loaded.bits, bloom.bits);
+        assert_eq!(loaded.hash_count, bloom.hash_count);
     }
 }
 
