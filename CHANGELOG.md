@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Compacting, salvaging or maintaining Cassandra-written SSTables no longer fails on, or loses, data
+  written `USING TTL` (#4770, #4774): collection and UDT elements keep the row's TTL and timestamp.
+  Static non-frozen collections were dropped (#4775), and timestamps older than the input's header
+  minimum moved (#4776). A live row marker now survives the purge of its cells, expired data is
+  only dropped when it shadows nothing in other SSTables, and an empty value of a fixed-width type
+  is now an error instead of a silently dropped cell (#4785).
 - A `BATCH` now has one timestamp. A batched `DELETE` under `USING TIMESTAMP` stamped its partition
   and range tombstones with the current time, removing newer data, and an untimed batch gave each
   statement its own time (#4752).
