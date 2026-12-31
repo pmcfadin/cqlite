@@ -49,7 +49,8 @@ It needs no cargo and no nextest.toml; only the registry (for tiers). A target r
 
 PLAN MODES (task 4.1): `--list-sets` prints the M check's matrix (every set a package runs in small or medium);
 `--plan-set SET` prints its runs. `default` is the whole workspace; another set selects only the targets whose
-sources (or required-features) name a feature the set turns on or off, and fails if that selects nothing.
+sources (or required-features) name a feature the set turns on (or, if it only turns features off, off), and fails if
+that selects nothing.
 
 Exit: 0 PASS, 1 FAIL, 2 usage / environment. python3 + PyYAML are mandatory (no SKIP).
 """
@@ -436,7 +437,9 @@ def plan_set(meta, sets, entries, name, problems, notes):
             continue
         feats, no_default = d.get("features") or [], bool(d.get("no_default_features"))
         enabled = closure(p["features"], feats, no_default)
-        changed = (enabled ^ closure(p["features"], [], False)) - {"default"}
+        base = closure(p["features"], [], False)
+        # A set that turns features ON is about those; one that only turns them off is about what went away.
+        changed = ((enabled - base) or (base - enabled)) - {"default"}
         flags = ["-p", p["name"]] + (["--no-default-features"] if no_default else []) + (["--features", ",".join(feats)] if feats else [])
         picked = {}
         for t in p["targets"]:

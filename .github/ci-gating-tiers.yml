@@ -669,7 +669,8 @@ exempt:
       `tiers:` and no branch-protection context waits on it. One job per declared feature set plus the
       python and node lanes, joined by the `M check` job; D4 budgets are advisory. THIS EXEMPTION ENDS at
       the D5 cutover (tasks 5.2-5.3: ten consecutive in-budget runs, then `M check` becomes the required
-      context); that PR removes or replaces this entry (#4717).
+      context); that PR removes or replaces this entry (#4717). Its lanes also include full-gate
+      components (write-tests, minimal-build, smoke) and doctest/example builds.
     issue: "#4259"
     merge_gating_half:
       - kind: none
