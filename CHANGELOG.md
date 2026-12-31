@@ -93,7 +93,26 @@ CQL write statements that Cassandra rejects are now rejected. These were accepte
   every column that table lacked (#4753). It now uses the table whose types and columns match each
   input's serialization header (the `<table>-<id>` directory name decides between several), and
   otherwise refuses before writing. Compaction (library and write-engine maintenance), `salvage` and
-  `rebuild --components statistics` refuse a schema that lacks a column the input holds.
+  `rebuild --components statistics` refuse a schema that lacks a column the input holds, and
+  compaction refuses an input whose `Statistics.db` is missing.
+- A serialization header's `IntegerType` is read as `varint` (it was `int`) and the legacy
+  `DateType` as `timestamp` (it was `date`), so reads without a schema no longer fail or return
+  wrong values for those columns (#4753).
+
+Inputs that `compact` accepted before and now refuses:
+
+- no table of the schema file matches the inputs, or several do and the directory name does not
+  decide, or the directory names another table;
+- a column of the inputs is not declared (for a dropped column, use a JSON schema with
+  `dropped_columns`);
+- a type change other than `ascii` to `text` or `blob`, `text` to `blob`, and, outside the primary
+  key, `timeuuid` to `uuid` and between `timestamp` and `bigint` (for example `inet` or `varint` as
+  `blob`, `timeuuid` as `uuid` inside a collection or a key);
+- a UDT inside a tuple (the output could not be read back);
+- a `DESC` clustering column or a static column described by a JSON schema;
+- an input without a readable `Statistics.db`;
+- a CQL file with a `CREATE TABLE` that does not parse, for inputs outside a `<table>-<id>`
+  directory.
 
 - `column = null` on a non-frozen UDT whose definition the engine lacks
   (`WriteEngineConfig::udt_registry`) is refused with nothing applied.

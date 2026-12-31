@@ -372,3 +372,28 @@ fn a_directory_of_another_keyspace_warns() {
         "{message}"
     );
 }
+
+#[test]
+fn rebuilding_statistics_without_one_to_compare_warns() {
+    let tmp = TempDir::new().expect("tmp");
+    let id = "0123456789abcdef0123456789abcdef";
+    let input = copied(tmp.path(), "datetype", &format!("ro/t-{id}"));
+    std::fs::remove_file(input.join("nb-2-big-Statistics.db")).expect("remove");
+    std::fs::remove_file(input.join("nb-2-big-TOC.txt")).expect("remove");
+    let schema = tmp.path().join("schema.cql");
+    std::fs::write(&schema, DATETYPE).expect("write schema");
+    let out = tmp.path().join("out");
+    let o = cqlite(&[
+        "--schema".as_ref(),
+        schema.as_ref(),
+        "rebuild".as_ref(),
+        input.as_ref(),
+        "--out".as_ref(),
+        out.as_ref(),
+        "--components".as_ref(),
+        "statistics".as_ref(),
+    ]);
+    let message = text(&o);
+    assert!(o.status.success(), "{message}");
+    assert!(message.contains("cannot be detected"), "{message}");
+}

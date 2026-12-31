@@ -423,9 +423,14 @@ fn mismatches(
             // A static column the schema no longer has is re-added from the header (#850).
             None if h.is_static && !is_key => {}
             Some(_) => out.push(format!(
-                "column '{}' is {} in the input but not in the schema",
+                "column '{}' is {} in the input but not in the schema{}",
                 h.name,
-                if h.is_static { "static" } else { "regular" }
+                if h.is_static { "static" } else { "regular" },
+                if json && h.is_static {
+                    " (a JSON schema cannot declare a static column; use a CQL CREATE TABLE)"
+                } else {
+                    ""
+                }
             )),
             None => out.push(format!("column '{}' {MISSING}", h.name)),
         }

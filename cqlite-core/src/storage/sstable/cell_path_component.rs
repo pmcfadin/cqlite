@@ -88,10 +88,10 @@ impl CellPathComponent {
 ///    third-party `com.acme.Int32Type` is refused, not read as `int`).
 ///
 /// The string->string `convert_marshal_type_to_cql` in
-/// `parser::enhanced_statistics_parser` is deliberately NOT used: it maps
-/// `IntegerType` to `int` where Cassandra binds it to `varint`, and a
-/// one-argument `MapType(V)` to `map<text, V>`, so reusing it would decide an
-/// admission against a component type Cassandra does not agree with.
+/// `parser::enhanced_statistics_parser` is deliberately NOT used: it maps a
+/// one-argument `MapType(V)` to `map<text, V>` and an unknown class to its
+/// lowercased name, so reusing it could decide an admission against a component
+/// type Cassandra does not agree with.
 ///
 /// # THE SEAM this function exists to close — a COMPLETE type, never a COMPONENT
 /// # NAME (issue #4106, roborev job 449 finding B1)

@@ -12,8 +12,8 @@
 use super::*;
 use std::collections::BTreeSet;
 
-/// Error naming every input column the write would lose. An input whose `Statistics.db` is
-/// missing or unreadable keeps the caller's existing handling: there is no header to compare.
+/// Error naming every input column the write would lose, or the first input whose `Statistics.db`
+/// is missing or unreadable: its columns cannot be checked, so nothing may be written from it.
 pub(crate) fn require_header_columns(
     schema: &TableSchema,
     inputs: &InputStats,
@@ -25,9 +25,13 @@ pub(crate) fn require_header_columns(
     };
     let mut lost = BTreeSet::new();
     for input in inputs.iter() {
-        let Ok(stats) = input.statistics() else {
-            continue;
-        };
+        let stats = input.statistics().map_err(|e| {
+            Error::schema(format!(
+                "refused: cannot check an input against table {}.{}, its Statistics.db is missing \
+                 or unusable ({e}), so a column it holds could be dropped",
+                schema.keyspace, schema.table
+            ))
+        })?;
         for held in &stats.serialization_header_columns {
             let declared = (!is_key(&held.name))
                 .then(|| schema.columns.iter().find(|c| c.name == held.name))
@@ -154,6 +158,36 @@ mod tests {
         compact(inputs, &out, &["a", "b", "added"])
             .await
             .expect("a column added after the inputs were written is evolution");
+    }
+
+    #[tokio::test]
+    async fn an_input_without_statistics_is_not_written_from() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let inputs = flushed(tmp.path()).await;
+        let stats = inputs[0]
+            .to_string_lossy()
+            .replace("-Data.db", "-Statistics.db");
+        std::fs::remove_file(&stats).expect("remove Statistics.db");
+        let out = tmp.path().join("out");
+
+        let err = compact(inputs.clone(), &out, &["a", "b"])
+            .await
+            .expect_err("no header to check");
+        assert!(
+            err.to_string().contains("Statistics.db is missing"),
+            "{err}"
+        );
+        assert!(!out.exists(), "nothing may be written");
+
+        let mut engine = WriteEngine::new(config(tmp.path(), &["a", "b"])).expect("engine");
+        let err = engine
+            .maintenance_step(Duration::from_secs(30))
+            .expect_err("no header to check");
+        assert!(
+            err.to_string().contains("Statistics.db is missing"),
+            "{err}"
+        );
+        assert_eq!(data_files(tmp.path()), inputs, "inputs stay, no output");
     }
 
     #[tokio::test]
