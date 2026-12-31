@@ -61,6 +61,7 @@ pub(crate) fn require_header_columns(
 
 /// The check for a `Statistics.db` rebuild of `data_db`. With no usable header, the usual reason
 /// to rebuild one, there is nothing to compare against, so this only warns.
+#[cfg(not(feature = "tombstones"))]
 pub(crate) fn require_header_columns_to_rebuild(
     schema: &TableSchema,
     data_db: &std::path::Path,
