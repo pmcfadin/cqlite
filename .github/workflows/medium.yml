@@ -18,7 +18,8 @@ name: Medium check (prototype)
 # local full gate runs: scan-offload-probe, tombstones, work-counters, vortex (isolation and the Parquet/Vortex
 # differential) and the --all-features check; dhat-heap and observability are L.
 #
-# Budgets (D4) are ADVISORY: scripts/ci/budget-advisory.sh writes each lane's wall time and never fails it.
+# Budgets (D4) are ADVISORY: scripts/ci/budget-advisory.sh writes each lane's wall time and never fails it. The
+# tier budget runner of #4736 replaces that with enforcement.
 
 on:
   pull_request:
@@ -34,6 +35,13 @@ on:
       - 'scripts/ci/run-tier.sh'
       - 'scripts/ci/check_test_tiers.py'
       - 'scripts/ci/check_tier_ran.py'
+      - 'scripts/ci/budget-advisory.sh'
+      # The gate-lanes jobs are these scripts: a change to any of them can turn this check red.
+      - 'scripts/agent-gate.sh'
+      - 'scripts/gate-liveness.sh'
+      - 'scripts/gate-component-verdict.sh'
+      - '.github/actions/setup-rust-ci/**'
+      - '.github/actions/restore-canonical-datasets/**'
   workflow_dispatch:
 
 permissions:
@@ -198,8 +206,8 @@ jobs:
 
   # Each lane is the full gate's own component, so its conditions come with it (node: strict leak budgets, suite
   # reconciliation, leak affirmation; python: open-files floor). Adding a lane is one `include` entry.
-  # One difference from the FULL gate: under `--only` the node component drops CQLITE_REQUIRE_FIXTURES; the corpus
-  # manifest check (here and inside the component) is what keeps its dataset suites from running on nothing.
+  # Under `--only` the node component drops CQLITE_REQUIRE_FIXTURES, so this job sets AGENT_GATE_REQUIRE_FIXTURES=1:
+  # its suites run strict, as in the full gate.
   gate-lanes:
     name: Gate component (${{ matrix.component }})
     runs-on: ubuntu-24.04
