@@ -12,6 +12,8 @@ mod generation_fixtures;
 
 #[path = "medium_generations_cli/compact_schema_selection.rs"]
 mod compact_schema_selection;
+#[path = "medium_generations_cli/compact_schema_types.rs"]
+mod compact_schema_types;
 #[path = "medium_generations_cli/issue_4626_compact_generations.rs"]
 mod issue_4626_compact_generations;
 #[path = "medium_generations_cli/issue_4626_forensics_generations.rs"]

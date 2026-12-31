@@ -1,0 +1,1 @@
+{"keyspace":"ro","table":"t","columns":{"pk":{"type":"int","kind":"PartitionKey"},"ck":{"type":"int","kind":"ClusteringColumn"},"v":{"type":"text","kind":"Regular"},"w":{"type":"int","kind":"Regular"}},"dropped_columns":{"w":9000000000000000}}
