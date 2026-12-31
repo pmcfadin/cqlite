@@ -390,3 +390,45 @@ fn row(r: &mut Reader<'_>, base: &Base, columns: &Columns, flags: u8) -> String 
     let line = format!("{header} ]: {clustering} | {}", cells.join(", "));
     line.trim_end().to_string()
 }
+
+/// The STATS bounds (`io/sstable/metadata/StatsMetadata.java`) of the SSTable at `data_db`:
+/// min and max timestamp, min and max `localDeletionTime`, and max TTL.
+pub fn stats_bounds(data_db: &Path) -> [i64; 5] {
+    let name = data_db.file_name().and_then(|n| n.to_str()).expect("name");
+    let statistics = data_db.with_file_name(name.replace("-Data.db", "-Statistics.db"));
+    let statistics = std::fs::read(statistics).expect("Statistics.db");
+    let mut r = Reader {
+        data: &statistics,
+        at: 0,
+    };
+    let components = r.i32();
+    let _checksum = r.i32();
+    for _ in 0..components {
+        let (kind, offset) = (r.i32(), r.i32());
+        // `MetadataType.STATS`.
+        if kind != 2 {
+            continue;
+        }
+        let mut s = Reader {
+            data: &statistics,
+            at: offset as usize,
+        };
+        // Partition size and cell count histograms, then the commit log position.
+        for _ in 0..2 {
+            let buckets = s.i32() as usize;
+            s.take(buckets * 16);
+        }
+        s.take(12);
+        let (min_ts, max_ts) = (s.i64(), s.i64());
+        let (min_ldt, max_ldt) = (s.i32(), s.i32());
+        let (_min_ttl, max_ttl) = (s.i32(), s.i32());
+        return [
+            min_ts,
+            max_ts,
+            min_ldt.into(),
+            max_ldt.into(),
+            max_ttl.into(),
+        ];
+    }
+    panic!("Statistics.db has no STATS component");
+}

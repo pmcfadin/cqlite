@@ -108,6 +108,12 @@ async fn assert_matches_cassandra(table: &str, origin: &str) {
         assert_eq!(have, want, "{table}/{origin} line {}", line + 1);
     }
     assert_eq!(got.len(), expected.len(), "{table}/{origin}: line count");
+    // The STATS bounds come from the cells, not from the header the cells are encoded against.
+    assert_eq!(
+        raw_dump::stats_bounds(&report.output.data_path),
+        raw_dump::stats_bounds(&data_files(&case.join("cassandra"))[0]),
+        "{table}/{origin}: STATS min/max timestamp, min/max localDeletionTime, max TTL"
+    );
 }
 
 /// The decoder agrees with `sstabledump -d` on Cassandra's own output.

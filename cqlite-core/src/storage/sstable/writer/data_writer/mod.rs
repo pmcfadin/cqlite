@@ -337,10 +337,11 @@ struct EncodingStatsBaselines {
 
 impl From<&StatisticsMetadata> for EncodingStatsBaselines {
     fn from(stats: &StatisticsMetadata) -> Self {
+        let baseline = stats.effective_encoding_stats_baseline();
         Self {
-            min_timestamp: stats.min_timestamp,
-            min_ttl: stats.min_ttl,
-            min_local_deletion_time: stats.min_local_deletion_time,
+            min_timestamp: baseline.min_timestamp,
+            min_ttl: baseline.min_ttl,
+            min_local_deletion_time: baseline.min_local_deletion_time,
         }
     }
 }
