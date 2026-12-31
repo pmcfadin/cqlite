@@ -214,6 +214,10 @@ does not, as in Cassandra, so a row created only by `UPDATE` disappears when its
 or expire. The JSON format has no way to say which one a mutation is, so it keeps the historical
 rule: a mutation that writes a cell, or has no operations, gives the row a marker (`INSERT`-like).
 
+**Assigning `null`.** In CQL, `column = null` deletes the column. `INSERT JSON` also deletes every
+non-key column it does not name, unless the statement says `DEFAULT UNSET`. Setting a non-frozen
+collection or UDT to `null` writes nothing yet (#4739).
+
 For bulk imports, put one JSON object per line in a `.jsonl` file and pass it with
 `--mutations-file path/to/mutations.jsonl`.
 

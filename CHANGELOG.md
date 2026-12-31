@@ -13,8 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `UPDATE`-created row survived the deletion of its cells. `UPDATE ... SET col = null` now writes a
   cell tombstone. `--mutation` JSON keeps its old behaviour. WAL records of CQL mutations carry a
   small trailer that older binaries ignore.
-- Compaction of a clustered row with no primary-key marker (an `UPDATE`-created row) wrote a wrong
-  `Statistics.db` minimum timestamp, so every timestamp in the output read back shifted (#4740).
+- Rewriting a clustered row with no primary-key marker (every `UPDATE`-created row) through
+  compaction, salvage or `rebuild` wrote a `Statistics.db` minimum timestamp of 0, so every
+  timestamp in the output read back near 1970 (#4745).
+- Assigning `null` in a CQL `INSERT` or `UPDATE` now writes a cell tombstone, so an older value no
+  longer stays visible; `null` for a frozen collection no longer writes an undecodable cell.
+  Non-frozen collections and UDTs set to `null` still write nothing (#4746, #4739).
+- `INSERT JSON` follows Cassandra's defaults: under `DEFAULT NULL` (the default) every non-key
+  column the document omits, static columns included, is deleted; `DEFAULT UNSET` leaves them. The
+  clause used to be ignored together with any `USING` after it. `parse_insert_statement` and
+  `parse_batch_statement` now return an error for `DEFAULT UNSET`, which their result type cannot
+  record (#4746).
 
 ## [v0.19.1] - 2026-11-28
 
