@@ -12,9 +12,10 @@ use super::aggregation::{
     build_group_key, finalize_empty_global_aggregate, finalize_group, find_or_init_group,
     init_aggregate_accumulators, update_aggregate, AggregationState,
 };
+use super::cql_predicate::cql_matches;
 use super::row_build::parse_cql_type_str;
 use super::{
-    apply_forcing, build_row_from_scan_cached, classify_partition_lookup, evaluate_predicates,
+    apply_forcing, build_row_from_scan_cached, classify_partition_lookup,
     validate_token_predicates, AccessPath, ExecutionContext, ExecutionStep, FallbackReason,
     ForcedPlan, PartitionKeyCache, PartitionLookupOutcome, SelectExecutor,
 };
@@ -235,7 +236,7 @@ impl SelectExecutor {
                 else {
                     continue;
                 };
-                if !evaluate_predicates(&row, predicates)? {
+                if !cql_matches(&row, predicates, schema_opt)? {
                     continue;
                 }
                 // Apply any residual (non-pushed) WHERE as a per-row filter.

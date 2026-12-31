@@ -676,6 +676,7 @@ default-filter = '''
   binary_id(=cqlite-core::v5_compressed_legacy_integration_test) |
   binary_id(=cqlite-core::v5_compressed_legacy_parity_test) |
   binary_id(=cqlite-core::v5_compressed_legacy_row_count_parity) |
+  binary_id(=cqlite-core::where_literal_types) |
   binary_id(=cqlite-core::write_read_roundtrip) |
   binary_id(=cqlite-examples::bin/select_demo) |
   binary_id(=cqlite-ffi-common) |

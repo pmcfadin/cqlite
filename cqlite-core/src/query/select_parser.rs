@@ -15,6 +15,8 @@
 // CQL is NOT SQL - it's a query language specifically designed for Cassandra's distributed architecture.
 
 use super::select_ast::*;
+use super::select_lexer::{aggregate_for, number_value, word_value};
+pub use super::select_lexer::{Token, Tokenizer};
 use crate::{Error, Result, TableId, Value};
 
 // WRITETIME and TTL are reserved words in CQL that introduce a special
@@ -33,535 +35,9 @@ pub struct SelectParser {
     /// Markers are numbered left-to-right in source order, matching CQL's
     /// positional-parameter binding.
     next_bind_index: usize,
-}
-
-/// Token types for CQL parsing
-#[derive(Debug, Clone, PartialEq)]
-pub enum Token {
-    // Keywords
-    Select,
-    Distinct,
-    From,
-    Where,
-    GroupBy,
-    Having,
-    OrderBy,
-    Limit,
-    PerPartitionLimit,
-    Offset,
-    And,
-    Or,
-    Not,
-    Like,
-    In,
-    Between,
-    As,
-    Asc,
-    Desc,
-    Allow,
-    Filtering,
-    Count,
-    Sum,
-    Avg,
-    Min,
-    Max,
-    // JOIN operations are NOT supported in Cassandra CQL
-    Is,
-    Null,
-    Contains,
-    Key,
-    // Metadata-retrieval functions (CQL reserved words)
-    Writetime,
-    Ttl,
-
-    // Operators
-    Equal,            // =
-    NotEqual,         // != or <>
-    LessThan,         // <
-    LessThanEqual,    // <=
-    GreaterThan,      // >
-    GreaterThanEqual, // >=
-    Plus,             // +
-    Minus,            // -
-    Multiply,         // *
-    Divide,           // /
-    Modulo,           // %
-
-    // Literals
-    Integer(i64),
-    Float(f64),
-    String(String),
-    Boolean(bool),
-    /// Unquoted UUID literal (8-4-4-4-12 hex), e.g.
-    /// `550e8400-e29b-41d4-a716-446655440000`. Carries the 16 decoded bytes so
-    /// the parser can emit `Value::Uuid` directly (Issue #956). This is what
-    /// unblocks `WHERE <uuid_pk> = <literal>` matching and the #949
-    /// partition-targeted fast path for UUID-keyed tables.
-    Uuid([u8; 16]),
-    /// Unquoted blob literal in `0x...` hex form (an even number of hex digits,
-    /// possibly empty: `0x`). Carries the decoded bytes so the parser can emit
-    /// `Value::Blob` directly (Issue #956).
-    Blob(Vec<u8>),
-
-    // Identifiers
-    Identifier(String),
-
-    // Punctuation
-    LeftParen,    // (
-    RightParen,   // )
-    LeftBracket,  // [
-    RightBracket, // ]
-    LeftBrace,    // {
-    RightBrace,   // }
-    Comma,        // ,
-    Semicolon,    // ;
-    Dot,          // .
-    Question,     // ? (for parameters)
-
-    // Special
-    Eof,
-    Newline,
-    Whitespace,
-}
-
-/// Map an already-read identifier to its keyword token, or `None` for a plain identifier.
-///
-/// Uses ASCII-case-insensitive comparison so we never have to allocate an
-/// uppercase copy of the source text.
-fn keyword_for(ident: &str) -> Option<Token> {
-    // Sorted roughly by expected frequency / first-letter group for readability.
-    const KEYWORDS: &[(&str, Token)] = &[
-        ("SELECT", Token::Select),
-        ("DISTINCT", Token::Distinct),
-        ("FROM", Token::From),
-        ("WHERE", Token::Where),
-        ("HAVING", Token::Having),
-        ("LIMIT", Token::Limit),
-        ("OFFSET", Token::Offset),
-        ("AND", Token::And),
-        ("OR", Token::Or),
-        ("NOT", Token::Not),
-        ("LIKE", Token::Like),
-        ("IN", Token::In),
-        ("BETWEEN", Token::Between),
-        ("AS", Token::As),
-        ("ASC", Token::Asc),
-        ("DESC", Token::Desc),
-        ("ALLOW", Token::Allow),
-        ("FILTERING", Token::Filtering),
-        ("COUNT", Token::Count),
-        ("SUM", Token::Sum),
-        ("AVG", Token::Avg),
-        ("MIN", Token::Min),
-        ("MAX", Token::Max),
-        ("IS", Token::Is),
-        ("NULL", Token::Null),
-        ("CONTAINS", Token::Contains),
-        ("KEY", Token::Key),
-        ("WRITETIME", Token::Writetime),
-        ("TTL", Token::Ttl),
-        ("TRUE", Token::Boolean(true)),
-        ("FALSE", Token::Boolean(false)),
-    ];
-
-    KEYWORDS
-        .iter()
-        .find(|(kw, _)| ident.eq_ignore_ascii_case(kw))
-        .map(|(_, tok)| tok.clone())
-}
-
-/// Map an aggregate keyword token to its AST type, if any.
-fn aggregate_for(token: &Token) -> Option<AggregateType> {
-    match token {
-        Token::Count => Some(AggregateType::Count),
-        Token::Sum => Some(AggregateType::Sum),
-        Token::Avg => Some(AggregateType::Avg),
-        Token::Min => Some(AggregateType::Min),
-        Token::Max => Some(AggregateType::Max),
-        _ => None,
-    }
-}
-
-/// Simple tokenizer for CQL
-#[derive(Debug)]
-pub struct Tokenizer {
-    input: Vec<char>,
-    position: usize,
-    current_char: Option<char>,
-}
-
-impl Tokenizer {
-    pub fn new(input: &str) -> Self {
-        let chars: Vec<char> = input.chars().collect();
-        let current_char = chars.first().copied();
-
-        Self {
-            input: chars,
-            position: 0,
-            current_char,
-        }
-    }
-
-    fn advance(&mut self) {
-        self.position += 1;
-        self.current_char = self.input.get(self.position).copied();
-    }
-
-    fn peek(&self) -> Option<char> {
-        self.input.get(self.position + 1).copied()
-    }
-
-    fn skip_whitespace(&mut self) {
-        while let Some(ch) = self.current_char {
-            if ch.is_whitespace() {
-                self.advance();
-            } else {
-                break;
-            }
-        }
-    }
-
-    fn read_string(&mut self, quote_char: char) -> Result<String> {
-        let mut value = String::new();
-        self.advance(); // Skip opening quote
-
-        while let Some(ch) = self.current_char {
-            if ch == quote_char {
-                self.advance(); // Skip closing quote
-                return Ok(value);
-            } else if ch == '\\' {
-                self.advance();
-                if let Some(escaped) = self.current_char {
-                    let mapped = match escaped {
-                        'n' => Some('\n'),
-                        't' => Some('\t'),
-                        'r' => Some('\r'),
-                        '\\' => Some('\\'),
-                        '\'' => Some('\''),
-                        '"' => Some('"'),
-                        _ => None,
-                    };
-                    match mapped {
-                        Some(c) => value.push(c),
-                        None => {
-                            value.push('\\');
-                            value.push(escaped);
-                        }
-                    }
-                    self.advance();
-                }
-            } else {
-                value.push(ch);
-                self.advance();
-            }
-        }
-
-        Err(Error::cql_parse("Unterminated string literal"))
-    }
-
-    fn read_number(&mut self) -> Result<Token> {
-        let mut value = String::new();
-        let mut has_dot = false;
-
-        while let Some(ch) = self.current_char {
-            if ch.is_ascii_digit() {
-                value.push(ch);
-                self.advance();
-            } else if ch == '.' && !has_dot {
-                has_dot = true;
-                value.push(ch);
-                self.advance();
-            } else {
-                break;
-            }
-        }
-
-        if has_dot {
-            value
-                .parse::<f64>()
-                .map(Token::Float)
-                .map_err(|_| Error::cql_parse(format!("Invalid float: {}", value)))
-        } else {
-            value
-                .parse::<i64>()
-                .map(Token::Integer)
-                .map_err(|_| Error::cql_parse(format!("Invalid integer: {}", value)))
-        }
-    }
-
-    /// Attempt to read an unquoted UUID literal at the current position.
-    ///
-    /// A CQL UUID literal has the fixed 36-character shape
-    /// `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` (8-4-4-4-12 ASCII hex digits, dashes
-    /// in fixed positions, case-insensitive). Because a UUID can begin with a
-    /// digit (`5...`) or a letter (`a...`), this is tried *before* the number and
-    /// identifier paths in `next_token`.
-    ///
-    /// Returns `Some(token)` and consumes exactly 36 characters only when the
-    /// full pattern matches; otherwise returns `None` and consumes nothing, so
-    /// the caller falls back to number/identifier lexing. This non-greedy,
-    /// all-or-nothing match is what keeps `5` (integer), `a716` (identifier), and
-    /// `a - b` (subtraction) lexing unchanged.
-    fn try_read_uuid(&mut self) -> Option<Token> {
-        // Fixed UUID layout: groups of hex-digit counts separated by dashes.
-        const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
-        const UUID_LEN: usize = 36; // 32 hex digits + 4 dashes
-
-        // Peek the full 36-char window without consuming.
-        let window: Vec<char> = self
-            .input
-            .get(self.position..self.position + UUID_LEN)?
-            .to_vec();
-
-        // The character immediately after the window must not extend the token
-        // (e.g. a 37th hex digit or a trailing identifier char), otherwise this
-        // is not a standalone UUID literal.
-        if let Some(next) = self.input.get(self.position + UUID_LEN) {
-            if next.is_ascii_hexdigit() || next.is_alphanumeric() || *next == '_' || *next == '-' {
-                return None;
-            }
-        }
-
-        // Validate the 8-4-4-4-12 / dash structure and decode to bytes.
-        let mut bytes = [0u8; 16];
-        let mut byte_idx = 0;
-        let mut hi: Option<u8> = None;
-        let mut idx = 0;
-        for (g, &group_len) in GROUPS.iter().enumerate() {
-            if g > 0 {
-                if window.get(idx) != Some(&'-') {
-                    return None;
-                }
-                idx += 1;
-            }
-            for _ in 0..group_len {
-                let nibble = window.get(idx)?.to_digit(16)? as u8;
-                idx += 1;
-                match hi.take() {
-                    None => hi = Some(nibble),
-                    Some(h) => {
-                        bytes[byte_idx] = (h << 4) | nibble;
-                        byte_idx += 1;
-                    }
-                }
-            }
-        }
-
-        // All 36 chars consumed, all 16 bytes filled, no dangling nibble.
-        if idx != UUID_LEN || byte_idx != 16 || hi.is_some() {
-            return None;
-        }
-
-        for _ in 0..UUID_LEN {
-            self.advance();
-        }
-        Some(Token::Uuid(bytes))
-    }
-
-    /// Read a `0x...` blob hex literal, assuming the current char is `0` and the
-    /// next is `x`/`X`. CQL requires an even number of hex digits; `0x` (empty
-    /// blob) is valid. Errors on an odd digit count or a non-hex character.
-    fn read_blob_hex(&mut self) -> Result<Token> {
-        self.advance(); // consume '0'
-        self.advance(); // consume 'x' / 'X'
-
-        let mut digits = String::new();
-        while let Some(ch) = self.current_char {
-            if ch.is_ascii_hexdigit() {
-                digits.push(ch);
-                self.advance();
-            } else {
-                break;
-            }
-        }
-
-        if !digits.len().is_multiple_of(2) {
-            return Err(Error::cql_parse(format!(
-                "Blob literal must have an even number of hex digits, got {} in 0x{}",
-                digits.len(),
-                digits
-            )));
-        }
-
-        let mut bytes = Vec::with_capacity(digits.len() / 2);
-        let chars: Vec<char> = digits.chars().collect();
-        for pair in chars.chunks(2) {
-            let hi = pair[0]
-                .to_digit(16)
-                .ok_or_else(|| Error::cql_parse("Invalid hex digit in blob literal"))?
-                as u8;
-            let lo = pair[1]
-                .to_digit(16)
-                .ok_or_else(|| Error::cql_parse("Invalid hex digit in blob literal"))?
-                as u8;
-            bytes.push((hi << 4) | lo);
-        }
-
-        Ok(Token::Blob(bytes))
-    }
-
-    fn read_identifier(&mut self) -> String {
-        let mut value = String::new();
-
-        while let Some(ch) = self.current_char {
-            if ch.is_alphanumeric() || ch == '_' {
-                value.push(ch);
-                self.advance();
-            } else {
-                break;
-            }
-        }
-
-        value
-    }
-
-    /// Consume the literal keyword `BY` (case-insensitive) following GROUP/ORDER.
-    fn expect_by_keyword(&mut self, after: &str) -> Result<()> {
-        self.expect_keyword_word("BY", after)
-    }
-
-    /// Consume the literal `word` (case-insensitive) as the next identifier,
-    /// erroring if it is absent. Used to resolve multi-word keywords (e.g. the
-    /// `PARTITION`/`LIMIT` words of `PER PARTITION LIMIT`).
-    fn expect_keyword_word(&mut self, word: &str, after: &str) -> Result<()> {
-        self.skip_whitespace();
-        let next = self.read_identifier();
-        if next.eq_ignore_ascii_case(word) {
-            Ok(())
-        } else {
-            Err(Error::cql_parse(format!(
-                "Expected {} after {}",
-                word, after
-            )))
-        }
-    }
-
-    pub fn next_token(&mut self) -> Result<Token> {
-        loop {
-            let ch = match self.current_char {
-                None => return Ok(Token::Eof),
-                Some(c) => c,
-            };
-
-            // Single-character punctuation / operators that don't need lookahead.
-            let single = match ch {
-                '(' => Some(Token::LeftParen),
-                ')' => Some(Token::RightParen),
-                '[' => Some(Token::LeftBracket),
-                ']' => Some(Token::RightBracket),
-                '{' => Some(Token::LeftBrace),
-                '}' => Some(Token::RightBrace),
-                ',' => Some(Token::Comma),
-                ';' => Some(Token::Semicolon),
-                '.' => Some(Token::Dot),
-                '?' => Some(Token::Question),
-                '+' => Some(Token::Plus),
-                '-' => Some(Token::Minus),
-                '*' => Some(Token::Multiply),
-                '/' => Some(Token::Divide),
-                '%' => Some(Token::Modulo),
-                '=' => Some(Token::Equal),
-                _ => None,
-            };
-            if let Some(tok) = single {
-                self.advance();
-                return Ok(tok);
-            }
-
-            match ch {
-                c if c.is_whitespace() => self.skip_whitespace(),
-                '!' => {
-                    if self.peek() == Some('=') {
-                        self.advance();
-                        self.advance();
-                        return Ok(Token::NotEqual);
-                    }
-                    return Err(Error::cql_parse("Unexpected character: !"));
-                }
-                '<' => {
-                    return Ok(match self.peek() {
-                        Some('=') => {
-                            self.advance();
-                            self.advance();
-                            Token::LessThanEqual
-                        }
-                        Some('>') => {
-                            self.advance();
-                            self.advance();
-                            Token::NotEqual
-                        }
-                        _ => {
-                            self.advance();
-                            Token::LessThan
-                        }
-                    });
-                }
-                '>' => {
-                    return Ok(if self.peek() == Some('=') {
-                        self.advance();
-                        self.advance();
-                        Token::GreaterThanEqual
-                    } else {
-                        self.advance();
-                        Token::GreaterThan
-                    });
-                }
-                '\'' | '"' => return self.read_string(ch).map(Token::String),
-                // Unquoted UUID literals (8-4-4-4-12 hex) may begin with either a
-                // digit or a letter, so probe for the full 36-char pattern before
-                // falling through to number / blob / identifier lexing. The probe
-                // is all-or-nothing and consumes nothing on a miss, so it never
-                // alters how `5`, `0xff`, or bare identifiers tokenize.
-                c if c.is_ascii_hexdigit() => {
-                    if let Some(tok) = self.try_read_uuid() {
-                        return Ok(tok);
-                    }
-                    // `0x...` blob literal (only when not already matched as a UUID).
-                    if c == '0' && matches!(self.peek(), Some('x') | Some('X')) {
-                        return self.read_blob_hex();
-                    }
-                    if c.is_ascii_digit() {
-                        return self.read_number();
-                    }
-                    // Hex letter (a-f / A-F) that was not part of a UUID: it is the
-                    // start of an ordinary identifier.
-                    let identifier = self.read_identifier();
-                    return self.classify_identifier(identifier);
-                }
-                c if c.is_ascii_digit() => return self.read_number(),
-                c if c.is_alphabetic() || c == '_' => {
-                    let identifier = self.read_identifier();
-                    return self.classify_identifier(identifier);
-                }
-                other => return Err(Error::cql_parse(format!("Unexpected character: {}", other))),
-            }
-        }
-    }
-
-    /// Resolve an already-read identifier into its token: a multi-word keyword
-    /// (`GROUP BY`, `ORDER BY`, `PER PARTITION LIMIT`), a single-word keyword,
-    /// or a plain [`Token::Identifier`]. Shared by the alphabetic and hex-letter
-    /// lexer branches so both treat keywords identically.
-    fn classify_identifier(&mut self, identifier: String) -> Result<Token> {
-        // GROUP BY / ORDER BY are two-word keywords; resolve here so the parser
-        // only ever sees a single GroupBy / OrderBy token.
-        if identifier.eq_ignore_ascii_case("GROUP") {
-            self.expect_by_keyword("GROUP")?;
-            return Ok(Token::GroupBy);
-        }
-        if identifier.eq_ignore_ascii_case("ORDER") {
-            self.expect_by_keyword("ORDER")?;
-            return Ok(Token::OrderBy);
-        }
-        // PER PARTITION LIMIT is a three-word keyword; resolve it here so the
-        // parser only ever sees a single token.
-        if identifier.eq_ignore_ascii_case("PER") {
-            self.expect_keyword_word("PARTITION", "PER")?;
-            self.expect_keyword_word("LIMIT", "PER PARTITION")?;
-            return Ok(Token::PerPartitionLimit);
-        }
-        Ok(keyword_for(&identifier).unwrap_or(Token::Identifier(identifier)))
-    }
+    /// True while the right-hand side of a predicate is being parsed, where a
+    /// word such as `NaN` is a literal and a float's scale matters.
+    literal_position: bool,
 }
 
 impl SelectParser {
@@ -573,6 +49,7 @@ impl SelectParser {
             current_token,
             tokenizer,
             next_bind_index: 0,
+            literal_position: false,
         })
     }
 
@@ -723,6 +200,16 @@ impl SelectParser {
             ));
         }
 
+        // Text after the statement used to be ignored, so `pk = 1x` read as
+        // `pk = 1` (issue #4786).
+        while self.eat(&Token::Semicolon)? {}
+        if !self.at(&Token::Eof) {
+            return Err(Error::cql_parse(format!(
+                "Unexpected input after the statement: {:?}",
+                self.peek()
+            )));
+        }
+
         Ok(SelectStatement {
             select_clause,
             from_clause,
@@ -802,25 +289,19 @@ impl SelectParser {
         // supported here; arbitrary unary-minus expressions are out of scope.
         if matches!(self.peek(), Token::Minus) {
             self.advance()?;
-            return match self.current_token.clone() {
-                Some(Token::Integer(n)) => {
-                    self.advance()?;
-                    Ok(SelectExpression::Literal(Value::BigInt(-n)))
-                }
-                Some(Token::Float(f)) => {
-                    self.advance()?;
-                    Ok(SelectExpression::Literal(Value::Float(-f)))
-                }
-                other => Err(Error::cql_parse(format!(
-                    "Expected a numeric literal after unary minus, found: {other:?}"
-                ))),
-            };
+            return self.parse_negative_literal();
         }
 
         // Take ownership/copy of literal payloads up front so we can call &mut self.
         match self.current_token.clone() {
             Some(Token::Identifier(name)) => {
                 self.advance()?;
+
+                if self.literal_position && !self.at(&Token::LeftParen) {
+                    if let Some(value) = word_value(&name) {
+                        return Ok(SelectExpression::Literal(value));
+                    }
+                }
 
                 // Function call: identifier ( args )
                 if self.eat(&Token::LeftParen)? {
@@ -845,9 +326,10 @@ impl SelectParser {
                 self.advance()?;
                 Ok(SelectExpression::Literal(Value::BigInt(n)))
             }
-            Some(Token::Float(f)) => {
+            Some(Token::Float(_)) => {
+                let value = number_value(self.tokenizer.number_text(), self.literal_position)?;
                 self.advance()?;
-                Ok(SelectExpression::Literal(Value::Float(f)))
+                Ok(SelectExpression::Literal(value))
             }
             Some(Token::String(s)) => {
                 self.advance()?;
@@ -1083,7 +565,7 @@ impl SelectParser {
 
         if let Some(op) = simple_op {
             self.advance()?;
-            let right = ComparisonRightSide::Value(self.parse_select_expression()?);
+            let right = ComparisonRightSide::Value(self.parse_operand()?);
             return Ok(WhereExpression::Comparison(ComparisonExpression {
                 left,
                 operator: op,
@@ -1103,9 +585,9 @@ impl SelectParser {
             }
             Token::Between => {
                 self.advance()?;
-                let start = self.parse_select_expression()?;
+                let start = self.parse_operand()?;
                 self.expect(Token::And)?;
-                let end = self.parse_select_expression()?;
+                let end = self.parse_operand()?;
                 return Ok(WhereExpression::Comparison(ComparisonExpression {
                     left,
                     operator: ComparisonOperator::Between,
@@ -1143,7 +625,7 @@ impl SelectParser {
             ComparisonOperator::IsNull | ComparisonOperator::IsNotNull => {
                 ComparisonRightSide::Value(SelectExpression::Literal(Value::Null))
             }
-            _ => ComparisonRightSide::Value(self.parse_select_expression()?),
+            _ => ComparisonRightSide::Value(self.parse_operand()?),
         };
 
         Ok(WhereExpression::Comparison(ComparisonExpression {
@@ -1153,6 +635,38 @@ impl SelectParser {
         }))
     }
 
+    /// Parse a value on the right-hand side of a predicate.
+    fn parse_operand(&mut self) -> Result<SelectExpression> {
+        let outer = std::mem::replace(&mut self.literal_position, true);
+        let operand = self.parse_select_expression();
+        self.literal_position = outer;
+        operand
+    }
+
+    /// The literal after a unary minus (`-5`, `-1.5`, `-Infinity`).
+    fn parse_negative_literal(&mut self) -> Result<SelectExpression> {
+        let value = match self.current_token.clone() {
+            Some(Token::Integer(n)) => Value::BigInt(-n),
+            Some(Token::Float(_)) => number_value(
+                &format!("-{}", self.tokenizer.number_text()),
+                self.literal_position,
+            )?,
+            Some(Token::Identifier(word)) if word.eq_ignore_ascii_case("infinity") => {
+                Value::Float(f64::NEG_INFINITY)
+            }
+            Some(Token::Identifier(word)) if word.eq_ignore_ascii_case("nan") => {
+                Value::Float(f64::NAN)
+            }
+            other => {
+                return Err(Error::cql_parse(format!(
+                    "Expected a numeric literal after unary minus, found: {other:?}"
+                )))
+            }
+        };
+        self.advance()?;
+        Ok(SelectExpression::Literal(value))
+    }
+
     /// Parse IN expression value list
     fn parse_in_expression(&mut self) -> Result<ComparisonRightSide> {
         self.expect(Token::LeftParen)?;
@@ -1160,7 +674,7 @@ impl SelectParser {
 
         if !self.at(&Token::RightParen) {
             loop {
-                values.push(self.parse_select_expression()?);
+                values.push(self.parse_operand()?);
                 if !self.eat(&Token::Comma)? {
                     break;
                 }

@@ -18,16 +18,6 @@
 //!    metadata full-scan cannot reconstruct the partition-key column schema-less, so
 //!    the post-scan predicate backstop rejects every row → 0 rows
 //!    (`execute.rs:465`).
-//! 2. **Post-seek guard false-negative for a TIMESTAMP pk (and any seek-firing type
-//!    outside the numeric `values_equal`/`as_f64` set) with a numeric literal.** The
-//!    seek finds the partition, but the post-seek guard's
-//!    `values_equal(Timestamp, BigInt)` is `false`, so the valid row is rejected →
-//!    0 rows. The seek still self-verifies on the raw key bytes, so this is a
-//!    false-negative (0 rows), never a wrong row.
-//! 3. **`coerce_value_for_comparator` has no Date/Varint/Decimal arm for numeric
-//!    literals — by design.** Those types decline via a serialize error rather than
-//!    risk a wrong-width key, so a `WHERE date_pk = <numeric_lit>` full-scans (safe)
-//!    instead of taking the typed seek.
 
 use super::super::select_optimizer::SSTablePredicate;
 use crate::storage::sstable::PartitionKeyShape;
@@ -160,7 +150,7 @@ pub(super) fn finalize_schemaless_seek_row(
     predicates: &[SSTablePredicate],
     seek: &SchemalessPointSeek,
 ) -> Option<crate::query::result::QueryRow> {
-    use super::predicate::evaluate_predicates;
+    use super::cql_predicate::cql_matches;
     use super::row_build::build_row_from_scan;
 
     // Decode the sole pk value from the raw key under its authoritative type
@@ -184,7 +174,7 @@ pub(super) fn finalize_schemaless_seek_row(
     // Post-seek guard: re-evaluate the predicate. A predicate on the pk name
     // matches the reconstructed value; one on a nonexistent/misspelled column is
     // Unknown → row rejected (the FINDING 1 over-firing this removes).
-    if !evaluate_predicates(&row, predicates).ok()? {
+    if !cql_matches(&row, predicates, None).ok()? {
         return None;
     }
 

@@ -40,6 +40,7 @@
 #![deny(clippy::unused_async)]
 
 mod aggregation;
+mod cql_predicate;
 mod execute;
 mod forcing;
 mod limit_pushdown;
@@ -807,83 +808,6 @@ impl SelectExecutor {
         }
 
         Ok(filtered_rows)
-    }
-
-    /// Evaluate WHERE expression against a row
-    fn evaluate_where_expression(&self, expr: &WhereExpression, row: &QueryRow) -> Result<bool> {
-        match expr {
-            WhereExpression::Comparison(comp) => self.evaluate_comparison(comp, row),
-            WhereExpression::And(exprs) => {
-                for expr in exprs {
-                    if !self.evaluate_where_expression(expr, row)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-            WhereExpression::Or(exprs) => {
-                for expr in exprs {
-                    if self.evaluate_where_expression(expr, row)? {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
-            }
-            WhereExpression::Not(expr) => Ok(!self.evaluate_where_expression(expr, row)?),
-            WhereExpression::Parentheses(expr) => self.evaluate_where_expression(expr, row),
-        }
-    }
-
-    /// Evaluate comparison expression. Operators that need a single right
-    /// operand share one `evaluate` call; IN/LIKE/IS NULL fall through to
-    /// their custom branches.
-    fn evaluate_comparison(&self, comp: &ComparisonExpression, row: &QueryRow) -> Result<bool> {
-        use ComparisonOperator::*;
-
-        let left_value = self.evaluate_select_expression(&comp.left, row)?;
-
-        // Fast path for null tests, which ignore the right side.
-        match comp.operator {
-            IsNull => return Ok(left_value.is_null()),
-            IsNotNull => return Ok(!left_value.is_null()),
-            _ => {}
-        }
-
-        match (&comp.operator, &comp.right) {
-            (
-                op @ (Equal | NotEqual | LessThan | LessThanOrEqual | GreaterThan
-                | GreaterThanOrEqual),
-                ComparisonRightSide::Value(right_expr),
-            ) => {
-                let right_value = self.evaluate_select_expression(right_expr, row)?;
-                // Scalar comparison with SQL predicate semantics (issue #2231):
-                // exact integer equality + NaN → UNKNOWN(drop) for inequalities.
-                value_ops::eval_scalar_comparison(op, &left_value, &right_value)
-            }
-            (In, ComparisonRightSide::ValueList(value_exprs)) => {
-                for value_expr in value_exprs {
-                    let value = self.evaluate_select_expression(value_expr, row)?;
-                    // Coerce like `Equal` (`values_equal`), matching predicate.rs's
-                    // `In` arm — keeps membership consistent with scalar equality
-                    // (e.g. a narrow column type against a wide IN operand).
-                    if value_ops::values_equal(&left_value, &value) {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
-            }
-            (Like, ComparisonRightSide::Value(pattern_expr)) => {
-                let pattern = self.evaluate_select_expression(pattern_expr, row)?;
-                if let (Some(text), Some(pattern_str)) = (left_value.as_str(), pattern.as_str()) {
-                    Ok(self.match_like_pattern(text, pattern_str))
-                } else {
-                    Ok(false)
-                }
-            }
-            _ => Err(Error::query_execution(
-                "Unsupported comparison operator".to_string(),
-            )),
-        }
     }
 
     /// Evaluate SELECT expression against a row

@@ -198,7 +198,8 @@ async fn converted_key_literals_still_use_the_partition_lookup() {
 #[tokio::test]
 async fn prepared_parameters_match_the_literal_form() {
     let db = open(ReadPathMode::Auto).await;
-    let inet = vec![10u8, 0, 0, 1];
+    // `::1` is a value of both `pk` and `v`; `10.0.0.1` is only a key.
+    let inet = std::net::Ipv6Addr::LOCALHOST.octets().to_vec();
     let cases: Vec<(&str, &str, Value)> = vec![
         ("t_int", "5", Value::BigInt(5)),
         ("t_tinyint", "-1", Value::TinyInt(-1)),
@@ -219,16 +220,28 @@ async fn prepared_parameters_match_the_literal_form() {
             "1700000000000",
             Value::Timestamp(1_700_000_000_000),
         ),
-        ("t_timestamp", "'2023-11-14T22:13:20Z'", Value::text("2023-11-14 22:13:20+0000".to_string())),
+        (
+            "t_timestamp",
+            "'2023-11-14T22:13:20Z'",
+            Value::text("2023-11-14 22:13:20+0000".to_string()),
+        ),
         ("t_date", "'2023-11-14'", Value::Date(19675)),
-        ("t_date", "'2023-11-14'", Value::text("2023-11-14".to_string())),
+        (
+            "t_date",
+            "'2023-11-14'",
+            Value::text("2023-11-14".to_string()),
+        ),
         ("t_time", "'08:12:54'", Value::Time(29_574_000_000_000)),
-        ("t_inet", "'10.0.0.1'", Value::inet(inet)),
-        ("t_inet", "'10.0.0.1'", Value::text("10.0.0.1".to_string())),
+        ("t_inet", "'::1'", Value::inet(inet)),
+        ("t_inet", "'::1'", Value::text("::1".to_string())),
     ];
     for (table, literal, param) in cases {
         for clause in ["pk = ", "v = "] {
-            let allow = if clause == "pk = " { "" } else { " ALLOW FILTERING" };
+            let allow = if clause == "pk = " {
+                ""
+            } else {
+                " ALLOW FILTERING"
+            };
             let literal_sql =
                 format!("SELECT * FROM lit4786.{table} WHERE {clause}{literal}{allow}");
             let marker_sql = format!("SELECT * FROM lit4786.{table} WHERE {clause}?{allow}");
@@ -246,7 +259,11 @@ async fn prepared_parameters_match_the_literal_form() {
         .prepare("SELECT * FROM lit4786.t_int WHERE pk = ?")
         .await
         .expect("prepare");
-    for param in [Value::text("5".to_string()), Value::BigInt(1 << 40), Value::Boolean(true)] {
+    for param in [
+        Value::text("5".to_string()),
+        Value::BigInt(1 << 40),
+        Value::Boolean(true),
+    ] {
         let got = prepared.execute(std::slice::from_ref(&param)).await;
         assert!(got.is_err(), "{param:?} must be refused for an int column");
     }
@@ -265,9 +282,18 @@ async fn trailing_input_is_refused_and_comments_are_skipped() {
         .execute("SELECT * FROM lit4786.t_int WHERE pk = 5")
         .await
         .expect("plain");
-    for suffix in [";", " -- note", " // note", " /* note */", " ALLOW FILTERING;"] {
+    for suffix in [
+        ";",
+        " -- note",
+        " // note",
+        " /* note */",
+        " ALLOW FILTERING;",
+    ] {
         let sql = format!("SELECT * FROM lit4786.t_int WHERE pk = 5{suffix}");
-        let got = db.execute(&sql).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let got = db
+            .execute(&sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
         assert_eq!(ns(&got.rows), ns(&plain.rows), "{sql}");
     }
 }

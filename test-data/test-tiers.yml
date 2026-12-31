@@ -593,6 +593,7 @@ tests:
   - {target: "cqlite-core::v5_compressed_legacy_parity_test", tier: medium}
   - {target: "cqlite-core::v5_compressed_legacy_row_count_parity", tier: medium}
   - {target: "cqlite-core::wal_replay_corruption", tier: small}
+  - {target: "cqlite-core::where_literal_types", tier: medium}
   - {target: "cqlite-core::write_collection_nulls", tier: small}
   - {target: "cqlite-core::write_concurrent", tier: small}
   - {target: "cqlite-core::write_engine_integration_test", tier: small}

@@ -295,9 +295,13 @@ fn reconcile(
     ctx: &mut ExecutionContext,
 ) -> Vec<super::QueryRow> {
     let preds: Vec<SSTablePredicate> = Vec::new();
-    collect_capped_materialized(authoritative, Some(cap), &preds, ctx, |(key, value)| {
-        build_row_from_scan(key, value, &[], None)
-    })
+    collect_capped_materialized(
+        authoritative,
+        Some(cap),
+        (&preds, None),
+        ctx,
+        |(key, value)| build_row_from_scan(key, value, &[], None),
+    )
     .expect("reconciliation must not error")
 }
 
@@ -410,11 +414,14 @@ fn materialized_charges_full_decoded_count_not_the_cap() {
     let mut ctx = exec_context();
 
     // A LIMIT+OFFSET cap far below the decoded count.
-    let out =
-        collect_capped_materialized(materialized, Some(3), &preds, &mut ctx, |(key, value)| {
-            build_row_from_scan(key, value, &[], None)
-        })
-        .expect("materialized collect must not error");
+    let out = collect_capped_materialized(
+        materialized,
+        Some(3),
+        (&preds, None),
+        &mut ctx,
+        |(key, value)| build_row_from_scan(key, value, &[], None),
+    )
+    .expect("materialized collect must not error");
 
     // Results + per-row build work stay CAPPED (the fix must not change output
     // or LIMIT/OFFSET semantics).
@@ -455,7 +462,7 @@ fn materialized_metadata_build_suppression_still_counts_full_scan() {
     let out = collect_capped_materialized(
         materialized,
         Some(1),
-        &preds,
+        (&preds, None),
         &mut ctx,
         // Metadata-shaped closure (build may return None for a suppressed row).
         |(key, value)| build_row_from_scan(key, value, &[], None),
@@ -479,9 +486,13 @@ fn materialized_uncapped_counts_and_returns_all_accepted() {
     let preds: Vec<SSTablePredicate> = Vec::new();
     let mut ctx = exec_context();
 
-    let out = collect_capped_materialized(materialized, None, &preds, &mut ctx, |(key, value)| {
-        build_row_from_scan(key, value, &[], None)
-    })
+    let out = collect_capped_materialized(
+        materialized,
+        None,
+        (&preds, None),
+        &mut ctx,
+        |(key, value)| build_row_from_scan(key, value, &[], None),
+    )
     .expect("materialized collect must not error");
 
     assert_eq!(out.len(), 2, "both live rows returned when uncapped");

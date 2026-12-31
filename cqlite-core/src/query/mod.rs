@@ -21,6 +21,9 @@ pub mod agg_stream_probe;
 pub mod engine;
 pub(crate) mod engine_stats;
 pub mod executor;
+/// Literal and parameter conversion to column types (issue #4786).
+pub(crate) mod literal;
+mod literal_temporal;
 pub mod m2_select_validator;
 pub mod parser;
 pub mod planner;
@@ -44,11 +47,15 @@ pub mod select_executor;
 #[cfg(feature = "state_machine")]
 pub mod select_integration_tests;
 #[cfg(feature = "state_machine")]
+mod select_lexer;
+#[cfg(feature = "state_machine")]
 pub mod select_naming;
 #[cfg(feature = "state_machine")]
 pub mod select_optimizer;
 #[cfg(feature = "state_machine")]
 pub mod select_parser;
+#[cfg(feature = "state_machine")]
+pub(crate) mod where_literals;
 
 pub use access_path::{AccessPath, FallbackReason};
 pub use engine::{

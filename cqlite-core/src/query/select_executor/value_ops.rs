@@ -5,7 +5,7 @@
 //! `select_executor.rs`; centralising them keeps one copy of the comparison and
 //! arithmetic semantics across every execution path.
 
-use super::super::select_ast::{ArithmeticOperator, ComparisonOperator};
+use super::super::select_ast::ArithmeticOperator;
 use crate::{types::Value, Error, Result};
 
 /// Compare two `Value`s for equality, including limited cross-type numeric
@@ -195,6 +195,11 @@ pub(super) fn try_compare_values(a: &Value, b: &Value) -> Result<std::cmp::Order
             ))
         };
     }
+    // `decimal` and `varint` order as numbers; `Value`'s own order would
+    // compare their printed forms (issue #4786).
+    if let Some(order) = super::cql_predicate::number_cmp(a, b) {
+        return Ok(order);
+    }
     if std::mem::discriminant(a) == std::mem::discriminant(b) {
         return a.partial_cmp(b).ok_or_else(|| {
             Error::query_execution("Cannot compare incompatible types".to_string())
@@ -287,35 +292,6 @@ pub(super) fn compare_values_ordering_predicate(
         Ok(ordering) => ordering,
         Err(_) => Some(std::cmp::Ordering::Equal),
     }
-}
-
-/// Evaluate a scalar `ComparisonOperator` (`=`, `!=`, `<`, `<=`, `>`, `>=`)
-/// over two already-evaluated operands with SQL PREDICATE semantics (issue
-/// #2231). Shared by the expression-pushdown WHERE evaluator so equality uses
-/// exact integer comparison (`values_equal`, no `f64` collapse above 2^53) and
-/// the four inequalities treat a NaN operand as UNKNOWN → `false` (row dropped),
-/// never NaN-greatest. Non-scalar operators (`IN`, `LIKE`, `IS [NOT] NULL`, …)
-/// have their own branches and are rejected here.
-pub(super) fn eval_scalar_comparison(
-    op: &ComparisonOperator,
-    left: &Value,
-    right: &Value,
-) -> Result<bool> {
-    use ComparisonOperator::*;
-    Ok(match op {
-        Equal => values_equal(left, right),
-        NotEqual => !values_equal(left, right),
-        LessThan => try_compare_values_predicate(left, right)?.is_some_and(|o| o.is_lt()),
-        LessThanOrEqual => try_compare_values_predicate(left, right)?.is_some_and(|o| o.is_le()),
-        GreaterThan => try_compare_values_predicate(left, right)?.is_some_and(|o| o.is_gt()),
-        GreaterThanOrEqual => try_compare_values_predicate(left, right)?.is_some_and(|o| o.is_ge()),
-        other => {
-            return Err(Error::query_execution(format!(
-                "operator {:?} is not a scalar comparison",
-                other
-            )))
-        }
-    })
 }
 
 /// Apply an `ArithmeticOperator` to two same-typed numeric `Value`s.

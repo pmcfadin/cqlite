@@ -124,8 +124,7 @@ pub fn encode_partition_key_columns(values: &[Value], schema: &TableSchema) -> R
     // between single- and multi-component keys, but the value encoding does not).
     let encode_one = |data_type: &str, value: &Value| -> Result<Vec<u8>> {
         let comparator = ComparatorType::from_data_type(data_type)?;
-        let coerced = coerce_value_for_comparator(value, &comparator);
-        serialize_value_bytes(&coerced, &comparator)
+        serialize_value_bytes(&coerce_to_column(value, data_type), &comparator)
     };
 
     // Single-component key: raw value bytes, no length prefix.
@@ -166,55 +165,18 @@ pub fn encode_partition_key_columns(values: &[Value], schema: &TableSchema) -> R
 /// never a possibly-wrong-width key (correctness first, no-heuristics #28).
 pub fn encode_single_component_key_typed(value: &Value, cql_type: &str) -> Result<Vec<u8>> {
     let comparator = ComparatorType::from_data_type(cql_type)?;
-    let coerced = coerce_value_for_comparator(value, &comparator);
-    serialize_value_bytes(&coerced, &comparator)
+    serialize_value_bytes(&coerce_to_column(value, cql_type), &comparator)
 }
 
-/// Best-effort coercion of a parsed CQL literal `Value` to the variant the
-/// partition-key serializer expects for `comparator`.
-///
-/// The SELECT parser emits every integer literal as [`Value::BigInt`], so a
-/// `WHERE id = 5` against an `int`/`smallint`/`tinyint`/`timestamp` partition key
-/// would otherwise fail to serialize. This narrows those numeric literals to the
-/// declared type (only when the value fits); every other case is returned
-/// unchanged so an unrepresentable value falls through to a serialization error
-/// and the caller reverts to a full scan.
-///
-/// The UUID and Blob arms are explicit (rather than relying on the catch-all)
-/// to document that the SELECT parser's unquoted-UUID and `0x...` blob literals
-/// (Issue #956) are first-class fast-path inputs: a UUID literal serializes for
-/// both `uuid` and `timeuuid` partition keys (both map to
-/// [`ComparatorType::Uuid`]), and a blob literal for a `blob` key. Keeping them
-/// here as named, no-op coercions guards against a future change to the
-/// serializer silently dropping the #949 fast path for the most common
-/// Cassandra partition-key type.
-fn coerce_value_for_comparator(value: &Value, comparator: &ComparatorType) -> Value {
-    match (value, comparator) {
-        (Value::BigInt(n), ComparatorType::Int)
-            if *n >= i32::MIN as i64 && *n <= i32::MAX as i64 =>
-        {
-            Value::Integer(*n as i32)
-        }
-        (Value::BigInt(n), ComparatorType::SmallInt)
-            if *n >= i16::MIN as i64 && *n <= i16::MAX as i64 =>
-        {
-            Value::SmallInt(*n as i16)
-        }
-        (Value::BigInt(n), ComparatorType::TinyInt)
-            if *n >= i8::MIN as i64 && *n <= i8::MAX as i64 =>
-        {
-            Value::TinyInt(*n as i8)
-        }
-        (Value::BigInt(n), ComparatorType::Timestamp) => Value::Timestamp(*n),
-        (Value::Integer(n), ComparatorType::BigInt) => Value::BigInt(*n as i64),
-        // UUID / TIMEUUID literal -> already in the serializer's expected shape.
-        (Value::Uuid(bytes), ComparatorType::Uuid | ComparatorType::TimeUuid) => {
-            Value::Uuid(*bytes)
-        }
-        // Blob literal (0x...) -> matches the `blob` serializer directly.
-        (Value::Blob(bytes), ComparatorType::Blob) => Value::blob(bytes.clone()),
-        _ => value.clone(),
-    }
+/// A literal in the representation of a column of type `data_type`, by the one
+/// conversion every read path uses (`query::literal`, issue #4786). A value the
+/// type cannot hold is returned unchanged, so serialization reports it and the
+/// caller reverts to a full scan.
+fn coerce_to_column(value: &Value, data_type: &str) -> Value {
+    crate::schema::CqlType::parse(data_type)
+        .ok()
+        .and_then(|ty| crate::query::literal::convert(value, &ty).ok())
+        .unwrap_or_else(|| value.clone())
 }
 
 /// Serialize a single partition-key value to its raw on-disk bytes.

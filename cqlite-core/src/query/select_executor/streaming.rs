@@ -5,10 +5,11 @@
 //! child module of `select_executor` this reaches `mod.rs`'s private items
 //! directly; logic, ordering, and error handling are unchanged.
 
+use super::cql_predicate::cql_matches;
 use super::{
-    apply_forcing, build_row_from_scan_cached, classify_partition_lookup, evaluate_predicates,
-    honest_targeted_path, partition_key_digest, point_requires_engaged, sort_rows_by_token,
-    validate_token_predicates, ForcedPlan, PartitionKeyCache, PartitionLookupOutcome,
+    apply_forcing, build_row_from_scan_cached, classify_partition_lookup, honest_targeted_path,
+    partition_key_digest, point_requires_engaged, sort_rows_by_token, validate_token_predicates,
+    ForcedPlan, PartitionKeyCache, PartitionLookupOutcome,
 };
 use super::{
     AccessPath, ExecutionStep, FallbackReason, QueryRow, Result, SelectExecutor, StorageEngine,
@@ -148,7 +149,7 @@ impl SelectExecutor {
                             ) else {
                                 continue;
                             };
-                            if !evaluate_predicates(&row, predicates)? {
+                            if !cql_matches(&row, predicates, schema_opt)? {
                                 continue;
                             }
                             if let (Some(cap), Some(sig)) = (per_partition_limit, part_sig) {
@@ -233,7 +234,7 @@ impl SelectExecutor {
                             ) else {
                                 continue;
                             };
-                            if !evaluate_predicates(&row, predicates)? {
+                            if !cql_matches(&row, predicates, schema_opt)? {
                                 continue;
                             }
                             if let (Some(cap), Some(sig)) = (per_partition_limit, part_sig) {
@@ -349,7 +350,7 @@ impl SelectExecutor {
                                 continue;
                             };
 
-                            if !evaluate_predicates(&row, predicates)? {
+                            if !cql_matches(&row, predicates, schema_opt)? {
                                 continue;
                             }
 

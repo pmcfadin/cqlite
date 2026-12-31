@@ -5,6 +5,7 @@ use super::select_naming::{
     aggregate_arg_source_columns, aggregate_column_and_alias, aggregate_output_name,
     projection_source_and_output, unwrap_aggregate,
 };
+use super::where_literals::{bind_where_literals, residual_filter};
 use crate::{schema::SchemaManager, storage::StorageEngine, Error, Result, TableId, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -195,6 +196,8 @@ impl SelectOptimizer {
     pub async fn optimize(&self, statement: SelectStatement) -> Result<OptimizedQueryPlan> {
         #[cfg(test)]
         OPTIMIZE_INVOCATIONS.with(|c| c.set(c.get() + 1));
+        // Every WHERE literal gets its column's type before any path reads it.
+        let statement = bind_where_literals(&self.schema, statement).await?;
 
         let mut plan = OptimizedQueryPlan {
             statement: statement.clone(),
@@ -255,14 +258,10 @@ impl SelectOptimizer {
             projection: scan_projection.clone(),
         });
 
-        // If we couldn't push any predicates down, keep the original WHERE as
-        // a post-scan filter step.
-        if let Some(where_clause) = &statement.where_clause {
-            if plan.sstable_predicates.is_empty() {
-                plan.execution_steps.push(ExecutionStep::Filter {
-                    expression: where_clause.clone(),
-                });
-            }
+        // What the scan does not enforce is filtered after it.
+        if let Some(expression) = statement.where_clause.as_ref().and_then(residual_filter) {
+            plan.execution_steps
+                .push(ExecutionStep::Filter { expression });
         }
 
         let needs_aggregation = statement.requires_aggregation();

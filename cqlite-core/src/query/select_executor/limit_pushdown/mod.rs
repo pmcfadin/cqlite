@@ -20,9 +20,10 @@
 //! suppression, post predicate) — never raw scan rows — so a suppressed row
 //! tombstone / null-row marker or a predicate miss can never under-deliver.
 
+use super::cql_predicate::cql_matches;
 use super::{
-    build_row_from_scan_cached, evaluate_predicates, ExecutionContext, ExecutionStep, QueryRow,
-    Result, SSTablePredicate, SelectExecutor, TableId, TableSchema,
+    build_row_from_scan_cached, ExecutionContext, ExecutionStep, QueryRow, Result,
+    SSTablePredicate, SelectExecutor, TableId, TableSchema,
 };
 use crate::query::select_ast::SelectClause;
 
@@ -134,7 +135,7 @@ impl SelectExecutor {
     ///
     /// The cap counts rows the executor ACCEPTS: a row suppressed by
     /// [`build_row_from_scan`] (a row tombstone / null-row `ScanRow::Marker`, Issue
-    /// #191) or rejected by [`evaluate_predicates`] is skipped and never counted,
+    /// #191) or rejected by `cql_matches` is skipped and never counted,
     /// so a suppressed marker or a predicate miss can never under-deliver.
     ///
     /// # Correctness: authoritative reconciliation
@@ -216,7 +217,7 @@ impl SelectExecutor {
             return collect_capped_materialized(
                 materialized,
                 Some(cap),
-                predicates,
+                (predicates, schema_opt),
                 context,
                 |(key, value)| {
                     build_row_from_scan_cached(key, value, projection, schema_opt, &mut pk_cache)
@@ -253,7 +254,7 @@ impl SelectExecutor {
                 continue;
             };
 
-            if evaluate_predicates(&row, predicates)? {
+            if cql_matches(&row, predicates, schema_opt)? {
                 results.push(row);
                 if results.len() >= cap {
                     // ── Trusted full-cap stream fast path (issue #1577) ──────────
@@ -420,7 +421,7 @@ impl SelectExecutor {
         collect_capped_materialized(
             authoritative,
             Some(cap),
-            predicates,
+            (predicates, schema_opt),
             context,
             |(key, value)| {
                 build_row_from_scan_cached(key, value, projection, schema_opt, &mut pk_cache)
@@ -464,7 +465,7 @@ impl SelectExecutor {
                 break;
             }
             if let Some(row) = super::build_row_from_scan(key, value, projection, schema_opt) {
-                if evaluate_predicates(&row, predicates)? {
+                if cql_matches(&row, predicates, schema_opt)? {
                     expected.push(row.key);
                 }
             }
@@ -539,13 +540,13 @@ fn prefix_is_token_ordered(rows: &[QueryRow]) -> bool {
 /// `build` maps a materialized entry to an optional [`QueryRow`] (`None` = a
 /// suppressed marker / tombstone, per [`build_row_from_scan`]); the metadata
 /// caller uses it to attach per-cell metadata BEFORE predicate evaluation. A row
-/// that `build` suppresses or [`evaluate_predicates`] rejects is skipped and
+/// that `build` suppresses or `cql_matches` rejects is skipped and
 /// never counted toward `cap`, so the cap means "enough ACCEPTED rows" and can
 /// never under-deliver a match.
 pub(super) fn collect_capped_materialized<T>(
     rows: Vec<T>,
     cap: Option<usize>,
-    predicates: &[SSTablePredicate],
+    (predicates, schema): (&[SSTablePredicate], Option<&TableSchema>),
     context: &mut ExecutionContext,
     mut build: impl FnMut(T) -> Option<QueryRow>,
 ) -> Result<Vec<QueryRow>> {
@@ -567,7 +568,7 @@ pub(super) fn collect_capped_materialized<T>(
         let Some(row) = build(entry) else {
             continue;
         };
-        if evaluate_predicates(&row, predicates)? {
+        if cql_matches(&row, predicates, schema)? {
             out.push(row);
         }
     }

@@ -654,7 +654,7 @@ impl SelectExecutor {
             collect_capped_materialized(
                 scan_results,
                 scan_cap,
-                predicates,
+                (predicates, schema_opt),
                 context,
                 |(key, value, cell_meta)| {
                     let mut row = build_row_from_scan_cached(
@@ -889,7 +889,7 @@ impl SelectExecutor {
             collect_capped_materialized(
                 scan_results,
                 scan_cap,
-                predicates,
+                (predicates, schema_opt),
                 context,
                 |(key, value)| {
                     build_row_from_scan_cached(key, value, projection, schema_opt, &mut pk_cache)
