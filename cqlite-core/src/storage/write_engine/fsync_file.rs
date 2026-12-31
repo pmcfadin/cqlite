@@ -4,6 +4,9 @@
 //! with write access (`File::open(p)?.sync_all()` fails there with os error 5), and a file carrying
 //! the readonly attribute can be neither opened for writing nor (by `DeleteFileW`) deleted. These
 //! helpers hide that difference. No error is ever swallowed: a failed fsync is lost durability.
+//!
+//! `SSTableWriter`'s async `fsync_component` (issue #1392) also opens for writing, but does not
+//! handle the readonly attribute: it only syncs components the writer itself has just created.
 
 use std::io;
 use std::path::Path;

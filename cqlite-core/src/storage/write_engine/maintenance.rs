@@ -2431,12 +2431,13 @@ mod tests {
         }
 
         // Make data_dir read-only so creating tmp dir fails
-        let _data_dir = temp_dir.path().join("data");
+        #[cfg(unix)]
+        let data_dir = temp_dir.path().join("data");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(
-                &_data_dir,
+                &data_dir,
                 std::fs::Permissions::from_mode(0o555), // read+execute, no write
             )
             .unwrap();
@@ -2445,14 +2446,13 @@ mod tests {
         let policy = crate::storage::write_engine::STCSPolicy::new(4, 32, 0.5, 1.5, 0).unwrap();
         engine.set_merge_policy(Box::new(policy)).unwrap();
 
-        // maintenance_step should fail because it cannot create the tmp directory
         let result = engine.maintenance_step(Duration::from_secs(60));
 
         // Restore permissions before asserting (so TempDir can clean up)
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&_data_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
         assert!(

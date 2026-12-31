@@ -259,7 +259,11 @@ impl StagedPublish {
             if let Err(e) = super::no_clobber::link_no_clobber(file, &dest) {
                 if super::no_clobber::is_collision(&e) {
                     for (from, done) in &linked {
-                        let _ = remove_link(done, from);
+                        // Best-effort, but not silent: a failure here can also mean the
+                        // readonly flag was not restored on the staged file.
+                        if let Err(e) = remove_link(done, from) {
+                            tracing::warn!("publish rollback of {}: {e}", done.display());
+                        }
                     }
                     self.publication_started = false;
                     self.collided = Some(dest.clone());

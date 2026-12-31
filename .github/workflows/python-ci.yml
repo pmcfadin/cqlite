@@ -626,7 +626,10 @@ jobs:
       # Issue #4726: the staged publish behind every flush is platform-sensitive (Windows cannot
       # flush a read-only handle or delete a readonly file), and no other lane runs cqlite-core's
       # Rust tests on Windows. `--target-dir` reuses the cached bindings target directory. The
-      # grep makes a filter that stops matching fail instead of passing with zero tests.
+      # greps (one per filter) make a filter that stops matching fail instead of passing with zero
+      # tests. This job's tier means the step runs on push to main, nightly, dispatch or a
+      # `ci:bindings-full` PR, NOT on an unlabelled PR. The cold test build took about 3 minutes of
+      # this job's 30 (the whole job about 17, run 52909657307).
       - name: Rust publish-path tests (Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: bash
@@ -634,6 +637,7 @@ jobs:
           cargo test -p cqlite-core --lib --target-dir bindings/python/target \
             -- staged_publish fsync_file 2>&1 | tee rust-publish-tests.log
           grep -q 'read_only_tests::read_only_staged_files_publish_on_every_platform ... ok' rust-publish-tests.log
+          grep -q 'fsync_file::tests::the_read_only_flag_is_restored_when_the_operation_fails ... ok' rust-publish-tests.log
 
       - name: Upload test results on failure
         if: failure()
