@@ -41,9 +41,7 @@ fn slice_sides(
     for pred in predicates {
         let value = expression_to_value(&pred.value, &cached_parse(data_type)?)?;
         if matches!(value, Value::Null) {
-            return Err(invalid(format!(
-                "Invalid null value in condition for column {name}"
-            )));
+            return Err(super::row_liveness::null_key(name));
         }
         let (side, inclusive) = match pred.operator {
             CqlBinaryOperator::Gt => (&mut lower, false),
@@ -77,9 +75,7 @@ pub(super) fn delete_target(
         }
     }
     if let Some((name, _)) = clustering.iter().find(|(_, v)| matches!(v, Value::Null)) {
-        return Err(invalid(format!(
-            "Invalid null value for primary key column '{name}'"
-        )));
+        return Err(super::row_liveness::null_key(name));
     }
 
     let mut prefix: Vec<(String, Value)> = Vec::with_capacity(columns.len());
