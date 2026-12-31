@@ -59,7 +59,7 @@ and retire the check in the 5.3 PR.
 | `bti-multiclustering` | BTI trie shape, clustering slice, point-vs-full differential and 2 fail-closed shell controls | `state_machine,cli-helpers[,result-corruption-injection]`; `CQLITE_REQUIRE_FIXTURES=1` | 32 / 31 | gate-lanes guards | M | GAP (partial): positive control compiled out, shell controls and strict env absent |
 | `query-semantics-oracle` | `SELECT` parity with Cassandra (pinned now) | `state_machine,cli-helpers,result-corruption-injection`; `CQLITE_REQUIRE_FIXTURES=1` | 1 / 2 | pr-gate-core | M | GAP (partial): positive control compiled out; no strict fixtures |
 | `flight-query-semantics-oracle` | the same oracle through Flight `do_get`, and static columns | cqlite-flight default; `CQLITE_REQUIRE_FIXTURES=1` | 25 / 20 | gate-lanes guards | M | GAP (partial): no strict fixtures |
-| `flight-tests` | cqlite-flight lib and bin unit tests | default | 61 / 35 | flight tier | S | covered |
+| `flight-tests` | cqlite-flight lib and bin unit tests | default; the gate requires the real `sensor_data` fixture first | 61 / 35 | flight tier (no datasets) | S | GAP (partial): S unsets `CQLITE_DATASETS_ROOT`, so `gather_real_cassandra_fixture_authoritative_counts` returns early and passes (G12) |
 | `legacy-heuristics` | the opt-in feature builds and its gated tests pass | `legacy-heuristics`, `-D warnings` | 101 / 70 | gate-lanes features | M | planned 4.1 |
 | `feature-iso-parquet` | `parquet` compiles without `delta-scan` | `--no-default-features all-compression,parquet`, `-D warnings` | 50 / 30 | gate-lanes features | M | planned 4.1; the registry set is default+`parquet`, which is not isolation |
 | `feature-iso-delta-scan` | `delta-scan` alone: lib and derived targets | `--no-default-features all-compression,write-support,delta-scan`; strict fixtures | 66 / 39 | gate-lanes features | M | planned 4.1; the registry set is default+`delta-scan`, which is not isolation |
@@ -137,7 +137,7 @@ Runtimes are recorded ones. "Gate s" is 32-core warm; "CPU-s" is the cold margin
 | G9 | **Smoke over all tables** has no lane. | Run `smoke-test-all-tables.sh` in the default-set job after the build. | 50/31 gate s; 179 to 259 s as a separate CI job |
 | G10 | **Binding conditions** that a new lane can silently drop (task 4.2): node strict leak budgets, suite reconciliation and leak affirmation; python clean venv and open-files floor; strict fixtures on both. | Call `agent-gate.sh --only python-bindings` / `node-bindings`, as the bindings tier does. | CI 340 to 504 (python), 392 to 518 (node), against a 420 s budget each |
 | G11 | **Flight `--release` build** is not in M. | Add to a static job, or accept L. | inside the 454 to 471 s `full` job; not separately measured |
-| G12 | **11 `small` targets read `CQLITE_DATASETS_ROOT`** and are not feature-gated, while S runs with it unset. Whether each falls back to committed fixtures or skips was not verified. | Run S once with `CQLITE_REQUIRE_FIXTURES=1` and move the failures to M. | not measured |
+| G12 | **11 `small` targets read `CQLITE_DATASETS_ROOT`** and are not feature-gated, while S runs with it unset. One is verified to skip: the `cqlite-flight` lib (see `flight-tests`). Whether the others fall back to committed fixtures or skip was not verified. | Run S once with `CQLITE_REQUIRE_FIXTURES=1` and move the failures to M. | not measured |
 
 ### Preconditions for 5.3 that are not coverage
 
