@@ -55,8 +55,11 @@ fn is_multi_cell(schema: &TableSchema, column: &str) -> bool {
         match super::type_cache::cached_parse(&c.data_type) {
             Ok(CqlType::Udt(..)) => true,
             // A bare UDT name parses as `Custom`; `frozen<name>` parses as `Frozen`.
+            // So does a scalar spelled as its marshal class; a marshal UDT is `UserType(...)`,
+            // which `is_complex_column` already took.
             Ok(CqlType::Custom(name)) => {
-                is_udt_identifier(name.strip_prefix("udt:").unwrap_or(&name))
+                let name = name.strip_prefix("udt:").unwrap_or(&name);
+                !name.starts_with("org.apache.cassandra.db.marshal.") && is_udt_identifier(name)
             }
             _ => false,
         }
@@ -106,4 +109,59 @@ pub(super) fn insert_with_default(
     )?;
     mutation.operations.append(&mut omitted);
     Ok(mutation)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::cql_parser::parse_cql_schema;
+
+    /// A scalar spelled as its `org.apache.cassandra.db.marshal` class is not a UDT.
+    #[test]
+    fn a_marshal_scalar_takes_a_cell_tombstone() {
+        let scalars = [
+            "AsciiType",
+            "BooleanType",
+            "ByteType",
+            "BytesType",
+            "CounterColumnType",
+            "DateType",
+            "DecimalType",
+            "DoubleType",
+            "DurationType",
+            "EmptyType",
+            "FloatType",
+            "InetAddressType",
+            "Int32Type",
+            "IntegerType",
+            "LexicalUUIDType",
+            "LongType",
+            "ShortType",
+            "SimpleDateType",
+            "TimeType",
+            "TimeUUIDType",
+            "TimestampType",
+            "UTF8Type",
+            "UUIDType",
+        ];
+        let mut schema =
+            parse_cql_schema("CREATE TABLE ks.t (pk int PRIMARY KEY, v int)").expect("parse DDL");
+        let mut refused = Vec::new();
+        for scalar in scalars {
+            let marshal = format!("org.apache.cassandra.db.marshal.{scalar}");
+            for column in schema.columns.iter_mut().filter(|c| c.name == "v") {
+                column.data_type = marshal.clone();
+            }
+            let mut ops = [CellOperation::Write {
+                column: "v".to_string(),
+                value: Value::Null,
+            }];
+            if assign(&mut ops, &schema, "").is_err()
+                || !matches!(ops[0], CellOperation::Delete { .. })
+            {
+                refused.push(marshal);
+            }
+        }
+        assert!(refused.is_empty(), "{refused:#?}");
+    }
 }

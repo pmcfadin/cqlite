@@ -26,6 +26,13 @@ pub(crate) fn batch_to_mutations(
         ));
     }
 
+    // `cql3/statements/BatchStatement.java` `validate`: a TTL belongs to a statement.
+    if batch.using.as_ref().is_some_and(|u| u.ttl.is_some()) {
+        return Err(Error::InvalidInput(
+            "Global TTL on the BATCH statement is not supported.".to_string(),
+        ));
+    }
+
     // Cassandra 5.0.8 `cql3/statements/BatchStatement.java` reads ONE timestamp for the batch and
     // gives it to every statement without its own (#4752). It goes into each statement's `USING`
     // before lowering, so every marker, cell and tombstone the statement builds carries it.

@@ -140,3 +140,25 @@ fn comments_do_not_get_around_the_length_limit() {
         );
     }
 }
+
+/// `cql3/statements/BatchStatement.java`: "Global TTL on the BATCH statement is not supported."
+#[test]
+fn a_batch_level_ttl_is_rejected_and_applies_nothing() {
+    let member = "INSERT INTO liv.t (pk, ck, v) VALUES (1, 1, 'a');";
+    for using in ["TTL 60", "TIMESTAMP 100 AND TTL 60", "TTL 0"] {
+        let mut t = Table::new();
+        let statement = format!("BEGIN BATCH USING {using} {member} APPLY BATCH");
+        let error = execute(&mut t, &statement).expect_err(&statement);
+        assert!(error.contains("Global TTL on the BATCH"), "{error}");
+        let stats = t.engine.as_ref().expect("engine").memtable_size();
+        assert_eq!(stats, 0, "{statement}: applied");
+    }
+    check(
+        &[],
+        &[
+            "BEGIN BATCH USING TIMESTAMP 100 INSERT INTO liv.t (pk, ck, v) VALUES (1, 1, 'a'); \
+             APPLY BATCH",
+            "BEGIN BATCH INSERT INTO liv.t (pk, ck, v) VALUES (1, 1, 'a') USING TTL 60; APPLY BATCH",
+        ],
+    );
+}
