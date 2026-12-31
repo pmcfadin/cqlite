@@ -107,13 +107,13 @@ pub(crate) use schema_load::load_schema_file;
 pub use support::{ParsedRow, QueryExecutor, QueryExecutorConfig, QueryResult, RealDataParser};
 
 /// Dispatch the `cqlite salvage` verb (issue #4196), or the informative
-/// "not built" error when this binary was built without it. Moved out of
-/// `main.rs` into this always-compiled module (roborev, issue #4196,
-/// round-8 Low finding: the cfg-gated dispatch block was growing an
-/// already-over-threshold `main.rs`, campsite rule/#1116) — the two-armed
+/// "not built" error when this binary was built without it. Lives in this
+/// always-compiled module (roborev, issue #4196, round-8 Low finding: the
+/// cfg-gated dispatch block was growing an already-over-threshold
+/// dispatcher, campsite rule/#1116) — the two-armed
 /// `not(tombstones)`-mirroring gate (round-7 High finding, see
 /// `salvage`'s module declaration above for why) lives here instead, so
-/// `main.rs` keeps a one-line call regardless of which arm compiles.
+/// `app/subcommands.rs` keeps a one-line call regardless of which arm compiles.
 pub async fn dispatch_salvage(
     schema: Option<&std::path::Path>,
     args: &crate::cli_types::SalvageArgs,

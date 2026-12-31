@@ -18,7 +18,7 @@ use cqlite_core::Config;
 
 use crate::cli_types::{VerifyModeArg, VerifyOutputArg};
 
-/// Destructure a `Commands::Verify` and run it (keeps `main.rs`'s dispatch block
+/// Destructure a `Commands::Verify` and run it (keeps `app`'s dispatch block
 /// one line regardless of how many flags `verify` grows; file-size ratchet).
 pub async fn dispatch_verify(cmd: &crate::cli_types::Commands) -> Result<()> {
     let crate::cli_types::Commands::Verify {

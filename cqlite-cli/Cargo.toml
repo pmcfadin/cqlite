@@ -14,6 +14,9 @@ readme = "../README.md"
 [[bin]]
 name = "cqlite"
 path = "src/main.rs"
+# A thin entry point with no tests of its own: the program and its unit tests
+# are in the library (issue #4259 task 2.3).
+test = false
 
 [dependencies]
 # version is required (alongside path) so the dep resolves when published to

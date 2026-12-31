@@ -22,7 +22,6 @@
 threshold 30
 cqlite-cli/src/commands/export.rs::fn:export_data@cfg(feature="state_machine") 42
 cqlite-cli/src/commands/rebuild.rs::fn:execute_rebuild_command 44
-cqlite-cli/src/main.rs::fn:run_main 102
 cqlite-core/src/parser/enhanced_statistics_parser/serialization_header/regular_columns.rs::fn:parse_regular_columns 34
 cqlite-core/src/parser/enhanced_statistics_parser/serialization_header/schema.rs::fn:parse_serialization_header_schema 35
 cqlite-core/src/query/select_executor/execute.rs::impl:SelectExecutor/fn:execute_sstable_scan 33

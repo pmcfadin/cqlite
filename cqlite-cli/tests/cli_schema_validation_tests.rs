@@ -26,7 +26,7 @@ use std::path::PathBuf;
 /// Issue #4379 made `write-support` a DEFAULT `cqlite-cli` feature. In a
 /// write-capable binary, DML is routed to the WriteEngine before any read-path
 /// schema lookup, so it fails fast with the `--writable` requirement
-/// (`main.rs`, `is_dml_statement` arm). Only a read-only build
+/// (`app/execute.rs`, `is_dml_statement` arm). Only a read-only build
 /// (`--no-default-features --features tui,cli-helpers`) reaches the read path's
 /// "Schema not found" rejection. Both are failures; the message differs by build.
 fn expected_dml_rejection() -> &'static str {

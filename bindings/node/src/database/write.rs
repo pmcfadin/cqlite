@@ -28,7 +28,7 @@ pub(super) fn parse_single_table_schema(
     path: &Path,
 ) -> napi::Result<cqlite_core::schema::TableSchema> {
     // Parse schema directly from CQL file (same as CLI write-only mode).
-    // Mirrors the logic in cqlite-cli/src/main.rs that extracts keyspace
+    // Mirrors the logic in cqlite-cli/src/app/write.rs that extracts keyspace
     // from USE/CREATE KEYSPACE statements before applying to table schemas.
     use cqlite_core::schema::cql_parser::{
         classify_statement, parse_create_table, split_cql_statements, StatementType,

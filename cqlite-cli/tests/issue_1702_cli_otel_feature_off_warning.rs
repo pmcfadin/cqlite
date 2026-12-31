@@ -10,14 +10,14 @@
 //!   -> cqlite_cli::config::Config::load                   (env/file/flag precedence)
 //!   -> config.observability.to_core()                      (ObservabilityConfig)
 //!   -> cqlite-cli/src/telemetry.rs::init_telemetry         (the ORDERING fix, #1702)
-//!        (bin-only: `telemetry` is declared in main.rs, not lib.rs)
+//!        (private to the library; only `cqlite_cli::run` reaches it)
 //!        subscriber FIRST with the feature off, so the warn has a sink
 //!   -> cqlite_core::observability::init                    (the emit site)
 //!   -> tracing fmt layer -> STDERR                        (never stdout, #129)
 //! ```
 //!
 //! It runs the REAL `CARGO_BIN_EXE_cqlite` executable, so unlike a library-level
-//! test it covers `main.rs`'s actual init order. That order is the crux: with the
+//! test it covers `run_main`'s actual init order. That order is the crux: with the
 //! feature off, `init` used to run BEFORE the subscriber existed, so even a
 //! correct `tracing::warn!` inside `init` went to the global no-op subscriber and
 //! was lost — a second silent no-op stacked on the first. This test is red
@@ -204,7 +204,7 @@ fn no_warning_when_otel_is_not_requested() {
 /// explicit filtering choice — it does NOT bypass the subscriber.
 ///
 /// This pins that as a deliberate, documented property rather than leaving it an
-/// accident: `--quiet` maps to the `error` level (`main.rs`'s `-v`/`-q` mapping)
+/// accident: `--quiet` maps to the `error` level (`run_main`'s `-v`/`-q` mapping)
 /// and `RUST_LOG=error` sets the same floor through `EnvFilter`, so both hide a
 /// WARN. Making the warning unfilterable would mean writing to stderr from
 /// library code behind the subscriber's back, which is worse than respecting

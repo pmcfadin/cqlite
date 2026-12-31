@@ -18,6 +18,14 @@
 // and does not change runtime behavior.
 #![recursion_limit = "256"]
 
+// The `cqlite` program itself (issue #4259 task 2.3): `src/main.rs` calls `run`,
+// the one item it needs, so the binary recompiles none of these modules.
+mod app;
+pub use app::run;
+mod telemetry;
+#[cfg(feature = "write-support")]
+mod write_engine_config;
+
 pub mod cli;
 pub mod commands;
 pub mod config;

@@ -99,7 +99,6 @@ default-filter = '''
   binary_id(=cassandra-parity) |
   binary_id(=cassandra-parity::bin/cassandra-parity) |
   binary_id(=cqlite-cli) |
-  binary_id(=cqlite-cli::bin/cqlite) |
   binary_id(=cqlite-cli::config_discovery_tests) |
   binary_id(=cqlite-cli::config_env_edge_cases) |
   binary_id(=cqlite-cli::config_precedence_tests) |

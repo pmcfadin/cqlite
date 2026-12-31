@@ -103,8 +103,7 @@ tests:
   - {target: "cqlite::golden_path_scan_operations_tests", tier: medium}
   - {target: "cqlite::golden_path_summary_index_integration_tests", tier: medium}
   # --- cqlite-cli ---
-  - {target: "cqlite-cli", tier: small}  # split S:322 M:0 L:0; per-module split is phase 2.7
-  - {target: "cqlite-cli::bin/cqlite", tier: small}  # split S:311 M:0 L:0; per-module split is phase 2.7
+  - {target: "cqlite-cli", tier: small}  # split S:327 M:0 L:0; per-module split is phase 2.7
   - {target: "cqlite-cli::cli_dml_integration_tests", tier: medium}
   - {target: "cqlite-cli::cli_schema_validation_tests", tier: medium}
   - {target: "cqlite-cli::cli_security_tests", tier: medium}
