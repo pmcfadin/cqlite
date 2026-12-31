@@ -3726,7 +3726,7 @@ asks `cargo nextest list` itself whether each profile lists the registered targe
 gate as failing yet (phase 2 moves the breaching tests, phase 4 wires the runner).
 - *Duration (1.3).* The generated profiles write nextest JUnit to `target/nextest/<profile>/junit.xml`.
   `python3 scripts/ci/check_test_tiers.py --durations <junit.xml>...` checks it against the thresholds in
-  `scripts/ci/test-budgets.yml` (`durations:`; the per-tier budgets arrive in phase 3): a `small` test over 1 s, any
+  `scripts/ci/test-budgets.yml` (`durations:`): a `small` test over 1 s, any
   non-`large` test over 10 s, a non-`large` binary over 30 s serial in one run. It prints
   `duration: N breach(es) RECOGNISED` plus one `duration: BREACH` line per breach (test, time, threshold,
   registered tier) and is ADVISORY (exit 0) until phase 2; `--strict` fails on a breach or on an input with zero
@@ -3738,9 +3738,21 @@ gate as failing yet (phase 2 moves the breaching tests, phase 4 wires the runner
   `common::{datasets_root,find_simple_table_data_db}` and `test_helpers::{cqlite_bin,run_cli,run_cli_with_timeout}`
   (guard: `test-data/support/tier_guard.rs`). Other tiers are unchanged. Spawn helpers private to one test file
   are not guarded yet; consolidation (phase 2) folds them into the shared ones.
-  `scripts/ci/run-tier.sh small|medium|large [nextest args]` sets `CQLITE_TIER`, for `small` unsets
-  `CQLITE_DATASETS_ROOT` and runs under `unshare -n` (or `-rn`), printing `isolation: netns` or
-  `isolation: none (reason)`; self-test `scripts/tests/test_run_tier.sh`.
+  `scripts/ci/run-tier.sh small|medium|large [--since EPOCH] [--require-isolation] [nextest args]` sets
+  `CQLITE_TIER`, for `small` unsets `CQLITE_DATASETS_ROOT` and runs under `unshare -n` (or `-rn`), printing
+  `isolation: netns` or `isolation: none (reason)`. Without a namespace, a run with `CI`/`GITHUB_ACTIONS` set or
+  `--require-isolation` refuses (exit 6); any other run proceeds and says it is not certified as hermetic (#4697).
+  Self-test `scripts/tests/test_run_tier.sh`.
+**Tier budgets (tasks 3.1 and 3.2).** `budgets:` in `scripts/ci/test-budgets.yml` holds the design D4 values:
+S run 60 s and total 300 s, M total 600 s, L total 1800 s, Python and Node lanes 420 s each (committed, but no
+runner enforces the lanes yet). Small and medium also hold each binary to
+`durations.nonlarge_binary_max_seconds` (serial JUnit time). No option or environment variable overrides a
+value. Every run that reaches the tests prints `test-budget: tier=T verdict=V run=.. total=..` lines:
+`PASS`; `PASS-RUN-ONLY` (no `--since`, so the total was not measured; the runner's own elapsed time is still
+checked against it); `BREACH` (exit 3, naming the tier total, the offending binary, the five slowest binaries and
+the remedies); `UNMEASURED` (exit 5: missing, empty or malformed JUnit, or an unusable budgets file). A failing
+nextest run keeps its own exit status.
+
 - *Determinism (1.5).* `cqlite-core/tests/support/proptest_cfg.rs` uses a seed from the committed set
   `COMMITTED_SEEDS` and 64 cases when none is given. `LAWS_SEED`/`PROPTEST_RNG_SEED`/`PROPTEST_CASES` are honoured
   under `CQLITE_TIER` of `large`, `campaign` or unset (a local rerun), and refused, naming the variable, under

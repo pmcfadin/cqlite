@@ -1,8 +1,19 @@
-# scripts/ci/test-budgets.yml -- committed time thresholds for the S/M/L pipeline (issue #4259, OpenSpec change
-# testing-pipeline, design D4). Read by `python3 scripts/ci/check_test_tiers.py --durations <junit.xml>...`.
-# This file holds ONLY the duration thresholds for now (task 1.3); the per-tier run budgets arrive in phase 3
-# (task 3.1). Changing a value is a reviewed diff.
+# scripts/ci/test-budgets.yml -- committed time budgets and duration thresholds for the S/M/L pipeline (issue
+# #4259, OpenSpec change testing-pipeline, design D4). Changing a value is a reviewed diff: there is no
+# environment variable or option that overrides one.
+#   budgets:   enforced per tier run by scripts/ci/run-tier.sh (via scripts/ci/tier_budget.py). `run` is the test
+#              execution alone; `total` is build and setup plus run. The `*_lane` bindings budgets are committed
+#              here but no runner enforces them yet (the lanes arrive with phase 4).
+#   durations: per-test and per-binary thresholds, read by `check_test_tiers.py --durations <junit.xml>...`.
+#              `nonlarge_binary_max_seconds` is also the per-binary budget run-tier.sh enforces for small/medium.
+# The D4 values are re-baselined once on the reference runner (task 3.3).
 version: 1
+budgets:
+  small:       {run_max_seconds: 60, total_max_seconds: 300}
+  medium:      {total_max_seconds: 600}
+  large:       {total_max_seconds: 1800}    # nightly, excluding campaigns
+  python_lane: {total_max_seconds: 420}
+  node_lane:   {total_max_seconds: 420}
 durations:
   small_test_max_seconds: 1        # a `small` test over this is not S
   nonlarge_test_max_seconds: 10    # any non-`large` test over this belongs in L
