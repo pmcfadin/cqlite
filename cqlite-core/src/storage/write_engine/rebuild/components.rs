@@ -152,6 +152,24 @@ pub(super) async fn rebuild_components_capturing_stats(
     rebuild_generation_capturing_stats(&generation, schema, requested, options, stats_acc).await
 }
 
+/// The generation's `Data.db`. A `statistics` rebuild also needs `schema` to declare every column
+/// of the input's header: a rebuilt header that lacks one makes the unchanged `Data.db`
+/// unreadable (#4753).
+fn checked_data_path<'a>(
+    generation: &'a Generation,
+    schema: &TableSchema,
+    requested: &[Component],
+) -> Result<&'a std::path::Path> {
+    let path = generation
+        .component_path("Data.db")
+        .ok_or_else(|| Error::InvalidInput(format!("{} has no Data.db", generation.base_name())))?;
+    if requested.contains(&Component::Statistics) {
+        let inputs = InputStats::resolve(&[path.to_path_buf()]);
+        require_header_columns(schema, &inputs, false)?;
+    }
+    Ok(path)
+}
+
 pub(super) async fn rebuild_generation_capturing_stats(
     generation: &Generation,
     schema: &TableSchema,
@@ -166,9 +184,7 @@ pub(super) async fn rebuild_generation_capturing_stats(
     }
     // The floor, from the descriptor alone, before any component is opened (GD1).
     generation_input::check_floor(generation)?;
-    let data_db_path = generation
-        .component_path("Data.db")
-        .ok_or_else(|| Error::InvalidInput(format!("{} has no Data.db", generation.base_name())))?;
+    let data_db_path = checked_data_path(generation, schema, requested)?;
     let is_bti = generation.format() == SsTableFormat::Bti;
     if is_bti && requested.contains(&Component::Index) {
         return Err(Error::UnsupportedFormat(
@@ -177,12 +193,6 @@ pub(super) async fn rebuild_generation_capturing_stats(
              summary/filter/digest/toc/crc/statistics instead"
                 .to_string(),
         ));
-    }
-
-    // #4753: a rebuilt header that lacks a column makes the unchanged Data.db unreadable.
-    if requested.contains(&Component::Statistics) {
-        let inputs = InputStats::resolve(&[data_db_path.to_path_buf()]);
-        require_header_columns(schema, &inputs, false)?;
     }
 
     let compressed_input = generation.component_path("CompressionInfo.db").is_some();
