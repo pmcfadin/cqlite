@@ -59,6 +59,25 @@ pub(crate) fn require_header_columns(
     )))
 }
 
+/// The check for a `Statistics.db` rebuild of `data_db`. With no usable header, the usual reason
+/// to rebuild one, there is nothing to compare against, so this only warns.
+pub(crate) fn require_header_columns_to_rebuild(
+    schema: &TableSchema,
+    data_db: &std::path::Path,
+    base_name: &str,
+) -> Result<()> {
+    let inputs = InputStats::resolve(&[data_db.to_path_buf()]);
+    if inputs.iter().all(|input| input.statistics().is_ok()) {
+        return require_header_columns(schema, &inputs, false);
+    }
+    tracing::warn!(
+        "rebuilding Statistics.db of {base_name} without a usable one to compare: the header is \
+         written from the schema alone, so a column the data holds and the schema does not declare \
+         cannot be detected. Check the schema declares every column of the table."
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use crate::error::Error;

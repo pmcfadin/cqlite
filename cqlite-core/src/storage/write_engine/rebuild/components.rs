@@ -59,7 +59,7 @@ use crate::storage::sstable::writer::data_writer::PartitionEmitCounts;
 use crate::storage::sstable::writer::{
     DataWriter, FilterWriter, IndexWriter, SSTableWriter, StatisticsMetadata, SummaryWriter,
 };
-use crate::storage::write_engine::merge::{require_header_columns, InputStats};
+use crate::storage::write_engine::merge::require_header_columns_to_rebuild;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -152,9 +152,8 @@ pub(super) async fn rebuild_components_capturing_stats(
     rebuild_generation_capturing_stats(&generation, schema, requested, options, stats_acc).await
 }
 
-/// The generation's `Data.db`. A `statistics` rebuild also needs `schema` to declare every column
-/// of the input's header: a rebuilt header that lacks one makes the unchanged `Data.db`
-/// unreadable (#4753). With no usable header, the usual reason to rebuild it, only a warning.
+/// The generation's `Data.db`. A `statistics` rebuild also checks `schema` against the input's
+/// header: a rebuilt header that lacks a column makes the unchanged `Data.db` unreadable (#4753).
 fn checked_data_path<'a>(
     generation: &'a Generation,
     schema: &TableSchema,
@@ -164,17 +163,7 @@ fn checked_data_path<'a>(
         .component_path("Data.db")
         .ok_or_else(|| Error::InvalidInput(format!("{} has no Data.db", generation.base_name())))?;
     if requested.contains(&Component::Statistics) {
-        let inputs = InputStats::resolve(&[path.to_path_buf()]);
-        if inputs.iter().all(|input| input.statistics().is_ok()) {
-            require_header_columns(schema, &inputs, false)?;
-        } else {
-            tracing::warn!(
-                "rebuilding Statistics.db of {} without a usable one to compare: the header is \
-                 written from the schema alone, so a column the data holds and the schema does not \
-                 declare cannot be detected. Check the schema declares every column of the table.",
-                generation.base_name()
-            );
-        }
+        require_header_columns_to_rebuild(schema, path, &generation.base_name())?;
     }
     Ok(path)
 }
