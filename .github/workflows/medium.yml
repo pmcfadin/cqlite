@@ -33,6 +33,7 @@ on:
       - 'test-data/test-tiers.yml'
       - 'scripts/ci/run-tier.sh'
       - 'scripts/ci/check_test_tiers.py'
+      - 'scripts/ci/check_tier_ran.py'
   workflow_dispatch:
 
 permissions:
@@ -345,7 +346,7 @@ jobs:
     needs: [plan, features, gate-lanes, docs-examples]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Require every lane to have succeeded
         env:
@@ -363,3 +364,36 @@ jobs:
             fi
           done <<< "$results"
           exit "$failed"
+
+      # A green lane says its runs passed, not that every registered target ran something. `!cancelled()`
+      # reports both failures; this step can only add one.
+      - name: Checkout
+        if: '!cancelled()'
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        if: '!cancelled()'
+        uses: ./.github/actions/setup-rust-ci
+        with:
+          cache-key: medium-m-check
+          cache-targets: 'false'
+
+      - name: Download the JUnit reports
+        if: '!cancelled()'
+        uses: actions/download-artifact@v6
+        with:
+          pattern: junit-*
+          path: ${{ runner.temp }}/junit-all
+
+      - name: Require every registered small/medium target to have executed a test
+        if: '!cancelled()'
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/tier-ran.txt"
+          rc=0
+          python3 scripts/ci/check_tier_ran.py --junit "$RUNNER_TEMP/junit-all" > "$report" || rc=$?
+          cat "$report"
+          { echo '```'; cat "$report"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
