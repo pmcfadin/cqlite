@@ -22,7 +22,8 @@ use cqlite_core::types::Value;
 use tempfile::TempDir;
 
 const DDL: &str =
-    "CREATE TABLE liv.t (pk int, ck int, v text, w int, s text static, PRIMARY KEY (pk, ck))";
+    "CREATE TABLE liv.t (pk int, ck int, v text, w int, m map<text, int>, s text static, \
+     PRIMARY KEY (pk, ck))";
 
 /// Two WAL records written by the code BEFORE #4740 (no marker information):
 /// `UPDATE ... USING TIMESTAMP 1000 SET v='u' WHERE pk=1 AND ck=1` and
@@ -339,6 +340,21 @@ async fn pre_4740_wal_bytes_replay_with_their_old_meaning() {
             row(2, Some(2000), &[("v", true, 2000)])
         ]
     );
+}
+
+/// A marker-less row holding only a complex deletion has no cell to take a timestamp from; its
+/// primary-key pseudo-cell must not put 0 into the compacted `Statistics.db`.
+#[tokio::test]
+async fn a_complex_deletion_only_row_does_not_shift_compacted_timestamps() {
+    let mut t = Table::new();
+    t.exec(&[
+        UPDATE_V,
+        "DELETE m FROM liv.t USING TIMESTAMP 3000 WHERE pk = 1 AND ck = 2",
+    ])
+    .flush()
+    .await;
+    let compacted = t.compact().await;
+    assert_eq!(t.disk(&[compacted])[0], row(1, None, &[("v", true, 2000)]));
 }
 
 #[cfg(feature = "cli-helpers")]

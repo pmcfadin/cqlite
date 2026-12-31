@@ -19,7 +19,7 @@ pub(super) fn inserted(mut mutation: Mutation, schema: &TableSchema) -> Mutation
             matches!(op, CellOperation::Write { column, .. }
                 if schema.get_column(column).is_some_and(|c| c.is_static))
         });
-    let marker = (!static_only).then(|| RowMarker {
+    let marker = (!static_only).then_some(RowMarker {
         timestamp_micros: mutation.timestamp_micros,
         ttl_seconds: mutation.ttl_seconds,
         local_expiration_time: None,
