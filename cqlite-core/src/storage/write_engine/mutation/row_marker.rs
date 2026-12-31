@@ -81,3 +81,14 @@ impl RowMarker {
         })
     }
 }
+
+impl super::Mutation {
+    /// Nothing to write: a stated "no marker", no operation and no deletion. A CQL `UPDATE` whose
+    /// only assignment was dropped (a multi-cell `null`, #4739) lowers to this.
+    pub(crate) fn is_vacuous(&self) -> bool {
+        matches!(self.marker_mode, MarkerMode::Explicit(None))
+            && self.operations.is_empty()
+            && self.partition_tombstone.is_none()
+            && self.range_tombstones.is_empty()
+    }
+}

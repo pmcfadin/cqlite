@@ -17,7 +17,9 @@ use nom::{
     IResult,
 };
 
+mod comments;
 mod insert;
+pub(crate) use comments::without_comments;
 pub use insert::parse_insert_statement;
 pub(crate) use insert::parse_insert_with_default;
 use insert::{insert_statement_impl, refuse_default_unset};
@@ -59,18 +61,7 @@ fn check_input_length(input: &str) -> Result<()> {
     Ok(())
 }
 
-/// Convert a nom parse result into the crate `Result`, attaching a `kind` label
-/// (e.g. "INSERT", "UPDATE") for the error message.
-fn finish_parse<T>(kind: &str, result: IResult<&str, T>) -> Result<T> {
-    match result {
-        Ok((_, value)) => Ok(value),
-        Err(e) => Err(ParserError::syntax(
-            format!("Failed to parse {} statement: {:?}", kind, e),
-            SourcePosition::start(),
-        )
-        .into()),
-    }
-}
+use comments::finish_parse;
 
 /// Validate identifier (Issue #403)
 fn validate_identifier(name: &str) -> Result<()> {
@@ -555,7 +546,7 @@ fn using_option(input: &str) -> IResult<&str, UsingOption> {
 /// Parse UPDATE statement
 pub fn parse_update_statement(input: &str) -> Result<CqlUpdate> {
     check_input_length(input)?;
-    finish_parse("UPDATE", update_statement_impl(input))
+    finish_parse("UPDATE", input, update_statement_impl)
 }
 
 fn update_statement_impl(input: &str) -> IResult<&str, CqlUpdate> {
@@ -627,7 +618,7 @@ fn assignment_operator(input: &str) -> IResult<&str, CqlAssignmentOperator> {
 /// Parse DELETE statement
 pub fn parse_delete_statement(input: &str) -> Result<CqlDelete> {
     check_input_length(input)?;
-    finish_parse("DELETE", delete_statement_impl(input))
+    finish_parse("DELETE", input, delete_statement_impl)
 }
 
 fn delete_statement_impl(input: &str) -> IResult<&str, CqlDelete> {
@@ -692,7 +683,7 @@ pub fn parse_batch_statement(input: &str) -> Result<CqlBatch> {
 /// [`parse_batch_statement`] plus the indices of the `INSERT JSON ... DEFAULT UNSET` statements.
 pub(crate) fn parse_batch_with_defaults(input: &str) -> Result<(CqlBatch, Vec<usize>)> {
     check_input_length(input)?;
-    finish_parse("BATCH", batch_statement_impl(input))
+    finish_parse("BATCH", input, batch_statement_impl)
 }
 
 fn batch_statement_impl(input: &str) -> IResult<&str, (CqlBatch, Vec<usize>)> {

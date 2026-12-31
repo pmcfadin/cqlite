@@ -153,7 +153,7 @@ pub(crate) fn insert_to_mutation(
         timestamp_micros,
         ttl_seconds,
     );
-    Ok(super::row_liveness::inserted(mutation, schema))
+    super::row_liveness::inserted(mutation, schema)
 }
 
 /// Convert a JSON string from `INSERT INTO ... JSON` into a `Mutation`.
@@ -274,7 +274,7 @@ fn insert_json_to_mutation(
         timestamp_micros,
         ttl_seconds,
     );
-    Ok(super::row_liveness::inserted(mutation, schema))
+    super::row_liveness::inserted(mutation, schema)
 }
 
 /// Convert a parsed `CqlUpdate` AST node into a `Mutation` using schema information.
@@ -373,7 +373,7 @@ pub(crate) fn update_to_mutation(
         timestamp_micros,
         ttl_seconds,
     );
-    Ok(super::row_liveness::updated(mutation, schema))
+    super::row_liveness::updated(mutation, schema)
 }
 
 /// Convert a parsed `CqlDelete` AST node into a `Mutation` using schema information.
@@ -489,6 +489,9 @@ pub(crate) fn delete_to_mutation(
     }
     mutation.partition_tombstone = partition_tombstone;
     mutation.range_tombstones = range_tombstones;
+    if !delete.columns.is_empty() {
+        super::row_liveness::require_key(&mutation, schema)?;
+    }
     Ok(mutation)
 }
 

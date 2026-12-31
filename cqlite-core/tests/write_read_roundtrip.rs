@@ -39,6 +39,8 @@ mod data_multi;
 mod data_single;
 #[path = "write_read_roundtrip/edge_cases.rs"]
 mod edge_cases;
+#[path = "write_read_roundtrip/equal_timestamps.rs"]
+mod equal_timestamps;
 #[path = "write_read_roundtrip/filter.rs"]
 mod filter;
 #[path = "write_read_roundtrip/full_roundtrip.rs"]
@@ -49,6 +51,8 @@ mod index;
 mod null_assignment;
 #[path = "write_read_roundtrip/row_liveness.rs"]
 mod row_liveness;
+#[path = "write_read_roundtrip/statement_strictness.rs"]
+mod statement_strictness;
 #[path = "write_read_roundtrip/statistics.rs"]
 mod statistics;
 #[path = "write_read_roundtrip/summary.rs"]

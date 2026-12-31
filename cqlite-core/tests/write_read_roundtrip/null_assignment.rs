@@ -167,8 +167,13 @@ async fn a_multi_cell_collection_gets_no_cell_tombstone() {
         r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "m": null}' USING TIMESTAMP 200"#,
     ] {
         let mut t = Table::new();
-        t.exec(&[statement]).flush().await;
-        let mut merger = KWayMerger::new(t.flushed.clone(), &t.schema).expect("merger");
+        t.exec(&[statement]);
+        // A statement that sets only the multi-cell column leaves nothing to flush.
+        let engine = t.engine.as_mut().expect("engine");
+        let Some(info) = engine.flush().await.expect("flush") else {
+            continue;
+        };
+        let mut merger = KWayMerger::new(vec![info.data_path], &t.schema).expect("merger");
         while let MergeStep::Partition { rows, .. } = merger.step().expect("step") {
             for e in rows {
                 let RowData::Live { cells } = e.row_data else {

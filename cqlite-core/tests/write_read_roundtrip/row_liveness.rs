@@ -54,7 +54,7 @@ pub(super) fn row(ck: i32, marker: Option<i64>, cells: &[(&str, bool, i64)]) -> 
 pub(super) struct Table {
     pub(super) dir: TempDir,
     pub(super) schema: TableSchema,
-    engine: Option<WriteEngine>,
+    pub(super) engine: Option<WriteEngine>,
     pub(super) flushed: Vec<PathBuf>,
 }
 
@@ -106,7 +106,7 @@ impl Table {
     }
 
     /// Drop the engine without flushing and reopen it: the WAL is the only copy.
-    fn crash_and_replay(&mut self) -> &mut Self {
+    pub(super) fn crash_and_replay(&mut self) -> &mut Self {
         self.engine = None;
         self.open();
         self

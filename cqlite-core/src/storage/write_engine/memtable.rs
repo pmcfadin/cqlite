@@ -73,10 +73,10 @@ impl Memtable {
         // so accounting and admission can never drift (issue #1625).
         let mutation_size = Self::mutation_size(&mutation);
 
-        // Get or create mutation list for this partition
+        if mutation.is_vacuous() {
+            return Ok(()); // no empty partition (WAL replay passes here too)
+        }
         let mutations = self.data.entry(key).or_default();
-
-        // Add mutation
         mutations.push(mutation);
         self.row_count = self.row_count.saturating_add(1);
         // `saturating_add`: `mutation_size` can legitimately be `usize::MAX`

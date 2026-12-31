@@ -14,7 +14,7 @@ pub fn parse_insert_statement(input: &str) -> Result<CqlInsert> {
 /// [`parse_insert_statement`] plus whether an `INSERT JSON` ended in `DEFAULT UNSET`.
 pub(crate) fn parse_insert_with_default(input: &str) -> Result<(CqlInsert, bool)> {
     check_input_length(input)?;
-    finish_parse("INSERT", insert_statement_impl(input))
+    finish_parse("INSERT", input, insert_statement_impl)
 }
 
 pub(super) fn refuse_default_unset(present: bool) -> Result<()> {

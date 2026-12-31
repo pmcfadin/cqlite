@@ -495,9 +495,9 @@ impl StatisticsMetadata {
 
     /// Finalize metadata before writing (normalize sentinel values)
     pub fn finalize(&mut self) {
-        // If no timestamps were recorded, set to 0
+        // Cassandra's `EncodingStats` default for an unset minimum (`TIMESTAMP_EPOCH`).
         if self.min_timestamp == i64::MAX {
-            self.min_timestamp = 0;
+            self.min_timestamp = super::TIMESTAMP_EPOCH;
         }
         if self.max_timestamp == i64::MIN {
             self.max_timestamp = 0;

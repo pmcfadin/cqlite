@@ -544,7 +544,7 @@ impl DataWriter {
                 None
             });
             if let Some(pk_ts) = pk_liveness_ts.filter(|_| derives) {
-                if liveness.is_none_or(|(ts, _)| pk_ts >= ts) {
+                if liveness.is_none_or(|cur| (pk_ts, m_ttl) >= cur) {
                     liveness = Some((pk_ts, m_ttl));
                 }
             }

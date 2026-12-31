@@ -32,6 +32,7 @@
 //! itself reproduces today's whole-slice result when fed in the SAME order).
 
 use super::*;
+use crate::storage::write_engine::reconcile_rules::cell_wins;
 
 /// Running last-write-wins tracker for static-column operations (issue
 /// #1668, stage 5c-ii). See the module doc for the order-dependence note.
@@ -39,6 +40,19 @@ use super::*;
 pub(crate) struct StaticOpsTracker {
     /// column_name → winning `StaticMergedOp` seen so far.
     best: std::collections::HashMap<String, StaticMergedOp>,
+}
+
+impl StaticMergedOp {
+    /// The view the shared `Cells.reconcile` rule compares.
+    fn as_cell(&self, now_seconds: i32) -> MergedOp<'_> {
+        MergedOp {
+            op: &self.op,
+            timestamp_micros: self.timestamp_micros,
+            row_ttl_seconds: self.row_ttl_seconds,
+            cell_local_deletion_time: self.cell_local_deletion_time,
+            now_seconds,
+        }
+    }
 }
 
 impl StaticOpsTracker {
@@ -50,7 +64,7 @@ impl StaticOpsTracker {
     /// Fold one mutation's static-column operations into the running
     /// last-write-wins map. Mirrors `collect_static_operations`'s per-
     /// mutation loop body EXACTLY (mutation-level and per-cell shadow-floor
-    /// skips, per-cell writetime resolution, `>=` tie-break).
+    /// skips, per-cell writetime resolution, `Cells.reconcile` tie rule).
     pub(crate) fn feed(
         &mut self,
         mutation: &Mutation,
@@ -60,6 +74,7 @@ impl StaticOpsTracker {
         if shadow_floor.is_some_and(|floor| mutation.timestamp_micros <= floor) {
             return;
         }
+        let now = wall_clock_seconds();
         for op in &mutation.operations {
             if !is_static_operation(op, schema) {
                 continue;
@@ -107,7 +122,7 @@ impl StaticOpsTracker {
                     entry.insert(candidate);
                 }
                 std::collections::hash_map::Entry::Occupied(mut entry) => {
-                    if candidate.timestamp_micros >= entry.get().timestamp_micros {
+                    if cell_wins(&candidate.as_cell(now), &entry.get().as_cell(now)) {
                         entry.insert(candidate);
                     }
                 }
