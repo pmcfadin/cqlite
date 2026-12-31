@@ -76,6 +76,7 @@ fn the_empty_set_element_is_a_zero_length_cell_path() {
             &set_of("set<int>"),
             &value,
             1_700_000_000_000_000,
+            1_700_000_000_000_000,
             None,
             TEST_NOW_SECONDS,
         )
@@ -127,6 +128,7 @@ fn a_lone_empty_element_writes_exactly_one_zero_length_path() {
             &set_of("set<int>"),
             &Value::Set(vec![Value::Empty(EmptyValueType::Int)]),
             1_700_000_000_000_000,
+            1_700_000_000_000_000,
             None,
             TEST_NOW_SECONDS,
         )
@@ -172,6 +174,7 @@ fn every_admitted_element_family_writes_a_zero_length_path() {
                 &set_of(&format!("set<{element_type}>")),
                 &Value::Set(vec![Value::Empty(tag)]),
                 1_700_000_000_000_000,
+                1_700_000_000_000_000,
                 None,
                 TEST_NOW_SECONDS,
             )
@@ -205,6 +208,7 @@ fn the_marshal_spelled_set_declaration_admits_the_same_sentinel() {
                 &mut buf,
                 &set_of(&declared),
                 &Value::Set(vec![Value::Empty(EmptyValueType::Int)]),
+                1_700_000_000_000_000,
                 1_700_000_000_000_000,
                 None,
                 TEST_NOW_SECONDS,

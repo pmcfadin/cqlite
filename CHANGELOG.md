@@ -15,7 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - At equal timestamps the expiring row marker and the static tombstone now win, as in Cassandra.
   Statements that write nothing no longer produce an empty partition.
 - A row, range or partition `DELETE` with a `null` key value is now rejected, as in Cassandra.
-
+- Elements of a non-frozen set, list, map or UDT were always written as sharing the row's timestamp.
+  A later write that moved the row marker re-dated them, and without a marker (every `UPDATE` row)
+  they read back at timestamp 0 and compaction could drop them. Each now keeps its own.
+  `WRITETIME` of such a column in a row with no marker reports its newest element, not 0.
 - CQL `UPDATE` wrote primary-key liveness, which Cassandra writes only for `INSERT` (#4740), so an
   `UPDATE`-created row survived the deletion of its cells. `UPDATE ... SET col = null` now writes a
   cell tombstone. `--mutation` JSON keeps its old behaviour. WAL records of CQL mutations carry a
@@ -25,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timestamp in the output read back near 1970 (#4745).
 - Assigning `null` in a CQL `INSERT` or `UPDATE` now writes a cell tombstone, so an older value no
   longer stays visible; `null` for a frozen collection no longer writes an undecodable cell.
-  Non-frozen collections and UDTs set to `null` still write nothing (#4746, #4739).
+  Deleting a non-frozen collection or UDT this way is refused until #4748 (#4746, #4739).
 - `INSERT JSON` follows Cassandra's defaults: under `DEFAULT NULL` (the default) every non-key
   column the document omits, static columns included, is deleted; `DEFAULT UNSET` leaves them. The
   clause used to be ignored together with any `USING` after it. `parse_insert_statement` and
@@ -33,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record (#4746).
 
 ### Changed
+
+Until #4748 adds the complex deletion, these are refused with nothing applied, a `BATCH` included.
+They used to succeed and leave the old elements in place:
+
+- `column = null` on a non-frozen collection or UDT, by `UPDATE`, `INSERT` or `INSERT JSON`;
+- `INSERT JSON` that omits such a column without `DEFAULT UNSET`, which means the same delete.
 
 CQL write statements that Cassandra rejects are now rejected. These were accepted before:
 

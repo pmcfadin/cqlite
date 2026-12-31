@@ -124,6 +124,7 @@ impl DataWriter {
                         col,
                         value,
                         mop.timestamp_micros,
+                        row.liveness_ts.unwrap_or(i64::MIN),
                         row_ttl,
                         now_seconds,
                     )?;
@@ -184,6 +185,7 @@ impl DataWriter {
                         col,
                         value,
                         mop.timestamp_micros,
+                        row.liveness_ts.unwrap_or(i64::MIN),
                         ttl_opt,
                         now_seconds,
                     )?;
@@ -327,6 +329,7 @@ impl DataWriter {
         column: &Column,
         value: &Value,
         timestamp_micros: i64,
+        row_ts: i64,
         ttl_seconds: Option<u32>,
         now_seconds: i32,
     ) -> Result<()> {
@@ -349,6 +352,7 @@ impl DataWriter {
                 value,
                 &column.data_type,
                 timestamp_micros,
+                row_ts,
                 ttl_seconds,
                 now_seconds,
             )?;
@@ -360,13 +364,21 @@ impl DataWriter {
                 value,
                 &column.data_type,
                 timestamp_micros,
+                row_ts,
                 ttl_seconds,
                 now_seconds,
             )?;
         } else if dt.starts_with("list<")
             || dt.starts_with("org.apache.cassandra.db.marshal.listtype(")
         {
-            self.write_list_complex_cells(buf, value, timestamp_micros, ttl_seconds, now_seconds)?;
+            self.write_list_complex_cells(
+                buf,
+                value,
+                timestamp_micros,
+                row_ts,
+                ttl_seconds,
+                now_seconds,
+            )?;
         } else if is_udt_marshal(&dt) {
             // Issue #927: decompose a whole-`Value::Udt` literal into per-field
             // cells (cell_path = 2-byte signed-short DECLARED field index, value =
@@ -378,6 +390,7 @@ impl DataWriter {
                 column,
                 value,
                 timestamp_micros,
+                row_ts,
                 ttl_seconds,
                 now_seconds,
             )?;
@@ -406,6 +419,7 @@ impl DataWriter {
         column: &Column,
         value: &Value,
         timestamp_micros: i64,
+        row_ts: i64,
         ttl_seconds: Option<u32>,
         now_seconds: i32,
     ) -> Result<()> {
@@ -470,7 +484,7 @@ impl DataWriter {
         encode_unsigned(elements.len() as u64, buf);
         let mut value_scratch = Vec::new();
         for elem in &elements {
-            self.write_complex_element_cell(buf, elem, timestamp_micros, &mut value_scratch)?;
+            self.write_complex_element_cell(buf, elem, row_ts, &mut value_scratch)?;
         }
         Ok(())
     }
@@ -540,7 +554,8 @@ impl DataWriter {
     /// - TTL delta (unsigned VInt)
     ///
     /// When TTL is absent, writes:
-    /// - flags: base_flags | CELL_USE_ROW_TIMESTAMP (0x08)
+    /// - flags: base_flags, plus CELL_USE_ROW_TIMESTAMP (0x08) if `timestamp_micros == row_ts`
+    /// - timestamp delta (unsigned VInt) otherwise
     ///
     /// Returns the flags byte written (for caller to check HAS_EMPTY_VALUE etc.).
     ///
@@ -557,6 +572,7 @@ impl DataWriter {
         buf: &mut Vec<u8>,
         base_flags: u8,
         timestamp_micros: i64,
+        row_ts: i64,
         ttl_seconds: Option<u32>,
         now_seconds: i32,
     ) -> Result<()> {
@@ -594,8 +610,15 @@ impl DataWriter {
                 encode_unsigned(ttl_delta as u64, buf);
             }
             None => {
-                // Non-expiring cell: use row timestamp
-                buf.push(base_flags | CELL_USE_ROW_TIMESTAMP);
+                // `db/rows/Cell.java` `Serializer.serialize`: USE_ROW_TIMESTAMP only when the
+                // row has a timestamp (`row_ts` is `i64::MIN` otherwise) and it is this cell's.
+                if timestamp_micros == row_ts {
+                    buf.push(base_flags | CELL_USE_ROW_TIMESTAMP);
+                } else {
+                    buf.push(base_flags);
+                    let delta = (timestamp_micros - self.stats.min_timestamp) as u64;
+                    encode_unsigned(delta, buf);
+                }
             }
         }
         Ok(())
@@ -610,6 +633,7 @@ impl DataWriter {
         buf: &mut Vec<u8>,
         value: &Value,
         timestamp_micros: i64,
+        row_ts: i64,
         ttl_seconds: Option<u32>,
         now_seconds: i32,
     ) -> Result<()> {
@@ -637,7 +661,14 @@ impl DataWriter {
             }
 
             // Cell header: flags + optional TTL fields
-            self.write_complex_cell_header(buf, 0, timestamp_micros, ttl_seconds, now_seconds)?;
+            self.write_complex_cell_header(
+                buf,
+                0,
+                timestamp_micros,
+                row_ts,
+                ttl_seconds,
+                now_seconds,
+            )?;
 
             // Cell path: 16-byte TimeUUID
             let timeuuid = generate_list_cell_path_timeuuid(timestamp_micros, i as u64);

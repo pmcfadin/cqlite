@@ -621,7 +621,11 @@ impl V5CompressedLegacyParser {
                             }
                             if !collection_absent {
                                 if let Some(ref mut meta_map) = cell_meta {
-                                    let row_ts = row_header.timestamp.unwrap_or(0);
+                                    // A row with no liveness (an `UPDATE` row) has no
+                                    // timestamp to report; its elements carry their own.
+                                    let row_ts = row_header
+                                        .timestamp
+                                        .unwrap_or(col_meta.max_element_writetime);
                                     // Issue #2038: surface the collection's expiry so
                                     // `TTL(non_frozen_collection/UDT)` is not always
                                     // `null` (the complex-cell analogue of the scalar

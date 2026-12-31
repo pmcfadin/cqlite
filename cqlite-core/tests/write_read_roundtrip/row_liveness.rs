@@ -80,6 +80,12 @@ impl Table {
         t
     }
 
+    /// Reopen after changing `schema`.
+    pub(super) fn reopen(&mut self) {
+        self.engine = None;
+        self.open();
+    }
+
     fn open(&mut self) {
         let config = WriteEngineConfig::new(
             self.dir.path().join("data"),

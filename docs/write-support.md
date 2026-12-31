@@ -216,7 +216,8 @@ rule: a mutation that writes a cell, or has no operations, gives the row a marke
 
 **Assigning `null`.** In CQL, `column = null` deletes the column. `INSERT JSON` also deletes every
 non-key column it does not name, unless the statement says `DEFAULT UNSET`. Setting a non-frozen
-collection or UDT to `null` writes nothing yet (#4739).
+collection or UDT to `null`, or omitting it from `INSERT JSON` without `DEFAULT UNSET`, is refused
+until #4748.
 
 **Rejected statements.** As in Cassandra, only static columns can be written without the full
 clustering key, key columns cannot be `null`, and nothing may follow a statement except `;` and

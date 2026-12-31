@@ -104,7 +104,15 @@ fn test_write_set_complex_column() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     assert!(!buf.is_empty());
@@ -165,6 +173,7 @@ fn set_complex_column_uniform_ttl_shares_identical_ldt_across_elements() {
             &column,
             &value,
             1_001_000,
+            1_001_000,
             Some(3_600),
             TEST_NOW_SECONDS,
         )
@@ -213,7 +222,15 @@ fn test_write_map_complex_column() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     assert!(!buf.is_empty());
@@ -246,7 +263,15 @@ fn test_write_list_complex_column() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     assert!(!buf.is_empty());
@@ -568,7 +593,15 @@ fn test_set_canonical_ordering() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     // Extract cell paths from the binary output.
@@ -610,7 +643,15 @@ fn test_map_canonical_ordering() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     let buf_str = String::from_utf8_lossy(&buf);
@@ -641,8 +682,15 @@ fn test_set_rejects_list_value() {
     // Pass a List value to a SET column — should be rejected
     let value = Value::List(vec![Value::text("x".to_string())]);
     let mut buf = Vec::new();
-    let result =
-        writer.write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS);
+    let result = writer.write_complex_column(
+        &mut buf,
+        &column,
+        &value,
+        1001000,
+        1001000,
+        None,
+        TEST_NOW_SECONDS,
+    );
     assert!(result.is_err(), "SET column should reject Value::List");
 }
 
@@ -662,8 +710,15 @@ fn test_list_rejects_set_value() {
     // Pass a Set value to a LIST column — should be rejected
     let value = Value::Set(vec![Value::text("x".to_string())]);
     let mut buf = Vec::new();
-    let result =
-        writer.write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS);
+    let result = writer.write_complex_column(
+        &mut buf,
+        &column,
+        &value,
+        1001000,
+        1001000,
+        None,
+        TEST_NOW_SECONDS,
+    );
     assert!(result.is_err(), "LIST column should reject Value::Set");
 }
 
@@ -1208,6 +1263,7 @@ fn test_set_complex_column_with_ttl() {
             &column,
             &value,
             1001000,
+            1001000,
             Some(3600),
             TEST_NOW_SECONDS,
         )
@@ -1410,7 +1466,15 @@ fn test_nonfrozen_set_int_negative_sorts_signed() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1_001_000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1_001_000,
+            1_001_000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     let (_, _, cells) = decode_complex_column(&buf);
@@ -1450,7 +1514,15 @@ fn test_nonfrozen_map_int_key_negative_sorts_signed() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1_001_000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1_001_000,
+            1_001_000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     let (_, _, cells) = decode_complex_column(&buf);
