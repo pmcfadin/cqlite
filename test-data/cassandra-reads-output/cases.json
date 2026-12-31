@@ -1,0 +1,255 @@
+{
+ "_comment": "Expected rows are derived by hand from the statements in `generations` (Cassandra write semantics), never from CQLite or sstabledump output. Do not edit one to make a failing run pass (issue #4259, D6).",
+ "keyspace": "ro",
+ "verbs": ["flush", "compact", "rebuild", "salvage"],
+ "cases": [
+  {
+   "name": "deletes",
+   "table": "wide",
+   "ddl": "CREATE TABLE ro.wide (pk int, ck int, v text, n int, PRIMARY KEY (pk, ck))",
+   "generations": [
+    [
+     "INSERT INTO ro.wide (pk, ck, v, n) VALUES (1, 1, 'a1', 11) USING TIMESTAMP 1700000000000100",
+     "INSERT INTO ro.wide (pk, ck, v, n) VALUES (1, 2, 'a2', 12) USING TIMESTAMP 1700000000000101",
+     "INSERT INTO ro.wide (pk, ck, v, n) VALUES (1, 3, 'a3', 13) USING TIMESTAMP 1700000000000102",
+     "INSERT INTO ro.wide (pk, ck, v, n) VALUES (2, 1, 'b1', 21) USING TIMESTAMP 1700000000000103",
+     "INSERT INTO ro.wide (pk, ck, v, n) VALUES (3, 1, 'c1', 31) USING TIMESTAMP 1700000000000104"
+    ],
+    [
+     "DELETE FROM ro.wide USING TIMESTAMP 1700000000000200 WHERE pk = 1 AND ck = 2",
+     "DELETE FROM ro.wide USING TIMESTAMP 1700000000000201 WHERE pk = 2",
+     "UPDATE ro.wide USING TIMESTAMP 1700000000000202 SET v = 'a1x' WHERE pk = 1 AND ck = 1",
+     "DELETE n FROM ro.wide USING TIMESTAMP 1700000000000203 WHERE pk = 1 AND ck = 3"
+    ]
+   ],
+   "expected": [
+    {
+     "key": ["1"],
+     "deletion": null,
+     "static": null,
+     "rows": [
+      {
+       "clustering": [1],
+       "liveness": {"ts": 1700000000000100},
+       "deletion": null,
+       "cells": {"v": {"v": "a1x", "ts": 1700000000000202}, "n": {"v": 11, "ts": 1700000000000100}}
+      },
+      {"clustering": [2], "liveness": null, "deletion": 1700000000000200, "cells": {}},
+      {
+       "clustering": [3],
+       "liveness": {"ts": 1700000000000102},
+       "deletion": null,
+       "cells": {"v": {"v": "a3", "ts": 1700000000000102}, "n": {"del": 1700000000000203}}
+      }
+     ]
+    },
+    {"key": ["2"], "deletion": 1700000000000201, "static": null, "rows": []},
+    {
+     "key": ["3"],
+     "deletion": null,
+     "static": null,
+     "rows": [
+      {
+       "clustering": [1],
+       "liveness": {"ts": 1700000000000104},
+       "deletion": null,
+       "cells": {"v": {"v": "c1", "ts": 1700000000000104}, "n": {"v": 31, "ts": 1700000000000104}}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "statics",
+   "table": "stat",
+   "ddl": "CREATE TABLE ro.stat (pk int, ck int, s text static, v int, PRIMARY KEY (pk, ck))",
+   "generations": [
+    [
+     "INSERT INTO ro.stat (pk, ck, s, v) VALUES (1, 1, 's1', 1) USING TIMESTAMP 1700000000000100",
+     "INSERT INTO ro.stat (pk, ck, v) VALUES (1, 2, 2) USING TIMESTAMP 1700000000000101",
+     "INSERT INTO ro.stat (pk, s) VALUES (2, 'only') USING TIMESTAMP 1700000000000102"
+    ],
+    ["UPDATE ro.stat USING TIMESTAMP 1700000000000200 SET s = 's1b' WHERE pk = 1"]
+   ],
+   "expected": [
+    {
+     "key": ["1"],
+     "deletion": null,
+     "static": {"s": {"v": "s1b", "ts": 1700000000000200}},
+     "rows": [
+      {
+       "clustering": [1],
+       "liveness": {"ts": 1700000000000100},
+       "deletion": null,
+       "cells": {"v": {"v": 1, "ts": 1700000000000100}}
+      },
+      {
+       "clustering": [2],
+       "liveness": {"ts": 1700000000000101},
+       "deletion": null,
+       "cells": {"v": {"v": 2, "ts": 1700000000000101}}
+      }
+     ]
+    },
+    {"key": ["2"], "deletion": null, "static": {"s": {"v": "only", "ts": 1700000000000102}}, "rows": []}
+   ]
+  },
+  {
+   "name": "collections",
+   "table": "coll",
+   "ddl": "CREATE TABLE ro.coll (pk int PRIMARY KEY, l list<int>, s set<text>, m map<text, int>)",
+   "generations": [
+    [
+     "INSERT INTO ro.coll (pk, l, s, m) VALUES (1, [10, 20], {'a', 'b'}, {'a': 1, 'b': 2}) USING TIMESTAMP 1700000000000100",
+     "INSERT INTO ro.coll (pk, l, s, m) VALUES (2, [30], {'c'}, {'c': 3}) USING TIMESTAMP 1700000000000101"
+    ],
+    [
+     {
+      "table": {"keyspace": "ro", "table": "coll"},
+      "partition_key": {"columns": [["pk", {"Integer": 1}]]},
+      "clustering_key": null,
+      "operations": [
+       {
+        "WriteComplexElement": {
+         "column": "l",
+         "cell_path": [78, 60, 192, 0, 158, 56, 17, 245, 128, 0, 0, 0, 0, 0, 0, 1],
+         "value": {"Integer": 30},
+         "timestamp_micros": 1700000000000200,
+         "ttl_seconds": null,
+         "local_deletion_time": null,
+         "is_deleted": false
+        }
+       }
+      ],
+      "timestamp_micros": 1700000000000200,
+      "ttl_seconds": null,
+      "partition_tombstone": null,
+      "range_tombstones": []
+     },
+     {
+      "table": {"keyspace": "ro", "table": "coll"},
+      "partition_key": {"columns": [["pk", {"Integer": 1}]]},
+      "clustering_key": null,
+      "operations": [
+       {
+        "WriteComplexElement": {
+         "column": "s",
+         "cell_path": [100],
+         "value": null,
+         "timestamp_micros": 1700000000000201,
+         "ttl_seconds": null,
+         "local_deletion_time": null,
+         "is_deleted": false
+        }
+       }
+      ],
+      "timestamp_micros": 1700000000000201,
+      "ttl_seconds": null,
+      "partition_tombstone": null,
+      "range_tombstones": []
+     },
+     {
+      "table": {"keyspace": "ro", "table": "coll"},
+      "partition_key": {"columns": [["pk", {"Integer": 1}]]},
+      "clustering_key": null,
+      "operations": [
+       {
+        "WriteComplexElement": {
+         "column": "m",
+         "cell_path": [99],
+         "value": {"Integer": 3},
+         "timestamp_micros": 1700000000000202,
+         "ttl_seconds": null,
+         "local_deletion_time": null,
+         "is_deleted": false
+        }
+       }
+      ],
+      "timestamp_micros": 1700000000000202,
+      "ttl_seconds": null,
+      "partition_tombstone": null,
+      "range_tombstones": []
+     }
+    ]
+   ],
+   "expected": [
+    {
+     "key": ["1"],
+     "deletion": null,
+     "static": null,
+     "rows": [
+      {
+       "clustering": [],
+       "liveness": {"ts": 1700000000000100},
+       "deletion": null,
+       "cells": {
+        "l": {
+         "cdel": 1700000000000099,
+         "elems": [[null, 10, 1700000000000100], [null, 20, 1700000000000100], [null, 30, 1700000000000200]]
+        },
+        "s": {
+         "cdel": 1700000000000099,
+         "elems": [["a", "", 1700000000000100], ["b", "", 1700000000000100], ["d", "", 1700000000000201]]
+        },
+        "m": {
+         "cdel": 1700000000000099,
+         "elems": [["a", 1, 1700000000000100], ["b", 2, 1700000000000100], ["c", 3, 1700000000000202]]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "key": ["2"],
+     "deletion": null,
+     "static": null,
+     "rows": [
+      {
+       "clustering": [],
+       "liveness": {"ts": 1700000000000101},
+       "deletion": null,
+       "cells": {
+        "l": {"cdel": 1700000000000100, "elems": [[null, 30, 1700000000000101]]},
+        "s": {"cdel": 1700000000000100, "elems": [["c", "", 1700000000000101]]},
+        "m": {"cdel": 1700000000000100, "elems": [["c", 3, 1700000000000101]]}
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "ttl",
+   "table": "ttl",
+   "ddl": "CREATE TABLE ro.ttl (pk int, ck int, v text, PRIMARY KEY (pk, ck))",
+   "generations": [
+    [
+     "INSERT INTO ro.ttl (pk, ck, v) VALUES (1, 1, 'x') USING TIMESTAMP 1700000000000100 AND TTL 31536000",
+     "INSERT INTO ro.ttl (pk, ck, v) VALUES (1, 2, 'y') USING TIMESTAMP 1700000000000101"
+    ],
+    ["UPDATE ro.ttl USING TIMESTAMP 1700000000000200 AND TTL 31536000 SET v = 'y2' WHERE pk = 1 AND ck = 2"]
+   ],
+   "expected": [
+    {
+     "key": ["1"],
+     "deletion": null,
+     "static": null,
+     "rows": [
+      {
+       "clustering": [1],
+       "liveness": {"ts": 1700000000000100, "ttl": 31536000},
+       "deletion": null,
+       "cells": {"v": {"v": "x", "ts": 1700000000000100, "ttl": 31536000}}
+      },
+      {
+       "clustering": [2],
+       "liveness": {"ts": 1700000000000101},
+       "deletion": null,
+       "cells": {"v": {"v": "y2", "ts": 1700000000000200, "ttl": 31536000}}
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

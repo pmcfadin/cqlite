@@ -141,3 +141,13 @@ Related: [validation playbook](https://pmcfadin.github.io/cqlite/agents-developi
   all-clear. **Rule: a read or decode error reaches the caller and the process exit code; a value
   that could not be measured is reported as `unmeasured: <cause>`, never as 0 or empty; and a test
   for a reporting tool includes an input it cannot read and asserts the failure is NAMED.**
+
+## Cassandra reads our output (#4259 D6, #4496 AC3)
+
+`bash scripts/ci/cassandra-reads-output.sh` writes SSTables with `cqlite` (flush, compact, rebuild,
+salvage), then has Cassandra 5.0.8's own `sstabledump` and `sstableverify` read them in one offline
+container. It is the oracle that can see a framing or write-semantics error CQLite's writer and reader
+share. **Rule for a write verb: add it to `verbs` and, if it needs a new shape, a case to
+`test-data/cassandra-reads-output/cases.json`, with expected rows derived from the input statements
+by Cassandra's write semantics, never copied from CQLite or from the dump.** Blind spot: under an
+expiring row liveness, `sstabledump` cannot tell a non-expiring cell from one with the same TTL.
