@@ -50,6 +50,10 @@ pub(crate) fn canonicalize_udt_value<'a>(
     data_type: &str,
     value: &'a Value,
 ) -> Result<Cow<'a, Value>> {
+    // A vector-bearing column is encoded whole from its declared type (issue #4764).
+    if let Some(encoded) = super::typed_wire::encode_vector_cell(data_type, value)? {
+        return Ok(Cow::Owned(encoded));
+    }
     // Fast path: no UDT anywhere in the declared type → nothing to canonicalize.
     if !references_user_type(data_type) {
         return Ok(Cow::Borrowed(value));

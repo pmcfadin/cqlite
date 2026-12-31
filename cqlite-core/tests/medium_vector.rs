@@ -7,3 +7,6 @@
 mod issue_4114_vector_float_cassandra_golden;
 #[path = "medium_vector/issue_4114_vector_in_udt_and_collection.rs"]
 mod issue_4114_vector_in_udt_and_collection;
+#[cfg(feature = "write-support")]
+#[path = "medium_vector/vector_rewrite.rs"]
+mod vector_rewrite;

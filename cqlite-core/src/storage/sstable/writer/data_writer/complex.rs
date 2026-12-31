@@ -341,6 +341,7 @@ impl DataWriter {
         let ldt_delta = i32::MAX.wrapping_sub(self.stats.min_local_deletion_time) as u32;
         encode_unsigned(ldt_delta as u64, buf);
 
+        let value = &*super::typed_wire::encode_vector_elements(&column.data_type, value)?;
         let dt = column.data_type.to_lowercase();
 
         if dt.starts_with("set<") || dt.starts_with("org.apache.cassandra.db.marshal.settype(") {
@@ -740,6 +741,19 @@ impl DataWriter {
         // ---- Per-element cells.
         let mut value_scratch = Vec::new();
         for elem in ordered {
+            let encoded = match &elem.value {
+                Some(value) if !elem.is_deleted => super::typed_wire::encode_vector_element_value(
+                    &column.data_type,
+                    &elem.cell_path,
+                    value,
+                )?,
+                _ => None,
+            };
+            let encoded = encoded.map(|value| ComplexElementWrite {
+                value: Some(value),
+                ..elem.clone()
+            });
+            let elem = encoded.as_ref().unwrap_or(elem);
             self.write_complex_element_cell(buf, elem, row_ts, &mut value_scratch)?;
         }
 

@@ -359,3 +359,167 @@ mod counter_value_tests {
         );
     }
 }
+
+/// Rewriting a counter table is refused before anything is written (issue #4765): CQLite keeps
+/// only a counter's total, so a rewrite would destroy the Cassandra-written counter context.
+#[cfg(all(feature = "write-support", not(feature = "tombstones")))]
+mod counter_rewrite_refusal {
+    use super::*;
+    use cqlite_core::storage::write_engine::merge::compact_sstables;
+    use cqlite_core::storage::write_engine::rebuild::{
+        rebuild_components, Component, RebuildOptions,
+    };
+    use cqlite_core::storage::write_engine::salvage::{salvage_sstable, SalvageOptions};
+    use std::path::Path;
+    use tempfile::TempDir;
+
+    fn cassandra_counters() -> PathBuf {
+        let dir = resolve_counters_table_dir().expect("dataset counters fixture is required");
+        std::fs::read_dir(&dir)
+            .expect("read fixture dir")
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.to_string_lossy().ends_with("-Data.db"))
+            .expect("counters Data.db is required")
+    }
+
+    fn files_under(dir: &Path) -> usize {
+        std::fs::read_dir(dir).map_or(0, |entries| {
+            entries
+                .flatten()
+                .map(|e| {
+                    if e.path().is_dir() {
+                        files_under(&e.path())
+                    } else {
+                        1
+                    }
+                })
+                .sum()
+        })
+    }
+
+    fn assert_refusal(message: &str) {
+        assert!(message.contains("issue #4765"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn compaction_refuses_and_writes_nothing() {
+        let out = TempDir::new().expect("tempdir");
+        let error = compact_sstables(
+            vec![cassandra_counters()],
+            out.path(),
+            &create_counters_table_schema(),
+            1,
+            None,
+            None,
+            true,
+        )
+        .await
+        .expect_err("counter compaction must be refused");
+        assert_refusal(&error.to_string());
+        assert_eq!(files_under(out.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn salvage_refuses_and_writes_nothing() {
+        let out = TempDir::new().expect("tempdir");
+        let report = salvage_sstable(
+            &cassandra_counters(),
+            out.path(),
+            &create_counters_table_schema(),
+            SalvageOptions::default(),
+        )
+        .await
+        .expect("salvage reports a refusal");
+        let refused = report.refused.expect("salvage must refuse counter tables");
+        assert_refusal(&format!("{refused:?}"));
+        assert_eq!(files_under(out.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn rebuild_refuses_and_writes_nothing() {
+        let out = TempDir::new().expect("tempdir");
+        let error = rebuild_components(
+            &cassandra_counters(),
+            &create_counters_table_schema(),
+            &[Component::Index, Component::Summary, Component::Filter],
+            &RebuildOptions {
+                out_dir: out.path().to_path_buf(),
+                statistics_recovery_source: None,
+            },
+        )
+        .await
+        .expect_err("counter rebuild must be refused");
+        assert_refusal(&error.to_string());
+        assert_eq!(files_under(out.path()), 0);
+    }
+
+    /// Flush and maintenance reach the same writer; the write path refuses before the WAL.
+    #[test]
+    fn write_engine_refuses_any_mutation_of_a_counter_table() {
+        use cqlite_core::storage::write_engine::mutation::{
+            CellOperation, Mutation, PartitionKey, TableId,
+        };
+        use cqlite_core::storage::write_engine::{WriteEngine, WriteEngineConfig};
+        let dir = TempDir::new().expect("tempdir");
+        let mut engine = WriteEngine::new(WriteEngineConfig::new(
+            dir.path().join("data"),
+            dir.path().join("wal"),
+            create_counters_table_schema(),
+        ))
+        .expect("engine");
+        let delete = Mutation::new(
+            TableId::new("test_basic", "counters"),
+            PartitionKey::single("id", Value::text("about".to_string())),
+            None,
+            vec![CellOperation::DeleteRow],
+            1,
+            None,
+        );
+        let error = engine.write(delete).expect_err("refused");
+        assert_refusal(&error.to_string());
+    }
+
+    #[test]
+    fn maintenance_refuses_and_leaves_the_inputs() {
+        use cqlite_core::storage::write_engine::{WriteEngine, WriteEngineConfig};
+        let dir = TempDir::new().expect("tempdir");
+        let data = dir.path().join("data");
+        // Four generations of the Cassandra fixture: the default size-tiered threshold.
+        let input = cassandra_counters();
+        let prefix = input
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix("Data.db"))
+            .expect("Data.db name");
+        let table = data.join("test_basic").join("counters");
+        std::fs::create_dir_all(&table).expect("table dir");
+        for entry in std::fs::read_dir(input.parent().expect("parent"))
+            .expect("read")
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(component) = name.strip_prefix(prefix) {
+                for generation in 1..=4 {
+                    std::fs::copy(
+                        entry.path(),
+                        table.join(format!("nb-{generation}-big-{component}")),
+                    )
+                    .expect("copy");
+                }
+            }
+        }
+        let before = files_under(&data);
+        let mut engine = WriteEngine::new(WriteEngineConfig::new(
+            data.clone(),
+            dir.path().join("wal"),
+            create_counters_table_schema(),
+        ))
+        .expect("engine");
+        let error = engine
+            .maintenance_step(std::time::Duration::from_secs(60))
+            .expect_err("counter maintenance must be refused");
+        assert_refusal(&error.to_string());
+        assert_eq!(files_under(&data), before);
+    }
+}

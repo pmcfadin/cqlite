@@ -150,6 +150,12 @@ impl DataWriter {
             regular,
             static_,
             is_complex,
+            fixed_vectors: schema
+                .columns
+                .iter()
+                .filter(|c| super::typed_wire::is_fixed_width_vector(&c.data_type))
+                .map(|c| c.name.clone())
+                .collect(),
         }
     }
 }

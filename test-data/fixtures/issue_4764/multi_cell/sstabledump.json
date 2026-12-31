@@ -1,0 +1,32 @@
+[
+  {
+    "table kind" : "REGULAR",
+    "partition" : {
+      "key" : [ "1" ],
+      "position" : 18
+    },
+    "rows" : [
+      {
+        "type" : "row",
+        "position" : 18,
+        "clustering" : [ 1 ],
+        "liveness_info" : { "tstamp" : "1970-01-01T00:00:00.279451Z" },
+        "cells" : [
+          { "name" : "lv", "deletion_info" : { "marked_deleted" : "1970-01-01T00:00:00.279450Z", "local_delete_time" : "2026-12-31T09:04:51Z" } },
+          { "name" : "lv", "path" : [ "3c9963c0-04f9-11f2-997c-51262bced6bf" ], "value" : [1.0, 2.0] },
+          { "name" : "lv", "path" : [ "3c9963ca-04f9-11f2-997c-51262bced6bf" ], "value" : [-3.0, 4.0] },
+          { "name" : "mv", "deletion_info" : { "marked_deleted" : "1970-01-01T00:00:00.279450Z", "local_delete_time" : "2026-12-31T09:04:51Z" } },
+          { "name" : "mv", "path" : [ "a" ], "value" : [5.0, 6.0] },
+          { "name" : "mv", "path" : [ "b" ], "value" : [-7.0, 8.0] },
+          { "name" : "sv", "deletion_info" : { "marked_deleted" : "1970-01-01T00:00:00.279450Z", "local_delete_time" : "2026-12-31T09:04:51Z" } },
+          { "name" : "sv", "path" : [ "3f80000040000000" ], "value" : "" },
+          { "name" : "sv", "path" : [ "4040000040800000" ], "value" : "" },
+          { "name" : "u", "deletion_info" : { "marked_deleted" : "1970-01-01T00:00:00.279450Z", "local_delete_time" : "2026-12-31T09:04:51Z" } },
+          { "name" : "u", "path" : [ "a" ], "value" : 1 },
+          { "name" : "u", "path" : [ "v" ], "value" : [-1.0, 2.0] },
+          { "name" : "u", "path" : [ "t" ], "value" : "x" }
+        ]
+      }
+    ]
+  }
+]

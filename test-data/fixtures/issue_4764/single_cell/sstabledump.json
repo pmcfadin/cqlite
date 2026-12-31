@@ -1,0 +1,32 @@
+[
+  {
+    "table kind" : "REGULAR",
+    "partition" : {
+      "key" : [ "1" ],
+      "position" : 40
+    },
+    "rows" : [
+      {
+        "type" : "static_block",
+        "position" : 40,
+        "cells" : [
+          { "name" : "st", "value" : [9.0, -9.0], "tstamp" : "1970-01-01T00:00:00.686042Z" }
+        ]
+      },
+      {
+        "type" : "row",
+        "position" : 40,
+        "clustering" : [ 1 ],
+        "liveness_info" : { "tstamp" : "1970-01-01T00:00:00.686042Z" },
+        "cells" : [
+          { "name" : "fl", "value" : [[1.0, 2.0], [-3.0, 4.0]] },
+          { "name" : "fm", "value" : {"a": [1.0, -2.0]} },
+          { "name" : "fs", "value" : [[-3.0, 1.0], [-1.0, 2.0], [1.0, 2.0]] },
+          { "name" : "fu", "value" : {"a": 1, "v": [-1.0, 2.0], "t": "x"} },
+          { "name" : "tu", "value" : [7, [5.0, 6.0], "z"] },
+          { "name" : "vf", "value" : [1.0, 2.0, 3.0] }
+        ]
+      }
+    ]
+  }
+]

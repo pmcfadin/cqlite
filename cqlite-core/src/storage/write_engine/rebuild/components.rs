@@ -165,6 +165,8 @@ pub(super) async fn rebuild_generation_capturing_stats(
     }
     // The floor, from the descriptor alone, before any component is opened (GD1).
     generation_input::check_floor(generation)?;
+    // A rebuild re-encodes rows to place index entries; see `refuse_unwritable_schema`.
+    crate::storage::sstable::writer::data_writer::refuse_unwritable_schema(schema)?;
     let data_db_path = generation
         .component_path("Data.db")
         .ok_or_else(|| Error::InvalidInput(format!("{} has no Data.db", generation.base_name())))?;
