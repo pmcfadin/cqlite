@@ -20,21 +20,23 @@ use crate::{config, core_config};
 pub(super) type OpenedDatabase = (Database, Option<Arc<RwLock<SchemaRegistry>>>);
 
 /// Open the database for this invocation.
+#[cfg_attr(not(feature = "state_machine"), allow(unused_variables))]
 pub(super) async fn open_startup_database(
     cli: &Cli,
     config: &config::Config,
     db_path: &PathBuf,
 ) -> Result<OpenedDatabase> {
     #[cfg(feature = "state_machine")]
-    if cli.schema.is_some() && (cli.data_dir.is_some() || cli.dataset.is_some()) {
+    if let Some(schema) = &cli.schema {
         // One-shot ingestion path: load schema and discover SSTables
-        info!(target: LOG_TARGET, "Using one-shot ingestion mode");
-
-        return if let Some(dataset_name) = &cli.dataset {
-            ingest_dataset(cli, config, dataset_name).await
-        } else {
-            ingest_data_dir(cli, config).await
-        };
+        if let Some(dataset_name) = &cli.dataset {
+            info!(target: LOG_TARGET, "Using one-shot ingestion mode");
+            return ingest_dataset(cli, config, schema, dataset_name).await;
+        }
+        if let Some(data_dir) = &cli.data_dir {
+            info!(target: LOG_TARGET, "Using one-shot ingestion mode");
+            return ingest_data_dir(cli, config, schema, data_dir).await;
+        }
     }
 
     // Original Database::open() path for backward compatibility
@@ -46,6 +48,7 @@ pub(super) async fn open_startup_database(
 async fn ingest_dataset(
     cli: &Cli,
     config: &config::Config,
+    schema: &PathBuf,
     dataset_name: &String,
 ) -> Result<OpenedDatabase> {
     // SECURITY: Validate dataset name to prevent directory traversal attacks
@@ -111,7 +114,7 @@ async fn ingest_dataset(
     // Use standard ingestion with the PARENT directory and filter by dataset name
     let dataset_segment = format!("/{}/", dataset_name);
     let ingestion_config = IngestionConfig {
-        schema_paths: vec![cli.schema.clone().unwrap()],
+        schema_paths: vec![schema.clone()],
         data_dir: dataset_parent, // Scanner will find all datasets as keyspaces
         version_hint: cli.cassandra_version.clone(),
         core_config: create_core_config(&config)?,
@@ -137,10 +140,15 @@ async fn ingest_dataset(
 
 /// Production mode: use standard ingestion with DiscoveryService (no filter)
 #[cfg(feature = "state_machine")]
-async fn ingest_data_dir(cli: &Cli, config: &config::Config) -> Result<OpenedDatabase> {
+async fn ingest_data_dir(
+    cli: &Cli,
+    config: &config::Config,
+    schema: &PathBuf,
+    data_dir: &PathBuf,
+) -> Result<OpenedDatabase> {
     let ingestion_config = IngestionConfig {
-        schema_paths: vec![cli.schema.clone().unwrap()],
-        data_dir: cli.data_dir.clone().unwrap(),
+        schema_paths: vec![schema.clone()],
+        data_dir: data_dir.clone(),
         version_hint: cli.cassandra_version.clone(),
         core_config: create_core_config(&config)?,
         table_directory_filter: None,

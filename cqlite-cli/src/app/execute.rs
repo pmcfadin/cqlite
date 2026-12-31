@@ -83,7 +83,7 @@ async fn execute_dml(cli: &Cli, query: &str, write_engine: &mut Option<WriteEngi
     println!("OK");
 
     // Issue #1253: when `--flush` is combined with `--execute` in a
-    // single invocation, the standalone `--flush` block above runs
+    // single invocation, the standalone `--flush` block in `app/write.rs` runs
     // BEFORE this DML executes, so it would flush an empty memtable
     // (the row would only reach the WAL, never Data.db). Flush here,
     // after the write, so the inserted row is persisted to the

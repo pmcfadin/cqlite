@@ -306,13 +306,18 @@ pub(super) async fn dispatch_command(
 }
 
 /// Database for the REPL: ingest from the config file when it names schemas and data.
+#[cfg_attr(not(feature = "state_machine"), allow(unused_variables))]
 async fn repl_database(
     config: &config::Config,
     database: Database,
     startup_schema_registry: Option<Arc<RwLock<SchemaRegistry>>>,
 ) -> Result<OpenedDatabase> {
     #[cfg(feature = "state_machine")]
-    let opened = if !config.schema_paths.is_empty() && config.data_directory.is_some() {
+    let opened = if let Some(data_directory) = config
+        .data_directory
+        .as_ref()
+        .filter(|_| !config.schema_paths.is_empty())
+    {
         info!(target: LOG_TARGET, "REPL: Running ingestion from config file");
         info!(target: LOG_TARGET,
             "REPL: Loading {} schema file(s) from config",
@@ -320,12 +325,12 @@ async fn repl_database(
         );
         info!(target: LOG_TARGET,
             "REPL: Discovering SSTables in: {}",
-            config.data_directory.as_ref().unwrap().display()
+            data_directory.display()
         );
 
         let ingestion_config = IngestionConfig {
             schema_paths: config.schema_paths.clone(),
-            data_dir: config.data_directory.clone().unwrap(),
+            data_dir: data_directory.clone(),
             version_hint: config.cassandra_version.clone(),
             core_config: create_core_config(&config)?,
             table_directory_filter: None, // REPL doesn't filter tables
@@ -420,13 +425,18 @@ async fn run_repl(
 }
 
 /// Database for the TUI: ingest from the config file when it names schemas and data.
+#[cfg_attr(not(feature = "state_machine"), allow(unused_variables))]
 async fn tui_database(
     config: &config::Config,
     database: Database,
     startup_schema_registry: Option<Arc<RwLock<SchemaRegistry>>>,
 ) -> Result<OpenedDatabase> {
     #[cfg(feature = "state_machine")]
-    let opened = if !config.schema_paths.is_empty() && config.data_directory.is_some() {
+    let opened = if let Some(data_directory) = config
+        .data_directory
+        .as_ref()
+        .filter(|_| !config.schema_paths.is_empty())
+    {
         info!(target: LOG_TARGET, "TUI: Running ingestion from config file");
         info!(target: LOG_TARGET,
             "TUI: Loading {} schema file(s) from config",
@@ -434,12 +444,12 @@ async fn tui_database(
         );
         info!(target: LOG_TARGET,
             "TUI: Discovering SSTables in: {}",
-            config.data_directory.as_ref().unwrap().display()
+            data_directory.display()
         );
 
         let ingestion_config = IngestionConfig {
             schema_paths: config.schema_paths.clone(),
-            data_dir: config.data_directory.clone().unwrap(),
+            data_dir: data_directory.clone(),
             version_hint: config.cassandra_version.clone(),
             core_config: create_core_config(&config)?,
             table_directory_filter: None, // TUI doesn't filter tables
