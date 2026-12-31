@@ -19,8 +19,14 @@ use crate::rebuild_fixtures::{
     copy_fixture_dir, require_fixtures_strict, single_data_db, table_schema,
 };
 
-const CASSANDRA_MIN: i64 = 1_782_341_457_712_002;
-const CASSANDRA_MAX: i64 = 1_782_341_457_732_903;
+/// Cassandra's own `Minimum`/`Maximum timestamp: <date> (<micros>)` for this generation.
+fn cassandra_timestamp(sstablemetadata: &str, label: &str) -> i64 {
+    sstablemetadata
+        .lines()
+        .find(|line| line.starts_with(label))
+        .and_then(|line| line.rsplit_once('(')?.1.strip_suffix(')')?.parse().ok())
+        .unwrap_or_else(|| panic!("no '{label}' in the fixture's sstablemetadata output"))
+}
 
 /// `(row, what)` to timestamp, plus the number of rows without a marker.
 fn timestamps(input: PathBuf, schema: &TableSchema) -> (BTreeMap<String, i64>, usize) {
@@ -60,6 +66,10 @@ async fn compacting_cassandras_marker_less_rows_keeps_every_timestamp() {
     let schema = table_schema("deltas.cql", table, keyspace);
     let temp = TempDir::new().expect("tempdir");
     let input = single_data_db(&copy_fixture_dir(&fixture, temp.path()));
+    let metadata = std::fs::read_to_string(fixture.join("nb-1-big-Statistics.db.txt"))
+        .expect("sstablemetadata output");
+    let min = cassandra_timestamp(&metadata, "Minimum timestamp:");
+    let max = cassandra_timestamp(&metadata, "Maximum timestamp:");
     let out = temp.path().join("compacted");
     std::fs::create_dir_all(&out).expect("output dir");
     let report = compact_sstables(vec![input.clone()], &out, &schema, 100, None, None, false)
@@ -82,10 +92,7 @@ async fn compacting_cassandras_marker_less_rows_keeps_every_timestamp() {
         .await
         .expect("statistics");
     let stats = &reader.statistics().timestamp_stats;
-    assert_eq!(
-        (stats.min_timestamp, stats.max_timestamp),
-        (CASSANDRA_MIN, Some(CASSANDRA_MAX))
-    );
+    assert_eq!((stats.min_timestamp, stats.max_timestamp), (min, Some(max)));
 
     let schema_out = schema.clone();
     let (want, got) = tokio::task::spawn_blocking(move || {
@@ -94,6 +101,6 @@ async fn compacting_cassandras_marker_less_rows_keeps_every_timestamp() {
     .await
     .expect("read timestamps");
     assert!(want.1 > 0, "the fixture has UPDATE-only rows");
-    assert_eq!(want.0.values().min(), Some(&CASSANDRA_MIN));
+    assert_eq!(want.0.values().min(), Some(&min));
     assert_eq!(got, want);
 }

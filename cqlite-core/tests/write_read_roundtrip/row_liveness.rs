@@ -403,7 +403,8 @@ mod select {
 
     #[tokio::test]
     async fn an_update_created_row_disappears_with_its_cells() {
-        let scripts: [&[&str]; 3] = [
+        let scripts: [&[&str]; 4] = [
+            &[UPDATE_V], // no marker, visible through its live cell
             &[UPDATE_V, DELETE_V],
             &[
                 UPDATE_V,
@@ -411,7 +412,7 @@ mod select {
             ],
             &[INSERT_V, DELETE_V], // control: the INSERT's marker keeps the row
         ];
-        let want: [&[i32]; 3] = [&[], &[], &[1]];
+        let want: [&[i32]; 4] = [&[1], &[], &[], &[1]];
         let mut failures = Vec::new();
         for (script, want) in scripts.iter().zip(want) {
             for flush_each in [false, true] {

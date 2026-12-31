@@ -37,7 +37,6 @@ async fn check(cases: &[(&str, &str, DiskRow, DiskRow)]) {
             if split {
                 t.flush().await;
             }
-            eprintln!("CASE {name} {split}");
             t.exec(&[statement]).flush().await;
             let got = if split {
                 let out = t.compact().await;
