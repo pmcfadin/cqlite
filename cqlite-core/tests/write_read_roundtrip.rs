@@ -43,6 +43,8 @@ mod filter;
 mod full_roundtrip;
 #[path = "write_read_roundtrip/index.rs"]
 mod index;
+#[path = "write_read_roundtrip/row_liveness.rs"]
+mod row_liveness;
 #[path = "write_read_roundtrip/statistics.rs"]
 mod statistics;
 #[path = "write_read_roundtrip/summary.rs"]
