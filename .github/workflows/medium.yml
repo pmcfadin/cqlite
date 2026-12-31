@@ -261,6 +261,8 @@ jobs:
           CQLITE_DATASETS_ROOT: ${{ github.workspace }}/test-data/datasets
           CQLITE_REQUIRE_FIXTURES: '1'
           CQLITE_PARITY_REQUIRE_DATASETS: '1'
+          # node-bindings strips the two variables above under --only unless this asks for them.
+          AGENT_GATE_REQUIRE_FIXTURES: '1'
           AGENT_GATE_SUMMARY_FILE: ${{ runner.temp }}/agent-gate-summary.txt
           AGENT_GATE_KEEP_LOGS: '1'
         run: |
