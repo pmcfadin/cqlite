@@ -63,7 +63,12 @@ pub(super) struct Table {
 
 impl Table {
     pub(super) fn new() -> Self {
-        let mut schema = cqlite_core::schema::cql_parser::parse_cql_schema(DDL).expect("parse DDL");
+        Self::with_ddl(DDL)
+    }
+
+    /// A table of its own schema, in keyspace `liv`.
+    pub(super) fn with_ddl(ddl: &str) -> Self {
+        let mut schema = cqlite_core::schema::cql_parser::parse_cql_schema(ddl).expect("parse DDL");
         schema.keyspace = "liv".to_string();
         let mut t = Self {
             dir: TempDir::new().expect("tempdir"),

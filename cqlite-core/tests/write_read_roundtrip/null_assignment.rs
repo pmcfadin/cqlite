@@ -16,7 +16,7 @@
 use cqlite_core::cql::mutation_parser::parse_insert_statement;
 use cqlite_core::storage::write_engine::{WriteEngine, WriteEngineConfig};
 
-use super::row_liveness::{row, DiskRow, Table};
+use super::row_liveness::{row, DiskRow, Table, DDL};
 
 const OLD: &str = "INSERT INTO liv.t (pk, ck, v, w, f, s, t) \
      VALUES (1, 1, 'old', 5, [1], 'S', 'T') USING TIMESTAMP 100";
@@ -29,10 +29,14 @@ fn static_row(cells: &[(&str, bool, i64)]) -> DiskRow {
 
 /// Run each statement after [`OLD`], in one memtable and across two flushes plus compaction.
 async fn check(cases: &[(&str, &str, DiskRow, DiskRow)]) {
+    check_on(DDL, cases).await;
+}
+
+async fn check_on(ddl: &str, cases: &[(&str, &str, DiskRow, DiskRow)]) {
     let mut failures = Vec::new();
     for (name, statement, statics, regular) in cases {
         for split in [false, true] {
-            let mut t = Table::new();
+            let mut t = Table::with_ddl(ddl);
             t.exec(&[OLD]);
             if split {
                 t.flush().await;
@@ -118,7 +122,10 @@ async fn insert_json_follows_default_null_and_default_unset() {
         )
     };
     let deleted_statics = || static_row(&[("s", false, 200), ("t", false, 200)]);
-    check(&[
+    // Without the map: omitting a multi-cell column under DEFAULT NULL is refused until #4748.
+    let no_map = DDL.replace(" m map<text, int>,", "");
+    assert_ne!(no_map, DDL);
+    check_on(&no_map, &[
         (
             "json omitted is null",
             r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "v": "new"}' USING TIMESTAMP 200"#,
@@ -131,6 +138,9 @@ async fn insert_json_follows_default_null_and_default_unset() {
             deleted_statics(),
             all_nulled(),
         ),
+    ])
+    .await;
+    check(&[
         (
             "json DEFAULT UNSET",
             r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "w": null, "s": null}' DEFAULT UNSET USING TIMESTAMP 200"#,
@@ -166,7 +176,10 @@ async fn deleting_a_multi_cell_column_by_null_is_refused_and_applies_nothing() {
         r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "m": null}'"#.to_string(),
         r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "m": null}' DEFAULT UNSET"#.to_string(),
     ];
-    let omitted = [r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1}'"#.to_string()];
+    let omitted = [
+        r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1}'"#.to_string(),
+        r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1}' DEFAULT NULL"#.to_string(),
+    ];
     let mut failures = Vec::new();
     for (statement, hint) in explicit
         .iter()
@@ -199,6 +212,24 @@ async fn deleting_a_multi_cell_column_by_null_is_refused_and_applies_nothing() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// `DEFAULT UNSET` is the way to insert around a multi-cell column: it keeps its value.
+#[tokio::test]
+async fn default_unset_keeps_an_omitted_multi_cell_column() {
+    const WITH_M: &str =
+        "INSERT INTO liv.t (pk, ck, m) VALUES (1, 1, {'a': 1}) USING TIMESTAMP 100";
+    const OMITTING: &str = r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "v": "new"}' DEFAULT UNSET USING TIMESTAMP 200"#;
+    let mut got = Vec::new();
+    for statements in [&[WITH_M][..], &[WITH_M, OMITTING]] {
+        let mut t = Table::new();
+        t.exec(statements).flush().await;
+        let mut cells = t.disk(&t.flushed).remove(0).cells;
+        cells.retain(|(column, ..)| column == "m");
+        got.push(cells);
+    }
+    assert_eq!(got[0], [("m".to_string(), true, 100)]);
+    assert_eq!(got[1], got[0]);
 }
 
 /// The public parser returns a `CqlInsert`, which has nowhere to record `DEFAULT UNSET`.

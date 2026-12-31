@@ -7,6 +7,11 @@
 
 #![cfg(all(feature = "write-support", feature = "state_machine"))]
 
+use cqlite_core::storage::write_engine::mutation::{
+    ClusteringKey, MarkerMode, Mutation, PartitionKey, TableId,
+};
+use cqlite_core::types::Value;
+
 use super::row_liveness::{row, DiskRow, Table};
 
 /// Both arrival orders, in one memtable and across two flushes plus compaction.
@@ -68,20 +73,37 @@ async fn a_static_tombstone_wins_an_equal_timestamp_tie() {
 
 #[tokio::test]
 async fn statements_that_write_nothing_leave_no_sstable_or_partition() {
-    const NOTHING: &str = "UPDATE liv.t USING TIMESTAMP 200 SET m = null WHERE pk = 1 AND ck = 1";
+    // No marker, no operation, no deletion. No single CQL statement lowers to this since a
+    // multi-cell `null` is refused, so it is built directly; an empty batch writes nothing too.
+    let nothing = || Mutation {
+        marker_mode: MarkerMode::Explicit(None),
+        ..Mutation::new(
+            TableId::new("liv", "t"),
+            PartitionKey::single("pk", Value::Integer(1)),
+            Some(ClusteringKey::single("ck", Value::Integer(1))),
+            vec![],
+            200,
+            None,
+        )
+    };
+    const EMPTY_BATCH: &str = "BEGIN BATCH APPLY BATCH";
+    let write = |t: &mut Table| {
+        let engine = t.engine.as_mut().expect("engine");
+        engine.write(nothing()).expect("write");
+        engine.execute(EMPTY_BATCH).expect("empty batch");
+    };
+
     let mut t = Table::new();
-    t.exec(&[NOTHING]);
+    write(&mut t);
     let flushed = t.engine.as_mut().expect("engine").flush().await;
     assert!(flushed.expect("flush").is_none(), "an SSTable of nothing");
 
     // Beside real content, after WAL replay, no empty partition appears.
     let mut t = Table::new();
-    t.exec(&[
-        NOTHING,
-        "UPDATE liv.t USING TIMESTAMP 300 SET v = 'a' WHERE pk = 2 AND ck = 1",
-    ])
-    .crash_and_replay()
-    .flush()
-    .await;
+    write(&mut t);
+    t.exec(&["UPDATE liv.t USING TIMESTAMP 300 SET v = 'a' WHERE pk = 2 AND ck = 1"])
+        .crash_and_replay()
+        .flush()
+        .await;
     assert_eq!(t.disk(&t.flushed), [row(1, None, &[("v", true, 300)])]);
 }
