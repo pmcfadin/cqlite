@@ -263,6 +263,62 @@ fn test_schema_loader_gates_status_behind_show_status() {
 // (3) Log targets name the `cqlite` binary (#4259 task 2.3)
 // ============================================================================
 
+/// Source grep-guard: a `tracing`/`log` call without `target:` in this crate
+/// gets a `cqlite_cli::...` target, which `RUST_LOG=cqlite::...` filters miss.
+/// Sees `name!(` calls only, not renamed imports or `#[instrument]`.
+#[test]
+fn test_every_log_call_names_its_target() {
+    const MACROS: [&str; 12] = [
+        "trace",
+        "debug",
+        "info",
+        "warn",
+        "error",
+        "event",
+        "span",
+        "trace_span",
+        "debug_span",
+        "info_span",
+        "warn_span",
+        "error_span",
+    ];
+    let mut dirs = vec![crate_root().join("src")];
+    let mut calls = 0usize;
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {dir:?}: {e}")) {
+            let path = entry.expect("directory entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            let src = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
+            let code = src
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for (bang, _) in code.match_indices("!(") {
+                let name = code[..bang]
+                    .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap_or_default();
+                if !MACROS.contains(&name) {
+                    continue;
+                }
+                calls += 1;
+                assert!(
+                    code[bang + 2..].trim_start().starts_with("target:"),
+                    "{path:?}: `{name}!` needs an explicit `target:` (`cqlite` or `cqlite::<module>`)"
+                );
+            }
+        }
+    }
+    assert!(calls > 0, "the guard found no log call to check");
+}
+
 /// The default log format prints each event's target and `RUST_LOG` filters on
 /// it. The CLI modules are compiled once, in the `cqlite_cli` library, but their
 /// events keep the `cqlite` targets operators already see and filter on.

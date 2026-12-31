@@ -9,7 +9,7 @@ TBD - created by archiving change cli-tests-sigint-flake. Update Purpose after a
 
 After delivering `SIGINT`, the test SHALL wait for the child's own **handler-entry progress marker**
 on `stderr` (the `Received Ctrl-C — flushing memtable before exit` text emitted by
-`cqlite-cli/src/main.rs`) **before** it waits for process exit, and SHALL treat observation of that
+`cqlite-cli/src/app/interactive.rs`) **before** it waits for process exit, and SHALL treat observation of that
 marker as establishing that the signal was delivered, that a shutdown handler exists and was entered,
 and that the child was scheduled.
 
