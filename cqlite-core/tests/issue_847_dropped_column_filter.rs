@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use cqlite_core::schema::{ClusteringColumn, ClusteringOrder, Column, KeyColumn, TableSchema};
 use cqlite_core::storage::write_engine::merge::{compact_sstables, MergeStep, RowData};
+use cqlite_core::storage::write_engine::mutation::MarkerMode;
 use cqlite_core::storage::write_engine::{
     CellOperation, KWayMerger, Mutation, PartitionKey, TableId, WriteEngine, WriteEngineConfig,
 };
@@ -87,6 +88,12 @@ fn write_row(id: i32, ck: i32, name: &str, score: i32, ts: i64) -> Mutation {
 
 /// Write one SSTable at `ts` with rows (id=1 ck=0..=2). Returns its input paths.
 fn build_input(temp: &TempDir, ts: i64) -> (Vec<PathBuf>, TableSchema) {
+    build_input_with(temp, ts, MarkerMode::Derive)
+}
+
+/// [`build_input`] with the rows' primary-key liveness chosen: `Derive` writes it as an
+/// `INSERT` does, `Explicit(None)` leaves it out as an `UPDATE` does.
+fn build_input_with(temp: &TempDir, ts: i64, marker: MarkerMode) -> (Vec<PathBuf>, TableSchema) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -98,9 +105,9 @@ fn build_input(temp: &TempDir, ts: i64) -> (Vec<PathBuf>, TableSchema) {
     let config = WriteEngineConfig::new(data_dir.clone(), wal_dir, schema.clone());
     let mut engine = WriteEngine::new(config).expect("engine");
     for ck in 0_i32..=2 {
-        engine
-            .write(write_row(1, ck, &format!("name-{ck}"), ck * 10, ts))
-            .expect("write row");
+        let mut row = write_row(1, ck, &format!("name-{ck}"), ck * 10, ts);
+        row.marker_mode = marker.clone();
+        engine.write(row).expect("write row");
     }
     rt.block_on(engine.flush()).expect("flush").expect("info");
     rt.block_on(engine.close()).expect("close");
@@ -317,13 +324,13 @@ fn dropped_column_cell_after_drop_time_survives_in_output() {
 
 /// Phantom-row guard (roborev #847 review): clustering-key columns are kept in
 /// the cell list for read-back, so a clustered row whose ONLY regular data is
-/// dropped must not emit a phantom key-only live row. Here both regular columns
-/// (`name`, `score`) are dropped, so every row's data is purged and the output
-/// must contain no rows (not key-only empties).
+/// dropped, and that has no primary-key liveness (an `UPDATE` row), must not emit
+/// a phantom key-only live row.
 #[test]
 fn clustered_row_with_all_regular_columns_dropped_emits_no_phantom_row() {
     let temp = TempDir::new().expect("tempdir");
-    let (inputs, _) = build_input(&temp, 100); // rows id=1, ck=0..=2, name+score
+    // rows id=1, ck=0..=2, name+score
+    let (inputs, _) = build_input_with(&temp, 100, MarkerMode::Explicit(None));
 
     let mut dropped = HashMap::new();
     dropped.insert("name".to_string(), 150_i64);
@@ -340,6 +347,33 @@ fn clustered_row_with_all_regular_columns_dropped_emits_no_phantom_row() {
         len, 0,
         "all-purged compaction must write no rows (no key-only phantom rows); \
          Data.db is {len} bytes"
+    );
+}
+
+/// The other half (#4774): Cassandra 5.0.8 keeps an `INSERT`ed row by its liveness after
+/// `ALTER TABLE .. DROP` of every regular column and a compaction (`sstabledump -d`:
+/// `Row[info=[ts=100] ]: 0 |`), so CQLite must write it too.
+#[test]
+fn clustered_row_with_liveness_survives_dropping_all_regular_columns() {
+    let temp = TempDir::new().expect("tempdir");
+    let (inputs, _) = build_input(&temp, 100);
+
+    let mut dropped = HashMap::new();
+    dropped.insert("name".to_string(), 150_i64);
+    dropped.insert("score".to_string(), 150_i64);
+
+    let out_dir = temp.path().join("out");
+    let data_path = compact(inputs, &out_dir, &schema_with_drops(dropped));
+
+    let cols = surviving_columns(data_path);
+    assert_eq!(
+        cols.iter().filter(|(c, _)| c == "ck").count(),
+        3,
+        "all three rows survive, got {cols:?}"
+    );
+    assert!(
+        cols.iter().all(|(c, _)| c != "name" && c != "score"),
+        "the dropped cells are gone, got {cols:?}"
     );
 }
 

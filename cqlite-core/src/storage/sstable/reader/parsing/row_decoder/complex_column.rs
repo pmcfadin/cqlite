@@ -2178,6 +2178,7 @@ mod tests {
             element_writetime: Some(1),
             element_ttl: Some(over_max),
             element_local_deletion_time: Some(1000),
+            use_row_ttl: false,
             is_expiring: true,
         };
         // No USE_ROW_TTL inheritance (explicit per-element TTL present).
