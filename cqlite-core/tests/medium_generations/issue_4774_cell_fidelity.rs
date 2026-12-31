@@ -12,14 +12,21 @@
 use std::path::{Path, PathBuf};
 
 use cqlite_core::schema::cql_parser::parse_cql_schema;
-use cqlite_core::schema::{CqlType, UdtRegistry};
-use cqlite_core::storage::write_engine::merge::compact_sstables_with_registry;
+use cqlite_core::schema::{CqlType, TableSchema, UdtRegistry};
+use cqlite_core::storage::write_engine::merge::{compact_sstables_with_registry, CompactReport};
 use cqlite_core::types::UdtTypeDef;
+use cqlite_core::Result;
 
 use crate::raw_dump;
 
-/// `gc_grace_seconds` of the fixture tables (the Cassandra default).
-const GC_GRACE: i64 = 864_000;
+/// `gc_grace_seconds` of the fixture tables: the Cassandra default, or `0` for `purge`.
+fn gc_grace(table: &str) -> i64 {
+    if table == "purge" {
+        0
+    } else {
+        864_000
+    }
+}
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-data/fixtures/issue_4774")
@@ -41,7 +48,8 @@ fn data_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-async fn assert_matches_cassandra(table: &str, origin: &str) {
+/// Compact one case's `input/` into `out`, purging as Cassandra did.
+async fn compact(table: &str, origin: &str, out: &Path) -> (TableSchema, Result<CompactReport>) {
     let case = fixtures().join(table).join(origin);
     let keyspace = if origin == "node" { "nf" } else { "wr" };
     let cql = read(&case.join("schema.cql"));
@@ -56,24 +64,30 @@ async fn assert_matches_cassandra(table: &str, origin: &str) {
             .with_field("a".to_string(), CqlType::Int, true)
             .with_field("b".to_string(), CqlType::Text, true),
     );
-    let now: i64 = read(&fixtures().join("now_secs"))
-        .trim()
-        .parse()
-        .expect("now");
-
-    let out = tempfile::tempdir().expect("tempdir");
+    let now = fixtures().join(table).join("now_secs");
+    // `empty_value` has no expiring data and no oracle output, so no recorded time.
+    let now: Option<i64> = now
+        .exists()
+        .then(|| read(&now).trim().parse().expect("now"));
     let report = compact_sstables_with_registry(
         data_files(&case.join("input")),
-        out.path(),
+        out,
         &schema,
         1,
-        Some(now - GC_GRACE),
-        Some(now),
+        now.map(|now| now - gc_grace(table)),
+        now,
         true,
         Some(&udts),
     )
-    .await
-    .unwrap_or_else(|e| panic!("{table}/{origin}: compaction failed: {e}"));
+    .await;
+    (schema, report)
+}
+
+async fn assert_matches_cassandra(table: &str, origin: &str) {
+    let case = fixtures().join(table).join(origin);
+    let out = tempfile::tempdir().expect("tempdir");
+    let (schema, report) = compact(table, origin, out.path()).await;
+    let report = report.unwrap_or_else(|e| panic!("{table}/{origin}: compaction failed: {e}"));
 
     let columns = raw_dump::Columns::new(
         schema
@@ -99,7 +113,7 @@ async fn assert_matches_cassandra(table: &str, origin: &str) {
 /// The decoder agrees with `sstabledump -d` on Cassandra's own output.
 #[test]
 fn decoder_reproduces_sstabledump_on_cassandra_output() {
-    for table in ["ttl", "static", "epoch"] {
+    for table in ["ttl", "static", "epoch", "purge"] {
         for origin in ["node", "writer"] {
             let case = fixtures().join(table).join(origin);
             let cql = read(&case.join("schema.cql"));
@@ -147,4 +161,18 @@ cases! {
     static_collections_cql_writer: "static", "writer";
     epoch_timestamps_node_flush: "epoch", "node";
     epoch_timestamps_cql_writer: "epoch", "writer";
+    purge_keeps_markers_and_shadowed_data_node_flush: "purge", "node";
+    purge_keeps_markers_and_shadowed_data_cql_writer: "purge", "writer";
+}
+
+/// An empty `int` is a value Cassandra keeps and this writer cannot emit: the compaction
+/// fails rather than drop the cell.
+#[tokio::test]
+async fn empty_fixed_width_value_is_an_error_not_a_dropped_cell() {
+    let out = tempfile::tempdir().expect("tempdir");
+    let (_, report) = compact("empty_value", "node", out.path()).await;
+    let error = report
+        .expect_err("the cell cannot be written back")
+        .to_string();
+    assert!(error.contains("column 'v'"), "{error}");
 }

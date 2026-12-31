@@ -45,3 +45,14 @@ for i, ts in enumerate(tss):
 r2.append(f"DELETE FROM $T USING TIMESTAMP 327239 WHERE pk=100")
 r2.append(f"DELETE FROM $T USING TIMESTAMP -7 WHERE pk=101")
 TABLES["epoch"] = (cols, "PRIMARY KEY (pk, ck)", [r1, r2])
+# gc_grace_seconds=0: purging, and tombstone-only inputs that are fully expired
+cols = "pk int, ck int, v int, w int, m map<text,int>, sc int static"
+P = 327239  # before the Cassandra epoch, which CQLSSTableWriter's headers state as the minimum
+TABLES["purge"] = (cols, "PRIMARY KEY (pk, ck)", [
+  [f"INSERT INTO $T (pk,ck,v,w) VALUES (1,1,null,null) USING TIMESTAMP {T} AND TTL {LONG}",
+   f"INSERT INTO $T (pk,ck,v,w,m,sc) VALUES (2,1,5,6,{{'a':1}},3) USING TIMESTAMP {P}",
+   f"UPDATE $T USING TIMESTAMP {P} SET v=5 WHERE pk=3 AND ck=1"],
+  [f"DELETE v, m['a'] FROM $T USING TIMESTAMP {P+10} WHERE pk=2 AND ck=1",
+   f"DELETE sc FROM $T USING TIMESTAMP {P+10} WHERE pk=2",
+   f"DELETE FROM $T USING TIMESTAMP {P+10} WHERE pk=3"],
+])

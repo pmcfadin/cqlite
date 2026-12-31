@@ -7,7 +7,7 @@ for name, (cols, pk, rounds) in TABLES.items():
     for ks in ("nf", "wr"):
         t = f"{ks}.{name}"
         create = f"CREATE TABLE {t} ({cols.replace('u1', f'{ks}.u1') if ks == 'nf' else cols}, {pk})"
-        opts = " WITH compression={'enabled':'false'} AND compaction={'class':'SizeTieredCompactionStrategy','enabled':'false'}"
+        opts = " WITH compression={'enabled':'false'} AND compaction={'class':'SizeTieredCompactionStrategy','enabled':'false'}" + (" AND gc_grace_seconds=0" if name == "purge" else "")
         open(f"{out}/{name}.{ks}.create", "w").write(create + opts + "\n")
         for i, r in enumerate(rounds):
             open(f"{out}/{name}.{ks}.round{i}", "w").write("".join(s.replace("$T", t) + "\n" for s in r))

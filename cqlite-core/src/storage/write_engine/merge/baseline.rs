@@ -231,8 +231,8 @@ pub(crate) fn compute_expiry_ttl_ldt_floor_in(inputs: &InputStats) -> Option<i32
 /// NOT part of this compaction but overlap it (conservatively, every other
 /// SSTable for the table). The returned value is the MINIMUM write timestamp
 /// (`markedForDeleteAt`, micros) across those files — read from each one's
-/// `Statistics.db` minimum-timestamp bound (`EncodingStats.minTimestamp`, the same
-/// value Cassandra exposes as `SSTableReader.getMinTimestamp()`).
+/// STATS `minTimestamp`, which Cassandra exposes as
+/// `SSTableReader.getMinTimestamp()`.
 ///
 /// A tombstone whose own deletion timestamp is STRICTLY LESS THAN this value
 /// provably predates all data living outside the compaction set, so purging it can
@@ -264,10 +264,9 @@ pub(crate) fn compute_max_purgeable_timestamp_in(outside: &InputStats) -> Option
         // Any outside SSTable we cannot read/parse leaves the bound UNKNOWN: we
         // can no longer prove a tombstone predates its data, so disable
         // overlap-aware purging entirely (conservative — never resurrect data).
-        match input.statistics() {
-            Ok(sstable_stats) => {
-                min_ts = min_ts.min(sstable_stats.timestamp_stats.min_timestamp);
-            }
+        // STATS `minTimestamp`, not the header's delta base (#4774).
+        match input.stats_extras() {
+            Ok(extras) => min_ts = min_ts.min(extras.min_timestamp),
             Err(u) => {
                 if !u.is_absent() {
                     tracing::warn!(

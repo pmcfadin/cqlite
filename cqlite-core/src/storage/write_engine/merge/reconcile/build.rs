@@ -101,11 +101,11 @@ impl<S: TraceSink> ReconcileState<S> {
         // Attach the carried deletion metadata to whichever entry is emitted so it
         // is not dropped by reconciliation (#886 plumbing preservation).
         let has_carried_metadata = !complex_deletions.is_empty() || range_deletion.is_some();
-        // #4581: a clustering-less row whose marker survived shadowing and purging is a live row
+        // #4581: a row whose marker survived shadowing and purging is a row
         // whatever else happened to its cells (`Row.Merger.merge` returns null only when liveness,
         // deletion AND data are all empty, Row.java:778; `BTreeRow.purge` keeps a live marker,
-        // BTreeRow.java:464). A clustered row's marker rides its clustering pseudo-cells instead.
-        let marker_row = clustering_key.is_none() && row_liveness.has_marker;
+        // BTreeRow.java:464). #4774: that includes a clustered row whose every cell was purged.
+        let marker_row = row_liveness.has_marker;
 
         // Emit a live row only when real data survives. `!purged_to_empty`
         // suppresses a clustered row whose only data was a dropped column (phantom

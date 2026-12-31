@@ -80,7 +80,12 @@ fn read_timestamp_stats(input: Input<'_>) -> Option<TimestampStatistics> {
     // `None` => candidate retained (Cassandra `getFullyExpiredSSTables` :183-216 drops only when
     // maxTimestamp < minTimestamp).
     match input.statistics() {
-        Ok(sstable_stats) => Some(sstable_stats.timestamp_stats.clone()),
+        Ok(sstable_stats) => {
+            let mut stats = sstable_stats.timestamp_stats.clone();
+            // The overlap bound needs the data's minimum, not the header's (#4774).
+            stats.min_timestamp = input.stats_extras().ok()?.min_timestamp;
+            Some(stats)
+        }
         Err(u) => {
             if !u.is_absent() {
                 tracing::warn!(
