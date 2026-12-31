@@ -18,7 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Elements of a non-frozen set, list, map or UDT were always written as sharing the row's timestamp.
   A later write that moved the row marker re-dated them, and without a marker (every `UPDATE` row)
   they read back at timestamp 0 and compaction could drop them. Each now keeps its own.
-  `WRITETIME` of such a column in a row with no marker reports its newest element, not 0.
+  `WRITETIME` of such a column reports its newest element, not 0 or a newer row marker.
+  An expiring element written at the row's timestamp now shares it, as in Cassandra.
+- A cell that borrows its row's timestamp where the row has none is now a corruption error, not
+  timestamp 0. Cassandra never writes one.
+- Assigning `null` to a scalar column declared by its marshal class name is no longer refused as a
+  UDT delete.
 - CQL `UPDATE` wrote primary-key liveness, which Cassandra writes only for `INSERT` (#4740), so an
   `UPDATE`-created row survived the deletion of its cells. `UPDATE ... SET col = null` now writes a
   cell tombstone. `--mutation` JSON keeps its old behaviour. WAL records of CQL mutations carry a
@@ -45,6 +50,7 @@ They used to succeed and leave the old elements in place:
 
 CQL write statements that Cassandra rejects are now rejected. These were accepted before:
 
+- `TTL` on `BEGIN BATCH`, which was silently ignored;
 - an operation on a regular column without the full clustering key (including a primary-key-only
   `INSERT`), which could write a corrupt SSTable;
 - a `null` key column, including `"ck": null` in `INSERT JSON`;

@@ -86,16 +86,6 @@ async fn run(
             t.flushed.clone()
         };
         let got = cell_timestamps(&t, &files);
-        if let Ok(dir) = std::env::var("CQLITE_DUMP_DIR") {
-            let to = PathBuf::from(dir).join(format!("{name}-split{split}"));
-            std::fs::create_dir_all(&to).expect("dump dir");
-            for entry in std::fs::read_dir(files[0].parent().expect("parent")).expect("list") {
-                let entry = entry.expect("entry");
-                if entry.file_type().expect("type").is_file() {
-                    std::fs::copy(entry.path(), to.join(entry.file_name())).expect("copy");
-                }
-            }
-        }
         if &got != expected {
             failures.push(format!("{name} split={split}: {got:?}"));
         }

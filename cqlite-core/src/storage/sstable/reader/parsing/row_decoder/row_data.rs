@@ -1,3 +1,4 @@
+use super::row_borrow::require_row_timestamp;
 use super::*;
 
 // Issue #3721: the per-column decode-failure policy lives in `column_decode_error`.
@@ -512,39 +513,10 @@ impl V5CompressedLegacyParser {
                         (value, new_offset, col_meta)
                     })
                 } else {
-                    // Issue #1741 (per-element filtering): on the user-facing SELECT
-                    // read path (`cell_ctx.is_some()`), thread the covering deletion +
-                    // read clock + row-liveness ts into the element loop so shadowed /
-                    // TTL-expired elements are skipped from the emitted container.
-                    // `None` when no shadow context is active (tombstone-free reads and
-                    // physical consumers) — byte-unchanged.
-                    let element_filter = cell_ctx.map(|(cover, now)| ElementShadow {
-                        cover,
-                        now,
-                        row_ts: row_header.timestamp,
-                        // Issue #1741: the effective row expiry a USE_ROW_TTL
-                        // collection element inherits — computed EXACTLY like the
-                        // scalar USE_ROW_TTL cell path (see the `None if use_row_ttl`
-                        // arm below): the pk-liveness localExpirationTime
-                        // (`liveness_expires_at_seconds`, year-2106-safe i64 from
-                        // HAS_TTL), falling back to the row `local_deletion_time`
-                        // re-read UNSIGNED on oa/da when the GC clock is post-2038.
-                        row_expires_at: row_header.liveness_expires_at_seconds.or_else(|| {
-                            row_header.local_deletion_time.map(|s| {
-                                if self.has_uint_deletion_time() {
-                                    (s as u32) as i64
-                                } else {
-                                    s as i64
-                                }
-                            })
-                        }),
-                        // Issue #2038 (round 3): row-liveness TTL seconds, paired
-                        // with `row_expires_at` above so a `USE_ROW_TTL` collection
-                        // element's per-cell-metadata expiry can be resolved
-                        // EXACTLY like the scalar `USE_ROW_TTL` cell path's
-                        // `(row_header.ttl, row_expiry)` pairing (~line 726 below).
-                        row_ttl_seconds: row_header.ttl,
-                    });
+                    // #1741: on the SELECT path (`cell_ctx` is `Some`) filter shadowed and
+                    // TTL-expired elements; `None` keeps physical consumers byte-unchanged.
+                    let element_filter =
+                        cell_ctx.map(|(cover, now)| self.element_shadow(&row_header, cover, now));
                     self.parse_complex_column(
                         row_bytes,
                         offset,
@@ -555,7 +527,11 @@ impl V5CompressedLegacyParser {
                         element_filter,
                     )
                 };
-                match parse_result {
+                match parse_result.and_then(|parsed| {
+                    let borrows = parsed.2.borrows_row_timestamp();
+                    require_row_timestamp(borrows, &row_header)?;
+                    Ok(parsed)
+                }) {
                     Ok((value, new_offset, col_meta)) => {
                         // Issue #3809: a decode whose returned offset ESCAPED this row
                         // read the next row's bytes, so the value it just produced is
@@ -571,14 +547,6 @@ impl V5CompressedLegacyParser {
                             "V5CompressedLegacy:   ✓ Complex column {} '{}' = {:?}, consumed {} bytes",
                             col_idx, column.name, value, new_offset - offset
                         );
-                        // Normal read-path (WRITETIME/TTL queries): use the row-level liveness
-                        // timestamp unchanged.  Cassandra's WRITETIME(non_frozen_collection) on
-                        // the standard read path returns the row timestamp, not per-element max.
-                        // The delta-scan path computes its own max-element-writetime from
-                        // ComplexColumnMeta (stored separately below) and never reads this field
-                        // for collection columns.  Do NOT mutate this with max_element_writetime
-                        // here — that would silently change WRITETIME(col) on the ordinary path
-                        // (roborev Finding 1).
                         if emit {
                             // Issue #1741 (Finding 2): the collection's effective max
                             // write ts is the newest of its element-level timestamps and
@@ -621,11 +589,7 @@ impl V5CompressedLegacyParser {
                             }
                             if !collection_absent {
                                 if let Some(ref mut meta_map) = cell_meta {
-                                    // A row with no liveness (an `UPDATE` row) has no
-                                    // timestamp to report; its elements carry their own.
-                                    let row_ts = row_header
-                                        .timestamp
-                                        .unwrap_or(col_meta.max_element_writetime);
+                                    let row_ts = col_meta.write_time(row_header.timestamp);
                                     // Issue #2038: surface the collection's expiry so
                                     // `TTL(non_frozen_collection/UDT)` is not always
                                     // `null` (the complex-cell analogue of the scalar
@@ -674,6 +638,11 @@ impl V5CompressedLegacyParser {
                 // that is not a cell's is a DECODE FAILURE, not a loop exit — see
                 // `column_decode_error`, "The cell-flags byte: NOT a terminator"
                 // (authority, and the rejected mask-to-`0x1F` alternative).
+                let borrows = cell_flags <= 0x1F && (cell_flags & 0x08) != 0;
+                if let Err(e) = require_row_timestamp(borrows, &row_header) {
+                    let ty = dispatch_type(&column.data_type, header_type);
+                    return Err(column_decode_failure(&column.name, &ty, offset, e));
+                }
                 match self.parse_cell_value_schema_order(
                     row_bytes,
                     offset,
