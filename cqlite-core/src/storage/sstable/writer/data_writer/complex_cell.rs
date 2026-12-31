@@ -39,7 +39,8 @@ impl DataWriter {
             let delta = (timestamp_micros - self.stats.min_timestamp) as u64;
             encode_unsigned(delta, buf);
         }
-        // An expiring cell writes its own expiry and TTL: USE_ROW_TTL is not written here.
+        // Cassandra also sets USE_ROW_TTL, and omits both fields, when they are the expiring
+        // row's. That half is not written here: compaction does not read it back yet (#4774).
         if let Some(ttl) = ttl_seconds {
             // local_deletion_time = now_seconds + ttl (shared `now_seconds`).
             let local_deletion_time = now_seconds.saturating_add(ttl as i32);

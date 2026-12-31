@@ -19,6 +19,10 @@ type Liveness = Option<(i64, Option<u32>)>;
 /// Cassandra 5.0.8 `db/LivenessInfo.java` `supersedes` (as `db/rows/BTreeRow.java` `merge`
 /// applies it) as a sort key: timestamp, then expiring over not, then the later expiry, then the
 /// lower TTL.
+///
+/// Its `isExpired` clause is not modelled: that is `ExpiredLivenessInfo`, the materialized
+/// view marker with `ttl == EXPIRED_LIVENESS_TTL`, not a TTL that has passed. CQL writes
+/// cannot create one.
 fn supersedence(now: i32) -> impl Fn(&RowMarker) -> (i64, Option<(i32, Reverse<u32>)>) {
     move |marker| {
         let expiry = marker.ttl_seconds.map(|ttl| {

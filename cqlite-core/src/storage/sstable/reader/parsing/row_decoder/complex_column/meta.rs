@@ -84,6 +84,9 @@ pub(crate) struct ElementTimestamps {
 
 impl ElementTimestamps {
     /// Fold one decoded element: `own` is `None` when it borrows the row's timestamp.
+    ///
+    /// A deleted element's timestamp is not the column's write time. A live one counts even
+    /// when the read shadows it, so a wholly shadowed column still reads as shadowed.
     pub(super) fn observe(&mut self, own: Option<i64>, deleted: bool) {
         match (own, deleted) {
             (None, true) => self.deleted_borrows = true,

@@ -721,12 +721,12 @@ pub(crate) mod now_clock;
 mod parser_construction;
 mod partition_driver;
 pub(crate) mod partition_shadow;
-mod row_borrow; // #4740: what a cell may borrow from its row
-                // Issue #3721 sibling policy modules — COLUMN level above, MARKER level here. Each
-                // `mod` line grows this over-threshold glue file; acknowledged under epic #1116.
+// Issue #3721 sibling policy modules — COLUMN level above, MARKER level here. Each
+// `mod` line grows this over-threshold glue file; acknowledged under epic #1116.
 mod range_marker_error; // issue #3721 policy (MARKER level)
 mod raw_type_value;
 mod raw_value;
+mod row_borrow; // #4740: what a cell may borrow from its row
 mod row_data;
 mod row_framing;
 mod typed_value;

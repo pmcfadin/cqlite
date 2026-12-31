@@ -516,12 +516,6 @@ impl V5CompressedLegacyParser {
                     continue;
                 }
 
-                // DS4: Track element timestamp for live elements only (roborev Finding 2).
-                // Tombstoned elements are skipped above; their timestamps must not
-                // inflate the max_element_writetime reported for the collection.
-                // ALWAYS folded (even for a shadow-dropped element) so a wholly-
-                // shadowed collection still contributes its element ts to the row
-                // aggregate and is recognised as shadowed.
                 // Issue #1741 (per-element): is THIS element shadowed by the covering
                 // deletion or TTL-expired at the read clock? Always `false` when the
                 // filter is `None` (physical consumers) — byte-unchanged.
@@ -597,11 +591,6 @@ impl V5CompressedLegacyParser {
                     continue;
                 }
 
-                // DS4: Track element timestamp for live elements only (roborev Finding 2).
-                // Tombstoned elements are skipped above; their timestamps must not
-                // inflate the max_element_writetime reported for the collection.
-                // ALWAYS folded (even for a shadow-dropped element) so the row
-                // aggregate still sees a wholly-shadowed collection as shadowed.
                 // Issue #1741 (per-element): shadow/TTL filter for THIS set member.
                 let dropped = Self::element_dropped(element_filter, &cell);
                 // Issue #1741 (Finding 3): fold the live element's TTL/expiry
@@ -746,9 +735,6 @@ impl V5CompressedLegacyParser {
                         continue;
                     }
                 } else {
-                    // DS4: Track element timestamp for live map entries only.
-                    // ALWAYS folded (even for a shadow-dropped entry) so the row
-                    // aggregate sees a wholly-shadowed map as shadowed.
                     // Issue #1741 (per-element): shadow/TTL filter for THIS entry —
                     // drop the WHOLE (key, value) entry when its own cell is shadowed
                     // by the covering deletion or TTL-expired. `false` when the filter
