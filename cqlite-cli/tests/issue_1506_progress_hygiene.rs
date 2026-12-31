@@ -258,3 +258,35 @@ fn test_schema_loader_gates_status_behind_show_status() {
         );
     }
 }
+
+// ============================================================================
+// (3) Log targets name the `cqlite` binary (#4259 task 2.3)
+// ============================================================================
+
+/// The default log format prints each event's target and `RUST_LOG` filters on
+/// it. The CLI modules are compiled once, in the `cqlite_cli` library, but their
+/// events keep the `cqlite` targets operators already see and filter on.
+#[test]
+fn test_log_targets_name_the_cqlite_binary() {
+    let empty = tempfile::tempdir().expect("tempdir");
+    let output = Command::new(env!("CARGO_BIN_EXE_cqlite"))
+        .args(["--auto-detect", "info"])
+        .arg(empty.path())
+        .env_remove("RUST_LOG")
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("Failed to execute CLI command");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(" cqlite: Starting CQLite CLI"),
+        "entry-point events must keep the `cqlite` target: {stderr}"
+    );
+    assert!(
+        stderr.contains(" cqlite::commands::info: Failed to auto-detect version"),
+        "module events must keep the `cqlite::<module>` target: {stderr}"
+    );
+    assert!(
+        !stderr.contains("cqlite_cli"),
+        "the library crate name must not reach the logs: {stderr}"
+    );
+}
