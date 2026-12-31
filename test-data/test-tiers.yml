@@ -5,6 +5,9 @@
 #   feature_sets:            per workspace package, named feature sets and the tiers that run them
 #     <pkg>:
 #       <set>: {tiers: [small|medium|large, ...], features: [...], no_default_features: true|false}
+#   The M check (.github/workflows/medium.yml) has one job per set that runs small or medium. `default` runs the
+#   whole workspace; another set runs only the targets whose sources its features change (`--plan-set <set>`),
+#   which is why the non-default sets name both tiers: the changed lib suites are registered small.
 #   tests:                   one entry per (test target, feature set); the target is a nextest binary id:
 #                            lib = <pkg>, integration test = <pkg>::<name>, bin = <pkg>::bin/<name>
 #     - {target: "<id>", tier: small|medium|large,
@@ -26,15 +29,17 @@ feature_sets:
     default: {tiers: [small, medium]}
   cqlite-cli:
     default: {tiers: [small, medium]}
-    minimal: {tiers: [small], no_default_features: true}
+    # The CLI has no smaller compilable build than its documented read-only one (bare --no-default-features does
+    # not compile); the gate's cli-tests and complexity components build the same.
+    minimal: {tiers: [small], features: [tui, cli-helpers], no_default_features: true}
     dhat-heap: {tiers: [large], features: [dhat-heap]}
     observability: {tiers: [large], features: [observability]}
   cqlite-core:
     default: {tiers: [small, medium]}
     minimal: {tiers: [small], no_default_features: true}
-    legacy-heuristics: {tiers: [medium], features: [legacy-heuristics]}
-    delta-scan: {tiers: [medium], features: [delta-scan]}
-    parquet: {tiers: [medium], features: [parquet]}
+    legacy-heuristics: {tiers: [small, medium], features: [legacy-heuristics]}
+    delta-scan: {tiers: [small, medium], features: [delta-scan]}
+    parquet: {tiers: [small, medium], features: [parquet]}
     dhat-heap: {tiers: [large], features: [dhat-heap]}
     observability: {tiers: [large], features: [observability]}
   cqlite-examples:
@@ -49,7 +54,7 @@ feature_sets:
   cqlite-integration-tests:
     default: {tiers: [small, medium]}
     minimal: {tiers: [small], no_default_features: true}
-    legacy-heuristics: {tiers: [medium], features: [legacy-heuristics]}
+    legacy-heuristics: {tiers: [small, medium], features: [legacy-heuristics]}
   cqlite-node:
     default: {tiers: [small, medium]}
     minimal: {tiers: [small], no_default_features: true}

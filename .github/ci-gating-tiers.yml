@@ -665,9 +665,11 @@ exempt:
 
   - workflow: medium.yml
     reason: >-
-      PROTOTYPE of the M check (#4259, testing-pipeline task 4.1, design D5). NON-REQUIRED: not in
-      `tiers:` and no branch-protection context waits on it. Builds the test binaries once (default
-      feature set only) and runs the M and S tiers from that tree in one job; D4 budgets are advisory step-summary lines.
+      PROTOTYPE of the M check (#4259, testing-pipeline tasks 4.1/4.2, design D5). NON-REQUIRED: not in
+      `tiers:` and no branch-protection context waits on it. One job per declared feature set plus the
+      python and node lanes, joined by the `M check` job; D4 budgets are advisory. THIS EXEMPTION ENDS at
+      the D5 cutover (tasks 5.2-5.3: ten consecutive in-budget runs, then `M check` becomes the required
+      context); that PR removes or replaces this entry (#4717).
     issue: "#4259"
     merge_gating_half:
       - kind: none

@@ -320,6 +320,46 @@ grep -q '^\[profile.small.junit\]' "$ROOT/.config/nextest.toml" && grep -q '^pat
 # the committed thresholds file parses (the real budgets, the real registry)
 dur --budgets "$ROOT/scripts/ci/test-budgets.yml" --registry "$ROOT/test-data/test-tiers.yml" --durations "$W/ok.xml"; [ "$RC" -eq 0 ] && ok "D9 committed test-budgets.yml parses" || bad "D9 rc=$RC: $OUT"
 
+# ---- plan modes (task 4.1): the M check's matrix and per-set target selection ----
+mkdir -p "$W/pl/src" "$W/pl/tests/sup"
+printf 'pub fn f() {}\n' >"$W/pl/src/lib.rs"
+printf '#[cfg(feature = "extra")]\npub fn g() {}\n' >"$W/pl/src/inner.rs"
+printf 'mod sup;\n#[test] fn a() {}\n' >"$W/pl/tests/t_mod.rs"
+printf '#[cfg(not(feature = "extra"))]\npub fn h() {}\n' >"$W/pl/tests/sup/mod.rs"
+printf '// feature = "extra" in prose only\n#[test] fn a() {}\n' >"$W/pl/tests/t_plain.rs"
+python3 - "$W" <<'PY'
+import json,sys
+w=sys.argv[1]+"/pl"
+t=lambda k,n,src,req=None: {"kind":[k],"name":n,"test":True,"src_path":f"{w}/{src}",**({"required-features":req} if req else {})}
+json.dump({"workspace_members":["p1"],"packages":[{"id":"p1","name":"pk","manifest_path":w+"/Cargo.toml",
+  "features":{"default":["a"],"a":[],"extra":[]},
+  "targets":[t("lib","pk","src/lib.rs"),t("test","t_mod","tests/t_mod.rs"),t("test","t_plain","tests/t_plain.rs"),
+             t("test","t_req","tests/t_plain.rs",["extra"])]}]}, open(w+"/meta.json","w"))
+PY
+printf '%s\n' 'version: 1
+feature_sets:
+  pk:
+    default: {tiers: [small, medium]}
+    extra: {tiers: [small, medium], features: [extra]}
+    noop: {tiers: [medium]}
+    heavy: {tiers: [large], features: [extra]}
+tests:
+  - {target: "pk", tier: small}
+  - {target: "pk::t_mod", tier: medium}
+  - {target: "pk::t_plain", tier: medium}
+  - {target: "pk::t_req", tier: medium, feature_sets: [extra]}' >"$W/pl/reg.yml"
+plan() { OUT="$(python3 "$CHECK" --metadata "$W/pl/meta.json" --registry "$W/pl/reg.yml" "$@" 2>&1)"; RC=$?; }
+plan --list-sets
+[ "$RC" -eq 0 ] && [ "$OUT" = '{"include":[{"set":"default","datasets":true},{"set":"extra","datasets":true},{"set":"noop","datasets":true}]}' ] && ok "L1 matrix lists default first, every S/M set, no large-only set" || bad "L1 rc=$RC: $OUT"
+plan --plan-set default
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t--workspace --exclude cqlite-py\nsmall\t--workspace --exclude cqlite-py' ] && ok "L2 default runs the whole workspace" || bad "L2 rc=$RC: $OUT"
+plan --plan-set extra
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t-p pk --features extra --test t_mod --test t_req\nsmall\t-p pk --features extra --lib' ] && ok "L3 only changed targets: cfg site in src/, in a test's mod tree, or required-features; prose is not a site" || bad "L3 rc=$RC: $OUT"
+plan --plan-set noop
+[ "$RC" -eq 1 ] && grep -q 'selects no target' <<<"$OUT" && ok "L4 a set that changes nothing FAILs (never an empty green job)" || bad "L4 rc=$RC: $OUT"
+plan --plan-set heavy
+[ "$RC" -eq 1 ] && grep -q 'no package runs a feature set named' <<<"$OUT" && ok "L5 a large-only set is refused" || bad "L5 rc=$RC: $OUT"
+
 # real tree
 if command -v cargo >/dev/null 2>&1; then
   ROUT="$(cd "$ROOT" && python3 "$CHECK" 2>&1)"; RRC=$?
