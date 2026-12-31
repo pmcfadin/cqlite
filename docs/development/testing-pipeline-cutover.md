@@ -26,6 +26,7 @@ and retire the check in the 5.3 PR.
 - **Status**: `covered` = M runs the same tests, features and environment today (still not required or enforced).
   `planned N.M` = a task or lane in progress owns it; nothing is covered until it lands with the stated conditions.
   `GAP` = nothing owns it, or what is planned would not run the same thing. `GAP (partial)` = part is covered.
+- **Budgets**: enforcement (tasks 3.1 and 3.2) is planned in draft PR 4736, not merged. Nothing enforces a budget today.
 - **Lanes**: S, M, static, python, node, Cassandra-reads-output, L. The Cassandra-reads-output lane (task 4.3) replaces
   no existing component; it is new coverage.
 - **Runtimes** are component seconds from two full-gate summaries on PR 4732 (commits 2d5a5e8 / 8470b46; 32 cores, warm
@@ -146,6 +147,10 @@ Runtimes are recorded ones. "Gate s" is 32-core warm; "CPU-s" is the cold margin
   496, 523 and 530 s building and 68, 87 and 88 s in M, so setup + build + M was about 590 to 640 s against 600 s. The
   whole job was 782 to 802 s. Task 4.1 records 7.6 min for a 2026-12-15 run.
 - **P4.** `--reproduce-m` (task 4.6) must exist before the local full gate stops being the reproduction path.
+- **P5.** Draft PR 4736 (tasks 3.1 and 3.2, not merged) enforces the budgets and makes the small tier refuse to run in CI
+  without a network namespace. Its description reports that the `medium.yml` runner had none in run 49947799030
+  (`isolation: none`), and that with one the 30 s per-binary budget would be breached in that run's log (`cqlite-core` lib
+  67.9 s, `cqlite-flight` lib 35.3 s serial). Both must be resolved before the S rows marked `covered` hold under it.
 
 ## 4. Task 4.7: non-required duplicate workflows (recommendation only)
 
