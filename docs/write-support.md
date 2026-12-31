@@ -237,6 +237,30 @@ For bulk imports, put one JSON object per line in a `.jsonl` file and pass it wi
 
 ---
 
+## Recovering from a WAL record that cannot be replayed
+
+Opening a write directory replays its WAL. A record that no current write could produce (an
+incomplete clustering such as `WHERE pk = 1 AND b = 1`, a partial-key `INSERT`, a null clustering
+value, or a one-sided range on a `DESC` column written before #4754) fails the open with an error
+like this, and leaves the log unchanged:
+
+```text
+Cannot replay the WAL: record 7 at byte 930 (118 bytes), table ro.two, partition pk=1: ...
+```
+
+To recover every other write, stop all writers, back up the log and remove that one frame. With
+`OFFSET` and `LENGTH` taken from the message:
+
+```bash
+cd <write-dir>/wal
+cp commitlog.wal commitlog.wal.bak
+{ head -c OFFSET commitlog.wal.bak; tail -c +$((OFFSET + LENGTH + 1)) commitlog.wal.bak; } > commitlog.wal
+```
+
+Open again; if another record is refused, repeat with the offset from the new message. The removed
+statement is lost, so re-issue what it meant (for a delete, with its original `USING TIMESTAMP` if
+you know it).
+
 ## Cassandra Export Workflow
 
 After flush, CQLite produces files named `nb-{gen}-big-*.{ext}` directly inside

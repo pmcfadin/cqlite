@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on one column, a non-key column in `WHERE` (also for `UPDATE`), deleting specific columns under
   a range, and deleting only static columns with a clustering restriction. `IN` and tuple
   relations are still not supported.
+  Every new write is also refused for an empty or inverted range, a null clustering value or
+  bound, or a row deletion on a static table without clustering. Ranges are coalesced in one
+  sweep, so flushing many range deletes of one partition is no longer quadratic. When a WAL
+  written by an older build cannot be replayed, the error names the record; see
+  "Recovering from a WAL record that cannot be replayed" in `docs/write-support.md`.
+- Compacting `test_deltas.range_tombstones` dropped three live rows; it now keeps them.
 - A `BATCH` now has one timestamp. A batched `DELETE` under `USING TIMESTAMP` stamped its partition
   and range tombstones with the current time, removing newer data, and an untimed batch gave each
   statement its own time (#4752).
