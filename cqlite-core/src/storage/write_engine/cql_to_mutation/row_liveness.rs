@@ -74,11 +74,3 @@ pub(super) fn require_key(mutation: &Mutation, schema: &TableSchema) -> Result<(
         schema.table
     )))
 }
-
-/// Move a lowered statement to `timestamp_micros` (`BEGIN BATCH USING TIMESTAMP`), marker included.
-pub(super) fn restamp(mutation: &mut Mutation, timestamp_micros: i64) {
-    mutation.timestamp_micros = timestamp_micros;
-    if let MarkerMode::Explicit(Some(marker)) = &mut mutation.marker_mode {
-        marker.timestamp_micros = timestamp_micros;
-    }
-}

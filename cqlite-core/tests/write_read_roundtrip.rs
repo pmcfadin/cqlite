@@ -31,6 +31,8 @@
 
 #![cfg(feature = "write-support")]
 
+#[path = "write_read_roundtrip/batch_timestamps.rs"]
+mod batch_timestamps;
 #[path = "write_read_roundtrip/compaction_timestamps.rs"]
 mod compaction_timestamps;
 #[path = "write_read_roundtrip/data_multi.rs"]

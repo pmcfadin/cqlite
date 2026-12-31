@@ -2,16 +2,16 @@
 //! each keeps its own primary-key liveness decision, #4740).
 
 use super::builders::{delete_to_mutation, update_to_mutation};
-use super::{nulls, row_liveness};
-use crate::cql::ast::{CqlBatch, CqlExpression, CqlLiteral};
+use super::delta_helpers::extract_timestamp;
+use super::nulls;
+use crate::cql::ast::{CqlBatch, CqlExpression, CqlLiteral, CqlUsing};
 use crate::schema::TableSchema;
 use crate::storage::write_engine::mutation::Mutation;
 use crate::Error;
 
 /// Convert a parsed `CqlBatch` into a list of mutations.
 ///
-/// If the batch has a `USING TIMESTAMP` clause and an inner statement does not
-/// have its own, the batch timestamp is applied to the inner mutation. `default_unset` holds the
+/// Statements without their own `USING TIMESTAMP` share the batch's. `default_unset` holds the
 /// indices of the `INSERT JSON ... DEFAULT UNSET` statements.
 pub(crate) fn batch_to_mutations(
     batch: &CqlBatch,
@@ -26,52 +26,35 @@ pub(crate) fn batch_to_mutations(
         ));
     }
 
-    let batch_timestamp = batch
-        .using
-        .as_ref()
-        .and_then(|u| u.timestamp.as_ref())
-        .and_then(|expr| {
-            if let CqlExpression::Literal(CqlLiteral::Integer(ts)) = expr {
-                Some(*ts)
-            } else {
-                None
-            }
+    // Cassandra 5.0.8 `cql3/statements/BatchStatement.java` reads ONE timestamp for the batch and
+    // gives it to every statement without its own (#4752). It goes into each statement's `USING`
+    // before lowering, so every marker, cell and tombstone the statement builds carries it.
+    let shared = CqlExpression::Literal(CqlLiteral::Integer(extract_timestamp(&batch.using)?));
+    let timed = |using: &mut Option<CqlUsing>| {
+        let using = using.get_or_insert(CqlUsing {
+            timestamp: None,
+            ttl: None,
         });
+        using.timestamp.get_or_insert_with(|| shared.clone());
+    };
 
     let mut mutations = Vec::with_capacity(batch.statements.len());
     for (index, stmt) in batch.statements.iter().enumerate() {
-        let mut mutation = match stmt {
+        let mut stmt = stmt.clone();
+        let mutation = match &mut stmt {
             CqlBatchStatement::Insert(ins) => {
+                timed(&mut ins.using);
                 nulls::insert_with_default(ins, schema, default_unset.contains(&index))?
             }
-            CqlBatchStatement::Update(upd) => update_to_mutation(upd, schema)?,
-            CqlBatchStatement::Delete(del) => delete_to_mutation(del, schema)?,
-        };
-
-        // Apply batch timestamp if inner statement didn't specify its own
-        if let Some(batch_ts) = batch_timestamp {
-            let inner_has_timestamp = match stmt {
-                CqlBatchStatement::Insert(ins) => ins
-                    .using
-                    .as_ref()
-                    .and_then(|u| u.timestamp.as_ref())
-                    .is_some(),
-                CqlBatchStatement::Update(upd) => upd
-                    .using
-                    .as_ref()
-                    .and_then(|u| u.timestamp.as_ref())
-                    .is_some(),
-                CqlBatchStatement::Delete(del) => del
-                    .using
-                    .as_ref()
-                    .and_then(|u| u.timestamp.as_ref())
-                    .is_some(),
-            };
-            if !inner_has_timestamp {
-                row_liveness::restamp(&mut mutation, batch_ts);
+            CqlBatchStatement::Update(upd) => {
+                timed(&mut upd.using);
+                update_to_mutation(upd, schema)?
             }
-        }
-
+            CqlBatchStatement::Delete(del) => {
+                timed(&mut del.using);
+                delete_to_mutation(del, schema)?
+            }
+        };
         mutations.push(mutation);
     }
 
