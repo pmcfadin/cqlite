@@ -244,6 +244,17 @@ const DISPOSITIONS: &[(&str, &str, Disposition)] = &[
         "serialize_value_for_clustering",
         RefusesNoSentinelArm,
     ),
+    // ── the declared-type encoder for vector-bearing columns (#4764) ──
+    (
+        "storage/sstable/writer/data_writer/typed_wire.rs",
+        "encode",
+        RefusesNoSentinelArm,
+    ),
+    (
+        "storage/sstable/writer/data_writer/cells.rs",
+        "write_value_bytes",
+        RefusesNoSentinelArm,
+    ),
     // ── the writer's cell/complex-column drivers (they delegate) ──
     (
         "storage/sstable/writer/data_writer/cells.rs",
