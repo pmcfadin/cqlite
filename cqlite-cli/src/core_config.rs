@@ -1,10 +1,9 @@
 //! CLI configuration → core (`cqlite_core::Config`) translation.
 //!
-//! Split out of `main.rs` (issue #1695) so the mapping is a LIBRARY surface an
-//! end-to-end test can exercise: `main.rs` is a binary target, so anything living
-//! there is unreachable from an integration test, and a knob whose wiring cannot
-//! be tested is a knob that silently rots. The binary's `create_core_config` is
-//! now a one-line delegation to [`to_core_config`].
+//! A module of its own (issue #1695) so the mapping is a LIBRARY surface an
+//! end-to-end test can exercise: a knob whose wiring cannot be tested is a knob
+//! that silently rots. `app`'s `create_core_config` is a one-line delegation to
+//! [`to_core_config`].
 //!
 //! # The wired knobs
 //!

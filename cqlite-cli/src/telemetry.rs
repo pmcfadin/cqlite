@@ -1,7 +1,7 @@
 //! CLI telemetry startup: the OpenTelemetry `init` call and the unified
 //! `tracing_subscriber` registry, plus the ORDER in which the two must happen.
 //!
-//! Split out of `main.rs` so the ordering rule (and its issue-#1702 caveat)
+//! Split out of `run_main` so the ordering rule (and its issue-#1702 caveat)
 //! lives in one small, readable place instead of inline in `run_main`.
 
 use anyhow::Result;

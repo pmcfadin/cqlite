@@ -4,7 +4,7 @@
 //! `openspec/changes/sstable-salvage/{proposal,design}.md`.
 //!
 //! Wired like `read_commitlog.rs`: operates directly on files, needs no
-//! `Database`/ingestion, and is dispatched by `main.rs` BEFORE database
+//! `Database`/ingestion, and is dispatched by `app` BEFORE database
 //! initialization (mirroring `verify`'s short-circuit).
 //!
 //! Split into submodules (round 15, campsite rule / epic #1116) when this
@@ -41,7 +41,7 @@ use write_guard::{WriteGuard, OUT_REMEDY};
 ///
 /// Design D3's WHOLE exit-code space (0/1/2/3) is owned end-to-end by DIRECT
 /// [`std::process::exit`] calls (mirroring `commands::verify::execute_verify_command`'s
-/// established pattern) — this function NEVER returns an `Err` for `main.rs`'s
+/// established pattern) — this function NEVER returns an `Err` for `app`'s
 /// `?`/classify-error path to route: 2/3 are SUCCESSFUL outcomes with a
 /// non-zero code, not error conditions, and (roborev, issue #4196) routing a
 /// genuine USAGE error through `?` would have sent it through

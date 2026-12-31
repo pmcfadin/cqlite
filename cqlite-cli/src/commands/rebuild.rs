@@ -3,7 +3,7 @@
 //! `openspec/changes/sstable-rebuild/{proposal,design}.md`.
 //!
 //! Wired like `salvage.rs`/`read_commitlog.rs`: operates directly on files,
-//! needs no `Database`/ingestion, and is dispatched by `main.rs` BEFORE
+//! needs no `Database`/ingestion, and is dispatched by `app` BEFORE
 //! database initialization.
 
 use std::path::{Path, PathBuf};
@@ -240,7 +240,7 @@ fn render_and_write_reports(
 
 /// Execute the `rebuild` command. Owns its own 0/1/2 exit-code space (design
 /// D3) via direct `std::process::exit` calls, mirroring `salvage`'s
-/// established pattern — never returns an `Err` for `main.rs` to route.
+/// established pattern — never returns an `Err` for `app` to route.
 pub async fn execute_rebuild_command(schema_path: Option<&Path>, args: &RebuildArgs) {
     if args.in_place {
         eprintln!(

@@ -27,7 +27,7 @@ pub use budgets::*;
 pub use transcript::*;
 
 // ---------------------------------------------------------------------------
-// Product progress markers (see `cqlite-cli/src/main.rs`)
+// Product progress markers (see `cqlite-cli/src/app/interactive.rs`)
 // ---------------------------------------------------------------------------
 //
 // ACCEPTED RESIDUAL (design.md D5): these couple the test to user-facing text.

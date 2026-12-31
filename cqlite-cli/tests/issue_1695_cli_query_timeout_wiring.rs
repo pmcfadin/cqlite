@@ -15,18 +15,12 @@
 //!   -> cqlite_cli::error::classify_error -> exit code 5     (the operator contract)
 //! ```
 //!
-//! `main.rs`'s `create_core_config` is a one-line delegation to
-//! `to_core_config` — the same SOURCE the binary's mapping lives in.
+//! `app`'s `create_core_config` is a one-line delegation to
+//! `to_core_config`.
 //!
-//! SCOPE OF THIS EVIDENCE, stated because the previous wording overclaimed
-//! ("the binary and this test exercise the same mapping"): `cqlite-cli` compiles
-//! `config`/`core_config`/`error` twice, once into the lib and once into the bin,
-//! so this test drives the LIB copy while the shipped binary runs its own. The
-//! mapping and the exit-code classification are really covered, and they cannot
-//! silently differ in BEHAVIOUR while the source is shared — but this is not an
-//! end-to-end proof that the `cqlite` executable exits 5. That needs a
-//! `CARGO_BIN_EXE_cqlite` spawn, proposed as a follow-up along with unifying the
-//! bin onto the library modules (a pre-existing CLI-wide duplication).
+//! The binary and this test run one compiled copy of `config`, `core_config`
+//! and `error`: `src/main.rs` is a thin entry point over the library (issue
+//! #4259 task 2.3).
 //!
 //! # Fixtures
 //!

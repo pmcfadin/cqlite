@@ -191,7 +191,7 @@ impl ReplSession {
                 self.connection_info.errors_count += 1;
 
                 // Log warning but don't fail
-                log::warn!("Could not verify keyspace '{}': {}", keyspace, e);
+                log::warn!(target: "cqlite::repl::session", "Could not verify keyspace '{}': {}", keyspace, e);
                 Ok(())
             }
         }
@@ -547,7 +547,7 @@ impl ReplSession {
     async fn save_session_state(&self) -> ReplResult<()> {
         // This would save session state to a file or database
         // For now, just log some statistics
-        log::info!(
+        log::info!(target: "cqlite::repl::session",
             "Session ending. Queries executed: {}, Errors: {}",
             self.connection_info.queries_executed,
             self.connection_info.errors_count
