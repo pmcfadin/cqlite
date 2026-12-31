@@ -209,6 +209,11 @@ cargo run --package cqlite-cli -- \
   }'
 ```
 
+**Primary-key liveness.** CQL `INSERT` writes the row's primary-key liveness marker and `UPDATE`
+does not, as in Cassandra, so a row created only by `UPDATE` disappears when its cells are deleted
+or expire. The JSON format has no way to say which one a mutation is, so it keeps the historical
+rule: a mutation that writes a cell, or has no operations, gives the row a marker (`INSERT`-like).
+
 For bulk imports, put one JSON object per line in a `.jsonl` file and pass it with
 `--mutations-file path/to/mutations.jsonl`.
 

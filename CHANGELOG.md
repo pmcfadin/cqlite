@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- CQL `UPDATE` wrote primary-key liveness, which Cassandra writes only for `INSERT` (#4740), so an
+  `UPDATE`-created row survived the deletion of its cells. `UPDATE ... SET col = null` now writes a
+  cell tombstone. `--mutation` JSON keeps its old behaviour. WAL records of CQL mutations carry a
+  small trailer that older binaries ignore.
+- Compaction of a clustered row with no primary-key marker (an `UPDATE`-created row) wrote a wrong
+  `Statistics.db` minimum timestamp, so every timestamp in the output read back shifted (#4740).
+
 ## [v0.19.1] - 2026-11-28
 
 A patch release: v0.19.0 plus one data-loss fix and one release-workflow fix, nothing else. Page:
