@@ -509,4 +509,27 @@ mod tests {
         assert!(result.is_ok(), "Failed: {:?}", result.err());
         assert_eq!(result.unwrap().len(), 1);
     }
+
+    /// A `DELETE` never writes primary-key liveness, and says so (#4740).
+    #[test]
+    fn every_delete_states_no_row_marker() {
+        use crate::storage::write_engine::mutation::MarkerMode;
+        let schema = crate::schema::cql_parser::parse_cql_schema(
+            "CREATE TABLE ks.t (pk int, ck int, v text, PRIMARY KEY (pk, ck))",
+        )
+        .expect("parse DDL");
+        for statement in [
+            "DELETE FROM t WHERE pk = 1",
+            "DELETE FROM t WHERE pk = 1 AND ck = 1",
+            "DELETE FROM t WHERE pk = 1 AND ck > 1",
+            "DELETE v FROM t WHERE pk = 1 AND ck = 1",
+        ] {
+            let mutation = convert_cql_to_mutation(statement, &schema).expect(statement);
+            assert_eq!(
+                mutation.marker_mode,
+                MarkerMode::Explicit(None),
+                "{statement}"
+            );
+        }
+    }
 }

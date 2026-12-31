@@ -109,7 +109,9 @@ impl ComplexColumnMeta {
     }
 
     /// `WRITETIME` of the column: its newest live element, or the row's timestamp when there
-    /// is none.
+    /// is none. Cassandra 5.0.8 returns a LIST for a multi-cell column
+    /// (`cql3/selection/WritetimeOrTTLSelector.java`); CQLite reports one value, that list's
+    /// maximum, which is Cassandra's `MAXWRITETIME`.
     pub(crate) fn write_time(&self, row_ts: Option<i64>) -> i64 {
         let borrowed = row_ts.filter(|_| self.timestamps.live_borrows);
         borrowed

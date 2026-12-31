@@ -75,25 +75,23 @@ impl super::DataWriter {
         for &(ts, ttl) in whole_col.values() {
             fold(ts, ttl, &mut liveness);
         }
-        if group.iter().any(|m| !m.marker_mode.is_explicit()) {
-            for mop in elements {
-                let CellOperation::WriteComplexElement {
-                    value,
-                    timestamp_micros,
-                    ttl_seconds,
-                    is_deleted,
-                    ..
-                } = mop.op
-                else {
-                    continue;
-                };
-                // Element tombstones and empty-value members carry no liveness.
-                if *is_deleted || value.is_none() || !mop.derives_liveness {
-                    continue;
-                }
-                let ttl = ttl_seconds.filter(|t| *t != 0);
-                fold(*timestamp_micros, ttl, &mut liveness);
+        for mop in elements {
+            let CellOperation::WriteComplexElement {
+                value,
+                timestamp_micros,
+                ttl_seconds,
+                is_deleted,
+                ..
+            } = mop.op
+            else {
+                continue;
+            };
+            // Element tombstones and empty-value members carry no liveness.
+            if *is_deleted || value.is_none() || !mop.derives_liveness {
+                continue;
             }
+            let ttl = ttl_seconds.filter(|t| *t != 0);
+            fold(*timestamp_micros, ttl, &mut liveness);
         }
         match Self::explicit_row_marker(group, deletion_ts, now_seconds) {
             Some(mk)

@@ -8,7 +8,7 @@
 
 #![cfg(all(feature = "write-support", feature = "state_machine"))]
 
-use super::row_liveness::{row, Table};
+use super::row_liveness::{row, Table, DDL};
 
 fn execute(t: &mut Table, statement: &str) -> Result<(), String> {
     t.engine
@@ -61,7 +61,6 @@ fn regular_columns_need_the_full_clustering_key() {
         ],
         &[
             "INSERT INTO liv.t (pk, s) VALUES (1, 'x')",
-            r#"INSERT INTO liv.t JSON '{"pk": 1, "s": "x"}'"#,
             "UPDATE liv.t SET s = null WHERE pk = 1",
             "DELETE s FROM liv.t WHERE pk = 1",
             "DELETE FROM liv.t WHERE pk = 1",
@@ -161,4 +160,68 @@ fn a_batch_level_ttl_is_rejected_and_applies_nothing() {
             "BEGIN BATCH INSERT INTO liv.t (pk, ck, v) VALUES (1, 1, 'a') USING TTL 60; APPLY BATCH",
         ],
     );
+}
+
+/// `cql3/statements/UpdateStatement.java` `ParsedInsertJson` puts EVERY primary key column in the
+/// `WHERE` clause, so a key column the document omits is a null restriction: the statement is
+/// rejected whatever it names. A column list leaves it out, which is how statics are written.
+#[test]
+fn insert_json_needs_every_key_column() {
+    let json = [
+        r#"INSERT INTO liv.t JSON '{"pk": 1, "s": "x"}'"#,
+        r#"INSERT INTO liv.t JSON '{"pk": 1, "s": "x"}' DEFAULT NULL"#,
+        r#"INSERT INTO liv.t JSON '{"pk": 1, "s": "x"}' DEFAULT UNSET"#,
+        r#"INSERT INTO liv.t JSON '{"pk": 1, "s": "x", "ck": null}' DEFAULT UNSET"#,
+        r#"INSERT INTO liv.t JSON '{"s": "x", "ck": 1}'"#,
+        r#"BEGIN BATCH INSERT INTO liv.t (pk, ck, v) VALUES (1, 1, 'a'); INSERT INTO liv.t JSON '{"pk": 1, "s": "x"}'; APPLY BATCH"#,
+    ];
+    let mut failures = Vec::new();
+    for statement in json {
+        let mut t = Table::new();
+        if execute(&mut t, statement).is_ok() {
+            failures.push(format!("accepted: {statement}"));
+        }
+        if t.engine.as_ref().expect("engine").memtable_size() != 0 {
+            failures.push(format!("applied: {statement}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The column-list form of a static write is valid and touches only the columns it names.
+#[cfg(feature = "cli-helpers")]
+#[tokio::test]
+async fn a_static_only_insert_keeps_the_other_static_columns() {
+    use cqlite_core::ingestion::{ingest, IngestionConfig};
+    use cqlite_core::types::Value;
+
+    let mut t = Table::new();
+    t.exec(&["INSERT INTO liv.t (pk, ck, s, t) VALUES (1, 1, 'old', 'keep') USING TIMESTAMP 100"]);
+    t.exec(&["INSERT INTO liv.t (pk, s) VALUES (1, 'x') USING TIMESTAMP 200"])
+        .flush()
+        .await;
+    let data = t.dir.path().join("data");
+    let schema = data.join("schema.cql");
+    std::fs::write(&schema, DDL).expect("schema file");
+    let db = ingest(IngestionConfig {
+        schema_paths: vec![schema],
+        data_dir: data,
+        version_hint: None,
+        core_config: cqlite_core::Config::default(),
+        table_directory_filter: None,
+    })
+    .await
+    .expect("ingest")
+    .database;
+    let result = db.execute("SELECT s, t FROM liv.t").await.expect("SELECT");
+    let got: Vec<_> = result
+        .rows
+        .iter()
+        .map(|r| (r.values.get("s"), r.values.get("t")))
+        .collect();
+    let (s, keep) = (
+        Value::text("x".to_string()),
+        Value::text("keep".to_string()),
+    );
+    assert_eq!(got, [(Some(&s), Some(&keep))]);
 }

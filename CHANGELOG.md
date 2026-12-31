@@ -54,6 +54,9 @@ CQL write statements that Cassandra rejects are now rejected. These were accepte
 - an operation on a regular column without the full clustering key (including a primary-key-only
   `INSERT`), which could write a corrupt SSTable;
 - a `null` key column, including `"ck": null` in `INSERT JSON`;
+- `INSERT JSON` that omits any primary key column, under `DEFAULT NULL` or `DEFAULT UNSET`, even
+  when it names only static columns. `INSERT INTO t (pk, s) VALUES (...)` remains the way to write
+  statics alone;
 - text left after a statement, such as `USING` before `DEFAULT` or an unterminated comment
   (comments themselves are ignored as in Cassandra);
 - `DEFAULT UNSET` through the public `parse_insert_statement` / `parse_batch_statement`, whose

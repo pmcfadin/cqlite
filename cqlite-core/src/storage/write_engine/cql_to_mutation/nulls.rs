@@ -69,8 +69,8 @@ fn is_multi_cell(schema: &TableSchema, column: &str) -> bool {
 /// [`insert_to_mutation`] with the `INSERT JSON` default applied.
 ///
 /// Under `DEFAULT NULL`, Cassandra's default, every non-key column the document does not name is
-/// null (`cql3/Json.java` `DelayedColumnValue.bind`), static columns included. Without a
-/// clustering key on a clustering table there is no row, so only statics apply.
+/// null (`cql3/Json.java` `DelayedColumnValue.bind`), static columns included. The key columns
+/// are all present: `insert_to_mutation` rejects a document that omits one.
 pub(super) fn insert_with_default(
     insert: &CqlInsert,
     schema: &TableSchema,
@@ -90,13 +90,11 @@ pub(super) fn insert_with_default(
             _ => None,
         })
         .collect();
-    let static_row_only = !schema.clustering_keys.is_empty() && mutation.clustering_key.is_none();
     let mut omitted: Vec<CellOperation> = schema
         .columns
         .iter()
         .filter(|c| !named.contains(c.name.as_str()))
         .filter(|c| !schema.is_partition_key(&c.name) && !schema.is_clustering_key(&c.name))
-        .filter(|c| c.is_static || !static_row_only)
         .map(|c| CellOperation::Write {
             column: c.name.clone(),
             value: Value::Null,

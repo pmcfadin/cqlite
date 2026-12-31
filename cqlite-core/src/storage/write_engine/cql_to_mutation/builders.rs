@@ -201,43 +201,31 @@ fn insert_json_to_mutation(
         col_values.push((col_name_lc, val.clone()));
     }
 
-    // Extract partition key values (required)
+    // `cql3/statements/UpdateStatement.java` `ParsedInsertJson` restricts EVERY primary key
+    // column, so one the document omits is null and the statement is rejected, whatever it
+    // names and whatever its `DEFAULT`. A column list is how a statics-only write is made.
     let ordered_pk = schema.ordered_partition_keys();
-    let mut pk_columns: Vec<(String, Value)> = Vec::with_capacity(ordered_pk.len());
-    for pk_col in &ordered_pk {
-        let col_name_lc = pk_col.name.to_lowercase();
-        let json_val = col_values
-            .iter()
-            .find(|(n, _)| *n == col_name_lc)
-            .map(|(_, v)| v)
-            .ok_or_else(|| {
-                Error::InvalidInput(format!(
-                    "Partition key column '{}' is missing from JSON INSERT",
-                    pk_col.name
-                ))
-            })?;
-        let cql_type = super::type_cache::cached_parse(&pk_col.data_type)?;
-        let value = json_value_to_cql_value(json_val, &cql_type)?;
-        pk_columns.push((pk_col.name.clone(), value));
-    }
-    let partition_key = PartitionKey::new(pk_columns);
-
-    // Extract clustering key values (optional)
     let ordered_ck = schema.ordered_clustering_keys();
-    let mut ck_columns: Vec<(String, Value)> = Vec::with_capacity(ordered_ck.len());
-    for ck_col in &ordered_ck {
-        let col_name_lc = ck_col.name.to_lowercase();
-        if let Some((_, json_val)) = col_values.iter().find(|(n, _)| *n == col_name_lc) {
-            let cql_type = super::type_cache::cached_parse(&ck_col.data_type)?;
-            let value = json_value_to_cql_value(json_val, &cql_type)?;
-            ck_columns.push((ck_col.name.clone(), value));
-        }
-    }
-    let clustering_key = if ck_columns.is_empty() {
-        None
-    } else {
-        Some(ClusteringKey::new(ck_columns))
+    let key_value = |name: &str, data_type: &str| -> Result<(String, Value), Error> {
+        let name_lc = name.to_lowercase();
+        let value = match col_values.iter().find(|(n, _)| *n == name_lc) {
+            Some((_, json)) if !json.is_null() => {
+                json_value_to_cql_value(json, &super::type_cache::cached_parse(data_type)?)?
+            }
+            _ => return Err(super::row_liveness::null_key(name)),
+        };
+        Ok((name.to_string(), value))
     };
+    let pk_columns = ordered_pk
+        .iter()
+        .map(|c| key_value(&c.name, &c.data_type))
+        .collect::<Result<Vec<_>, _>>()?;
+    let partition_key = PartitionKey::new(pk_columns);
+    let ck_columns = ordered_ck
+        .iter()
+        .map(|c| key_value(&c.name, &c.data_type))
+        .collect::<Result<Vec<_>, _>>()?;
+    let clustering_key = (!ck_columns.is_empty()).then(|| ClusteringKey::new(ck_columns));
 
     // Build operations for regular columns
     let pk_names: Vec<String> = ordered_pk.iter().map(|c| c.name.to_lowercase()).collect();
@@ -489,6 +477,8 @@ pub(crate) fn delete_to_mutation(
     }
     mutation.partition_tombstone = partition_tombstone;
     mutation.range_tombstones = range_tombstones;
+    // A `DELETE` never writes primary-key liveness (#4740).
+    mutation.marker_mode = crate::storage::write_engine::mutation::MarkerMode::Explicit(None);
     if delete.columns.is_empty() {
         super::row_liveness::require_non_null_key(&mutation)?;
     } else {
