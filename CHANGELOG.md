@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `DELETE` by a clustering prefix (`WHERE pk = 1 AND a = 1`) wrote a row with an incomplete
+  clustering, corrupting the SSTable for CQLite and Cassandra alike (#4754). It now writes a range
+  tombstone; slices keep their equality prefix and honor `DESC` columns. The writer refuses an
+  incomplete clustering from any caller, and a WAL holding such a delete replays as the range
+  delete. Now refused, as in Cassandra: a clustering column after a gap or a slice, two relations
+  on one column, a non-key column in `WHERE` (also for `UPDATE`), deleting specific columns under
+  a range, and deleting only static columns with a clustering restriction. `IN` and tuple
+  relations are still not supported.
 - A `BATCH` now has one timestamp. A batched `DELETE` under `USING TIMESTAMP` stamped its partition
   and range tombstones with the current time, removing newer data, and an untimed batch gave each
   statement its own time (#4752).

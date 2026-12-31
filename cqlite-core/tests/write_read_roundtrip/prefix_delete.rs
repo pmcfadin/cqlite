@@ -93,11 +93,6 @@ fn unwritable() -> Vec<(&'static str, Mutation)> {
         ("row", mutation(partial(), vec![write("v")])),
         ("marker only", mutation(partial(), vec![])),
         ("no clustering", mutation(None, vec![write("v")])),
-        ("no clustering, marker only", mutation(None, vec![])),
-        (
-            "no clustering, row deletion",
-            mutation(None, vec![CellOperation::DeleteRow]),
-        ),
         (
             "wrong column",
             mutation(Some(key(&[("b", 1), ("a", 1)])), vec![write("v")]),
@@ -163,6 +158,26 @@ fn the_sstable_writer_refuses_incomplete_clustering() {
     writer
         .write_partition(key, mutations)
         .expect("valid partition");
+}
+
+/// Without static columns, a mutation with no clustering has no static row to belong to.
+#[test]
+fn a_table_without_static_columns_refuses_a_row_without_clustering() {
+    let schema = schema(WAL_DDL);
+    for (what, operations) in [
+        ("marker only", vec![]),
+        ("row deletion", vec![CellOperation::DeleteRow]),
+        ("cell", vec![write("v")]),
+    ] {
+        let m = mutation(None, operations);
+        let dir = TempDir::new().expect("tempdir");
+        let mut writer = SSTableWriter::new(dir.path().to_path_buf(), 1, &schema).expect("writer");
+        let key = m.decorated_key(&schema).expect("key");
+        assert!(
+            writer.write_partition(key, vec![m]).is_err(),
+            "written: {what}"
+        );
+    }
 }
 
 fn replay_dir(hex: &str) -> TempDir {

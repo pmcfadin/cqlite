@@ -116,27 +116,31 @@ impl Mutation {
             Some(key) if key.columns.len() == total && is_prefix(key, schema, 0) => Ok(()),
             Some(key) => Err(incomplete_row(schema, key.columns.len())),
             None if total == 0 => Ok(()),
-            None => {
+            // A static-row carrier: the writer emits no clustering row for it, and never a
+            // static row deletion (#4246).
+            None if schema.columns.iter().any(|c| c.is_static) => {
                 let is_static = |name: &str| schema.get_column(name).is_some_and(|c| c.is_static);
-                let static_only = self.operations.iter().all(|op| match op {
+                let carrier = self.operations.iter().all(|op| match op {
                     CellOperation::Write { column, .. }
                     | CellOperation::WriteWithTtl { column, .. }
                     | CellOperation::Delete { column, .. }
                     | CellOperation::WriteComplexElement { column, .. }
                     | CellOperation::ComplexDeletion { column, .. } => is_static(column),
-                    CellOperation::DeleteRow => false,
+                    CellOperation::DeleteRow => true,
                 });
-                // With no operation the mutation is a tombstone carrier, or else a marker-only
-                // row, which needs the whole clustering.
-                let not_a_row = !self.operations.is_empty()
-                    || self.partition_tombstone.is_some()
+                carrier
+                    .then_some(())
+                    .ok_or_else(|| incomplete_row(schema, 0))
+            }
+            // Without static columns only a tombstone carrier (or a mutation that writes
+            // nothing) has no clustering; anything else is a row.
+            None => {
+                let not_a_row = self.partition_tombstone.is_some()
                     || !self.range_tombstones.is_empty()
                     || matches!(self.marker_mode, MarkerMode::Explicit(None));
-                if static_only && not_a_row && self.row_tombstone.is_none() {
-                    Ok(())
-                } else {
-                    Err(incomplete_row(schema, 0))
-                }
+                (self.operations.is_empty() && self.row_tombstone.is_none() && not_a_row)
+                    .then_some(())
+                    .ok_or_else(|| incomplete_row(schema, 0))
             }
         }
     }

@@ -455,6 +455,10 @@ pub(crate) fn delete_to_mutation(
     let mut partition_tombstone = None;
     let mut range_tombstones = vec![];
     match target {
+        // A table without clustering columns keeps its row tombstone: its row is the partition.
+        DeleteTarget::Partition if columns.is_empty() && schema.clustering_keys.is_empty() => {
+            operations.push(CellOperation::DeleteRow);
+        }
         DeleteTarget::Partition if columns.is_empty() => {
             partition_tombstone = Some(PartitionTombstone {
                 deletion_time: timestamp_micros,
