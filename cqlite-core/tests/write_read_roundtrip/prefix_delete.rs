@@ -249,8 +249,8 @@ async fn the_writer_drops_a_lone_empty_range() {
     let data = writer.finish().await.expect("finish").data_path;
     let mut merger = KWayMerger::new(vec![data], &schema).expect("merger");
     let mut seen = Vec::new();
-    while let MergeStep::Partition(p) = merger.step().expect("step") {
-        seen.push(format!("{p:?}"));
+    while let MergeStep::Partition { rows, .. } = merger.step().expect("step") {
+        seen.push(format!("{rows:?}"));
     }
     let seen = seen.join("\n");
     assert!(!seen.contains("Exclusive"), "{seen}");
