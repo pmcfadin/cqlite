@@ -24344,6 +24344,7 @@ run_tooling_tests() {
   # run-tier.sh self-test (#4259, task 1.4): hermetic (fake cargo/unshare shims on PATH). The tier runner
   # itself is not called by the gate until phase 4; only its self-test runs here.
   _tt_add P 'run-tier.sh self-test #4259' 'bash "$REPO_ROOT/scripts/tests/test_run_tier.sh"'
+  _tt_add P 'cutover-record completeness #4259' 'bash "$REPO_ROOT/scripts/tests/test_check_cutover_record.sh"'
 
   # nested/concurrent-gate isolation regression self-test (#2874): the concurrency
   # phase is python3-SKIP-aware internally; the nested-clobber, explicit-wins, and
