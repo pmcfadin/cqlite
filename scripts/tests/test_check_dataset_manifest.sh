@@ -2763,9 +2763,12 @@ JESTSTUB
     local out="$WORK/nbgate-$tag.log"
     local optenv=()
     [ "$optout" = 1 ] && optenv=(AGENT_GATE_ALLOW_MISSING_FIXTURES=1)
+    [ -z "${NB_STRICT:-}" ] || optenv+=(AGENT_GATE_REQUIRE_FIXTURES=1 STUB_ENV_DUMP="$WORK/nbgate-$tag.env")
+    [ -z "${NB_DUMP:-}" ] || optenv+=(CQLITE_REQUIRE_FIXTURES=1 STUB_ENV_DUMP="$WORK/nbgate-$tag.env")
     env -u AGENT_GATE_SUMMARY_FILE -u CQLITE_REQUIRE_FIXTURES \
       -u CQLITE_PARITY_REQUIRE_DATASETS \
       -u AGENT_GATE_ALLOW_MISSING_FIXTURES \
+      -u AGENT_GATE_REQUIRE_FIXTURES \
       -u STUB_FAIL_BUILD -u STUB_ENV_DUMP \
       PATH="$STUB:$PATH" \
       CQLITE_GATE_DISABLE_CAP=1 \
@@ -2851,6 +2854,21 @@ JESTSTUB
     ok "case 100: manifest rc 2 under the #2078 opt-out -> node-bindings FAIL as a TOOLING failure, FAIL its only recorded verdict, AND the suite is not run (npm ci recorded, 'npm test' not) — the opt-out excuses missing fixtures, not an unanswered question"
   else
     bad "case 100: manifest rc 2 under the opt-out did not record a gated tooling FAIL: ${NBG_WHY:-<verdict properties held>}; tooling diagnostic: $(grep -c 'TOOLING failure, not a corpus verdict' "$nbg_log" 2>/dev/null). Either a malfunctioning checker is read as a judged corpus, or the run continued into the suite anyway. Log: $nbg_log"
+  fi
+
+  # Cases 105/106 (#4259) -- the environment `npm test` (the last npm invocation) is handed under `--only`.
+  # An exported CQLITE_REQUIRE_FIXTURES alone is stripped; AGENT_GATE_REQUIRE_FIXTURES=1 demands it.
+  NB_DUMP=1 _nbgate_run exported 0 0 >/dev/null
+  if [ -s "$WORK/nbgate-exported.env" ] && ! grep -q '^CQLITE_REQUIRE_FIXTURES=' "$WORK/nbgate-exported.env"; then
+    ok "case 105: --only without the opt-in hands npm test no CQLITE_REQUIRE_FIXTURES, even when the caller exports it"
+  else
+    bad "case 105: --only without the opt-in left CQLITE_REQUIRE_FIXTURES in npm test's environment, or no environment was recorded"
+  fi
+  NB_STRICT=1 _nbgate_run optin 0 0 >/dev/null
+  if grep -qx 'CQLITE_REQUIRE_FIXTURES=1' "$WORK/nbgate-optin.env" 2>/dev/null; then
+    ok "case 106: AGENT_GATE_REQUIRE_FIXTURES=1 hands npm test CQLITE_REQUIRE_FIXTURES=1 under --only"
+  else
+    bad "case 106: AGENT_GATE_REQUIRE_FIXTURES=1 did not reach npm test as CQLITE_REQUIRE_FIXTURES=1 under --only"
   fi
 fi
 
