@@ -388,3 +388,58 @@ fn committed_multi_table_schemas_accept_cassandra_written_inputs() {
         assert!(!data_db(&out, keyspace, table).is_empty());
     }
 }
+
+/// The same silent drop in the other verbs that write: `salvage` published fewer cells and
+/// reported no losses, `rebuild --components statistics` wrote a header Cassandra rejects.
+#[test]
+fn salvage_and_rebuild_refuse_a_schema_that_lacks_an_input_column() {
+    let tmp = TempDir::new().expect("tmp");
+    let input = inputs(tmp.path(), &format!("data/ro/t-{HEX}"));
+    let schema = tmp.path().join("missing.cql");
+    std::fs::write(
+        &schema,
+        "CREATE TABLE ro.t (pk int, ck int, other text, PRIMARY KEY (pk, ck));",
+    )
+    .expect("write schema");
+    for (verb, extra) in [
+        ("salvage", &[][..]),
+        ("rebuild", &["--components", "statistics"][..]),
+    ] {
+        let out = tmp.path().join(format!("out-{verb}"));
+        let o = Command::new(env!("CARGO_BIN_EXE_cqlite"))
+            .arg("--schema")
+            .arg(&schema)
+            .arg(verb)
+            .arg(&input)
+            .arg("--out")
+            .arg(&out)
+            .args(extra)
+            .output()
+            .expect("spawn cqlite");
+        let message = text(&o);
+        assert!(!o.status.success(), "{verb}: {message}");
+        assert!(message.contains("'v' (regular)"), "{verb}: {message}");
+        let written = walk(&out)
+            .into_iter()
+            .filter(|p| p.to_string_lossy().ends_with(".db"))
+            .count();
+        assert_eq!(written, 0, "{verb} must write no component: {message}");
+    }
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .flat_map(|e| {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p)
+            } else {
+                vec![p]
+            }
+        })
+        .collect()
+}

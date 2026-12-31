@@ -89,6 +89,11 @@ CQL write statements that Cassandra rejects are now rejected. These were accepte
   (comments themselves are ignored as in Cassandra);
 - `DEFAULT UNSET` through the public `parse_insert_statement` / `parse_batch_statement`, whose
   result cannot record it. Executing the CQL text supports it.
+- `cqlite compact` took the first table of the `--schema` file, whatever the inputs were, and dropped
+  every column that table lacked (#4753). It now uses the table whose types and columns match each
+  input's serialization header (the `<table>-<id>` directory name decides between several), and
+  otherwise refuses before writing. Compaction (library and write-engine maintenance), `salvage` and
+  `rebuild --components statistics` refuse a schema that lacks a column the input holds.
 
 - `column = null` on a non-frozen UDT whose definition the engine lacks
   (`WriteEngineConfig::udt_registry`) is refused with nothing applied.

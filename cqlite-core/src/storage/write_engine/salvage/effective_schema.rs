@@ -47,7 +47,7 @@ use super::recover_helpers::component_unreadable_refusal;
 use super::{ComponentFinding, Refusal};
 use crate::schema::TableSchema;
 use crate::storage::write_engine::merge::{
-    apply_udt_marshals_from_inputs, effective_compaction_schema,
+    apply_udt_marshals_from_inputs, effective_compaction_schema, require_header_columns, InputStats,
 };
 use std::path::PathBuf;
 
@@ -98,6 +98,14 @@ pub(super) fn effective_salvage_schema(
     {
         return Err(component_unreadable_refusal(
             "reading the input's serialization header (Statistics.db)",
+            &e,
+        ));
+    }
+    // #4753: a regular column the schema lacks would be skipped by the decoder and lost.
+    let inputs = InputStats::resolve(input_paths);
+    if let Err(e) = require_header_columns(schema, &inputs, true) {
+        return Err(component_unreadable_refusal(
+            "checking the schema against the input's serialization header (Statistics.db)",
             &e,
         ));
     }

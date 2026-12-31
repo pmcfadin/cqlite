@@ -59,6 +59,7 @@ use crate::storage::sstable::writer::data_writer::PartitionEmitCounts;
 use crate::storage::sstable::writer::{
     DataWriter, FilterWriter, IndexWriter, SSTableWriter, StatisticsMetadata, SummaryWriter,
 };
+use crate::storage::write_engine::merge::{require_header_columns, InputStats};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -176,6 +177,12 @@ pub(super) async fn rebuild_generation_capturing_stats(
              summary/filter/digest/toc/crc/statistics instead"
                 .to_string(),
         ));
+    }
+
+    // #4753: a rebuilt header that lacks a column makes the unchanged Data.db unreadable.
+    if requested.contains(&Component::Statistics) {
+        let inputs = InputStats::resolve(&[data_db_path.to_path_buf()]);
+        require_header_columns(schema, &inputs, false)?;
     }
 
     let compressed_input = generation.component_path("CompressionInfo.db").is_some();

@@ -5,15 +5,20 @@
 //! open such an SSTable (`SerializationHeader.Component.toHeader`, `UnknownColumnException`) unless
 //! the column is a recorded dropped column; a dropped column stays declared in
 //! [`TableSchema::columns`] (`validate_dropped_columns`), so it passes here. One difference: a
-//! static column absent from the schema is accepted, because
-//! `effective_compaction_schema_in` re-adds it from the header and nothing is lost (#850).
+//! static column absent from the schema is accepted by the callers that decode with
+//! `effective_compaction_schema_in`, which re-adds it from the header (#850): compaction and
+//! salvage. `rebuild` writes the header from the schema as given, so it asks for every column.
 
 use super::*;
 use std::collections::BTreeSet;
 
-/// Error naming every input column the merge would lose. Inputs without `Statistics.db` keep
-/// their existing handling; damaged ones are refused by `InputStats::require_trusted`.
-pub(crate) fn require_header_columns(schema: &TableSchema, inputs: &InputStats) -> Result<()> {
+/// Error naming every input column the write would lose. An input whose `Statistics.db` is
+/// missing or unreadable keeps the caller's existing handling: there is no header to compare.
+pub(crate) fn require_header_columns(
+    schema: &TableSchema,
+    inputs: &InputStats,
+    statics_re_added: bool,
+) -> Result<()> {
     let is_key = |name: &str| {
         schema.partition_keys.iter().any(|k| k.name == name)
             || schema.clustering_keys.iter().any(|k| k.name == name)
@@ -29,7 +34,7 @@ pub(crate) fn require_header_columns(schema: &TableSchema, inputs: &InputStats) 
                 .flatten();
             let kept = match declared {
                 Some(column) => column.is_static == held.is_static,
-                None => held.is_static && !is_key(&held.name),
+                None => statics_re_added && held.is_static && !is_key(&held.name),
             };
             if !kept {
                 let kind = if held.is_static { "static" } else { "regular" };
@@ -41,8 +46,8 @@ pub(crate) fn require_header_columns(schema: &TableSchema, inputs: &InputStats) 
         return Ok(());
     }
     Err(Error::schema(format!(
-        "compaction refused: the input SSTables hold column(s) that table {}.{} does not declare, \
-         and compacting would drop their data: {}. Use the schema of the inputs' own table; keep a \
+        "refused: the input SSTables hold column(s) that table {}.{} does not declare, and \
+         writing with this schema would drop them: {}. Use the schema of the inputs' own table; keep a \
          dropped column declared and list it in `dropped_columns`.",
         schema.keyspace,
         schema.table,
