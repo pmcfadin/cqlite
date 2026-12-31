@@ -6,6 +6,7 @@ use cqlite_core::Database;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
+#[cfg(feature = "state_machine")]
 use tracing::info;
 
 #[cfg(feature = "state_machine")]
@@ -13,6 +14,7 @@ use super::database::create_core_config;
 use super::database::OpenedDatabase;
 #[cfg(feature = "write-support")]
 use super::interactive::run_writable_interactive;
+#[cfg(feature = "state_machine")]
 use super::LOG_TARGET;
 #[cfg(feature = "state_machine")]
 use cqlite_core::ingestion::{ingest, IngestionConfig};
