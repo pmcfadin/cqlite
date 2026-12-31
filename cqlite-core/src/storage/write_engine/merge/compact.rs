@@ -150,7 +150,6 @@ pub async fn compact_sstables_with_registry(
     // Each input's Statistics.db is read once through the generation module (G11, GD9.1).
     let all_inputs = InputStats::resolve(&input_paths);
     all_inputs.require_trusted()?; // #4612: damaged Statistics.db
-    header_columns::require_header_columns(schema, &all_inputs, true)?; // #4753
     let drop_set: Vec<PathBuf> = if purge_safe {
         fully_expired::fully_expired_sstables_in(
             &all_inputs,
@@ -164,6 +163,7 @@ pub async fn compact_sstables_with_registry(
     // Merge only the drop-filtered `merge_inputs`; dropped ones are reclaimed after publish.
     let input_paths = merge_inputs;
     let inputs = all_inputs.subset(&input_paths);
+    header_columns::require_header_columns(schema, &inputs, true)?; // #4753
 
     // #850: read static-row presence from the input SSTable headers. If a static
     // column is absent from the current schema but an input SSTable still declares

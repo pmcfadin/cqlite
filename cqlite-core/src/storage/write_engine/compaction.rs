@@ -140,7 +140,7 @@ impl WriteEngine {
 
         // G7: a compaction output obeys the same Java-int id limit as a flush.
         super::next_generation::ensure_flushable(self.generation)?;
-        merge::require_header_columns(&self.config.schema, &all_inputs, true)?; // #4753
+        merge::require_header_columns(&self.config.schema, &inputs, true)?; // #4753
         let output_generation = self.generation;
 
         // Final SSTable directory: data_dir/keyspace/table/

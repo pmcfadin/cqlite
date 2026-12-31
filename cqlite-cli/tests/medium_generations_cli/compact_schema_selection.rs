@@ -58,6 +58,18 @@ fn writer_schema() -> TableSchema {
 
 /// Two generations of `ro.t`, one row each, flat in `<root>/<relative>`.
 fn inputs(root: &Path, relative: &str) -> PathBuf {
+    inputs_with(root, relative, &writer_schema(), |generation| {
+        Value::text(format!("value-{generation}"))
+    })
+}
+
+/// [`inputs`] written with another type of `v`.
+fn inputs_with(
+    root: &Path,
+    relative: &str,
+    schema: &TableSchema,
+    value: impl Fn(i32) -> Value,
+) -> PathBuf {
     let dir = root.join(relative);
     std::fs::create_dir_all(&dir).expect("mkdir inputs");
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -67,7 +79,7 @@ fn inputs(root: &Path, relative: &str) -> PathBuf {
     for generation in 1..=2 {
         let data = root.join(format!("flush{generation}"));
         let wal = root.join(format!("wal{generation}"));
-        let config = WriteEngineConfig::new(data.clone(), wal, writer_schema());
+        let config = WriteEngineConfig::new(data.clone(), wal, schema.clone());
         let mut engine = WriteEngine::new(config).expect("engine");
         engine
             .write(Mutation::new(
@@ -76,7 +88,7 @@ fn inputs(root: &Path, relative: &str) -> PathBuf {
                 Some(ClusteringKey::single("ck", Value::Integer(1))),
                 vec![CellOperation::Write {
                     column: "v".to_string(),
-                    value: Value::text(format!("value-{generation}")),
+                    value: value(generation),
                 }],
                 i64::from(generation),
                 None,
@@ -442,4 +454,35 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
             }
         })
         .collect()
+}
+
+/// A `BytesType` column stands for a UDT the writer had no definition of (#929), so only a type
+/// the schema file declares with `CREATE TYPE` may stand on it: a typo is not one.
+#[test]
+fn an_undeclared_type_name_does_not_fit_a_blob_column() {
+    let tmp = TempDir::new().expect("tmp");
+    let mut schema = writer_schema();
+    schema.columns[2] = column("v", "blob");
+    let input = inputs_with(tmp.path(), "data/ro/t", &schema, |_| {
+        Value::Blob(vec![0, 0, 0, 4, 0, 0, 0, 7].into())
+    });
+    let typo = "CREATE TABLE ro.t (pk int, ck int, v texxt, PRIMARY KEY (pk, ck));";
+    assert_refused(tmp.path(), &input, "typo.cql", typo, &["'v'", "texxt"]);
+    let declared = "CREATE TYPE ro.addr (n int);\n\
+                    CREATE TABLE ro.t (pk int, ck int, v frozen<addr>, PRIMARY KEY (pk, ck));";
+    let out = tmp.path().join("out-declared");
+    let o = compact(&input, &out, "declared.cql", declared);
+    assert!(o.status.success(), "{}", text(&o));
+}
+
+#[test]
+fn a_refusal_names_the_column_spelling_and_the_unparsed_table() {
+    let tmp = TempDir::new().expect("tmp");
+    let input = inputs(tmp.path(), "data/ro/t");
+    let upper = "CREATE TABLE ro.t (pk int, ck int, V text, PRIMARY KEY (pk, ck));";
+    let needles = ["'v'", "spells it 'V'"];
+    assert_refused(tmp.path(), &input, "upper.cql", upper, &needles);
+    let broken = "CREATE TABLE ro.broken (pk int PRIMARY KEY, v map<);";
+    let needles = ["did not parse", "ro.broken"];
+    assert_refused(tmp.path(), &input, "broken.cql", broken, &needles);
 }

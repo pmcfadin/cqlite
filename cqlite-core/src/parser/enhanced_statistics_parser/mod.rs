@@ -50,6 +50,7 @@
 mod collection_key;
 mod encoding_stats;
 mod header;
+mod marshal_tuple_validate;
 mod marshal_type;
 #[cfg(feature = "write-support")]
 pub(crate) use collection_key::marshal_collection_key_to_cql;

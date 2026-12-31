@@ -108,8 +108,29 @@ fn statement_table(statement: &str) -> String {
         .to_string()
 }
 
+/// What a `--schema` file declares.
+struct Declared {
+    tables: Vec<(TableSchema, String)>,
+    unparsed: Vec<String>,
+    /// Unqualified, lowercase names of its `CREATE TYPE` statements; a JSON schema has none.
+    types: Vec<String>,
+}
+
+/// The unqualified names of the `CREATE TYPE` statements of a CQL file.
+fn declared_types(content: &str) -> Vec<String> {
+    split_cql_statements(content)
+        .iter()
+        .filter(|s| matches!(classify_statement(s), StatementType::CreateType))
+        .map(|s| {
+            let name = statement_table(s);
+            let name = name.rsplit('.').next().unwrap_or(&name);
+            name.trim_matches(['"', ';']).to_lowercase()
+        })
+        .collect()
+}
+
 /// The tables of a `--schema` file: every `CREATE TABLE` of a CQL file, or the one of a JSON file.
-fn declared_tables(schema_path: &Path) -> Result<(Vec<(TableSchema, String)>, Vec<String>)> {
+fn declared_tables(schema_path: &Path) -> Result<Declared> {
     let extension = schema_path
         .extension()
         .and_then(|s| s.to_str())
@@ -123,22 +144,41 @@ fn declared_tables(schema_path: &Path) -> Result<(Vec<(TableSchema, String)>, Ve
             false,
         )?;
         let name = table.table.clone();
-        return Ok((vec![(table, name)], Vec::new()));
+        return Ok(Declared {
+            tables: vec![(table, name)],
+            unparsed: Vec::new(),
+            types: Vec::new(),
+        });
     }
     let content = std::fs::read_to_string(schema_path)
         .with_context(|| format!("Failed to read schema file: {}", schema_path.display()))?;
     let (tables, unparsed) = cql_tables(&content);
     if tables.is_empty() {
         bail!(
-            "No CREATE TABLE statement found in {}",
-            schema_path.display()
+            "No CREATE TABLE statement found in {}{}",
+            schema_path.display(),
+            skipped_note(&unparsed)
         );
     }
-    Ok((deduplicated(tables)?, unparsed))
+    Ok(Declared {
+        tables: deduplicated(tables)?,
+        unparsed,
+        types: declared_types(&content),
+    })
 }
 
 fn is_cql(extension: &str) -> bool {
     matches!(extension.to_ascii_lowercase().as_str(), "cql" | "sql" | "")
+}
+
+fn skipped_note(unparsed: &[String]) -> String {
+    if unparsed.is_empty() {
+        return String::new();
+    }
+    format!(
+        " (CREATE TABLE statement(s) in the file that did not parse: {})",
+        unparsed.join(", ")
+    )
 }
 
 /// The same table declared twice identically is one candidate.
@@ -271,8 +311,8 @@ fn ascii_widened(held: &CqlType, declared: &CqlType) -> bool {
     }
 }
 
-/// `AbstractType.isCompatibleWith` for keys, `isValueCompatibleWith` for values, limited to the
-/// changes whose output is correct: `int` to `varint` is left out because the cells do not decode.
+/// `AbstractType.isCompatibleWith` for keys, `isValueCompatibleWith` for values (`BytesType`
+/// overrides both for `ascii`/`text`), limited to the changes whose output is correct: `int` to `varint` is left out because the cells do not decode.
 fn compatible(held: &CqlType, declared: &CqlType, role: Role) -> bool {
     use CqlType::{Ascii, BigInt, Blob, Text, TimeUuid, Timestamp, Uuid};
     ascii_widened(held, declared)
@@ -285,7 +325,7 @@ fn compatible(held: &CqlType, declared: &CqlType, role: Role) -> bool {
 }
 
 /// The declared type is the header's, or one Cassandra reads the header's cells as.
-fn type_agrees(held: &str, declared: &str, role: Role) -> bool {
+fn type_agrees(held: &str, declared: &str, role: Role, types: &[String]) -> bool {
     let Ok(declared) = CqlType::parse(declared).map(|t| normalize(t, false)) else {
         return false;
     };
@@ -299,7 +339,9 @@ fn type_agrees(held: &str, declared: &str, role: Role) -> bool {
     let mut names = Vec::new();
     udt_names(&declared, &mut names);
     held == declared
-        || (held == CqlType::Blob && !names.is_empty())
+        || (held == CqlType::Blob
+            && !names.is_empty()
+            && names.iter().all(|n| types.iter().any(|t| t == n)))
         || compatible(&held, &declared, role)
 }
 
@@ -343,7 +385,12 @@ fn partition_types(held: &[ColumnInfo]) -> Vec<&str> {
 }
 
 /// Why `table` is not the table an input with this header belongs to.
-fn mismatches(table: &TableSchema, held: &SSTableStatistics, json: bool) -> Vec<String> {
+fn mismatches(
+    table: &TableSchema,
+    held: &SSTableStatistics,
+    types: &[String],
+    json: bool,
+) -> Vec<String> {
     let mut out = Vec::new();
     let mut partition: Vec<_> = table.partition_keys.iter().collect();
     partition.sort_by_key(|k| k.position);
@@ -366,7 +413,7 @@ fn mismatches(table: &TableSchema, held: &SSTableStatistics, json: bool) -> Vec<
         }
         let order = |d: bool| if d { " DESC" } else { "" };
         for ((held, held_desc), (name, data_type, descending)) in held.into_iter().zip(declared) {
-            if !type_agrees(held, data_type, role) || held_desc != descending {
+            if !type_agrees(held, data_type, role, types) || held_desc != descending {
                 let note = if json && held_desc && !descending {
                     " (a JSON schema cannot declare a DESC clustering column; use a CQL CREATE \
                      TABLE with CLUSTERING ORDER BY, or the output header would say ascending)"
@@ -412,7 +459,7 @@ fn mismatches(table: &TableSchema, held: &SSTableStatistics, json: bool) -> Vec<
             || clustering.iter().any(|k| k.name == h.name);
         match table.columns.iter().find(|c| c.name == h.name) {
             Some(c) if !is_key && c.is_static == h.is_static => {
-                if !type_agrees(&h.column_type, &c.data_type, Role::Value) {
+                if !type_agrees(&h.column_type, &c.data_type, Role::Value, types) {
                     out.push(format!(
                         "column '{}' is {} in the schema, {} in the input{}",
                         h.name,
@@ -434,7 +481,18 @@ fn mismatches(table: &TableSchema, held: &SSTableStatistics, json: bool) -> Vec<
                     ""
                 }
             )),
-            None => out.push(format!("column '{}' {MISSING}", h.name)),
+            None => match table
+                .columns
+                .iter()
+                .find(|c| c.name.eq_ignore_ascii_case(&h.name))
+            {
+                Some(c) => out.push(format!(
+                    "column '{}' is in the input, the schema spells it '{}' (unquoted identifiers \
+                     are lowercase in Cassandra)",
+                    h.name, c.name
+                )),
+                None => out.push(format!("column '{}' {MISSING}", h.name)),
+            },
         }
     }
     out
@@ -481,7 +539,11 @@ pub(crate) fn select_compaction_table(
     input_dir: &Path,
     inputs: &[std::path::PathBuf],
 ) -> Result<TableSchema> {
-    let (tables, unparsed) = declared_tables(schema_path)?;
+    let Declared {
+        tables,
+        unparsed,
+        types,
+    } = declared_tables(schema_path)?;
     let headers = input_headers(input_dir, inputs)?;
     let json = !is_cql(
         schema_path
@@ -496,7 +558,7 @@ pub(crate) fn select_compaction_table(
     let mut rejected = Vec::new();
     for (table, name) in tables {
         let why = headers.iter().find_map(|(input, stats)| {
-            let why = mismatches(&table, stats, json);
+            let why = mismatches(&table, stats, &types, json);
             (!why.is_empty()).then(|| format!("{input}: {}", why.join(", ")))
         });
         match why {
@@ -504,14 +566,7 @@ pub(crate) fn select_compaction_table(
             None => fitting.push((table, name)),
         }
     }
-    let skipped = if unparsed.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " (CREATE TABLE statement(s) in the file that did not parse: {})",
-            unparsed.join(", ")
-        )
-    };
+    let skipped = skipped_note(&unparsed);
     if fitting.is_empty() {
         let dropped = if rejected.iter().any(|r| r.contains(MISSING)) {
             ". If the column was dropped from the table, a CQL schema file cannot say so: use a \

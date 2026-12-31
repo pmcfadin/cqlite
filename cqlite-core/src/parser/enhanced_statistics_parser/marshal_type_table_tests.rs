@@ -76,3 +76,21 @@ fn wrapped_marshal_types_map_their_arguments() {
         assert_eq!(converted(&marshal), cql, "{marshal}");
     }
 }
+
+#[test]
+fn a_composite_is_converted_in_the_bare_spelling_and_validated_like_the_qualified_one() {
+    assert_eq!(
+        converted("CompositeType(IntegerType,UTF8Type)"),
+        "composite<varint, text>"
+    );
+    for composite in [
+        "CompositeType",
+        "org.apache.cassandra.db.marshal.CompositeType",
+    ] {
+        let hidden = format!("{composite}(TupleType(Int32Type)x)");
+        assert!(
+            convert_marshal_type_to_cql_checked(&hidden).is_err(),
+            "{hidden}"
+        );
+    }
+}

@@ -85,7 +85,8 @@ mod tests {
     use crate::error::Error;
     use crate::schema::{Column, KeyColumn, TableSchema};
     use crate::storage::write_engine::{
-        CellOperation, Mutation, PartitionKey, TableId, WriteEngine, WriteEngineConfig,
+        CellOperation, Mutation, PartitionKey, PartitionTombstone, TableId, WriteEngine,
+        WriteEngineConfig,
     };
     use crate::types::Value;
     use std::path::{Path, PathBuf};
@@ -222,5 +223,48 @@ mod tests {
             .expect_err("'b' would be dropped");
         assert!(err.to_string().contains("'b' (regular)"), "{err}");
         assert_eq!(data_files(tmp.path()), inputs, "inputs stay, no output");
+    }
+
+    /// A fully expired input is dropped whole, never decoded, so its columns cannot be lost.
+    #[tokio::test]
+    async fn maintenance_ignores_the_columns_of_a_fully_expired_input() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut old = WriteEngine::new(config(tmp.path(), &["a", "gone"])).expect("engine");
+        let key = PartitionKey::single("id", Value::Integer(9));
+        let mut deletion = Mutation::new(TableId::new("ks", "t"), key, None, vec![], 1, None);
+        deletion.partition_tombstone = Some(PartitionTombstone {
+            deletion_time: 1,
+            local_deletion_time: 1,
+        });
+        old.write(deletion).expect("write");
+        old.flush().await.expect("flush").expect("info");
+        old.close().await.expect("close");
+        let mut engine = WriteEngine::new(config(tmp.path(), &["a"])).expect("engine");
+        for id in 0..3 {
+            let cells = vec![CellOperation::Write {
+                column: "a".to_string(),
+                value: Value::text(format!("a{id}")),
+            }];
+            let key = PartitionKey::single("id", Value::Integer(id));
+            let ts = i64::from(id) + 10;
+            engine
+                .write(Mutation::new(
+                    TableId::new("ks", "t"),
+                    key,
+                    None,
+                    cells,
+                    ts,
+                    None,
+                ))
+                .expect("write");
+            engine.flush().await.expect("flush").expect("info");
+        }
+        let inputs = data_files(tmp.path());
+        assert_eq!(inputs.len(), 4);
+
+        engine
+            .maintenance_step(Duration::from_secs(30))
+            .expect("the expired input is never read");
+        assert_ne!(data_files(tmp.path()), inputs, "maintenance ran");
     }
 }
