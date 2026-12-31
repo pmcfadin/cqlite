@@ -49,7 +49,7 @@ fn starts_with_ascii_ci(input: &str, keyword: &str) -> bool {
 }
 
 /// Enforce the shared [`MAX_INPUT_LENGTH`] DoS guard (Issue #402).
-fn check_input_length(input: &str) -> Result<()> {
+pub(crate) fn check_input_length(input: &str) -> Result<()> {
     if input.len() > MAX_INPUT_LENGTH {
         return Err(ParserError::resource_limit(
             "input_length",

@@ -83,6 +83,10 @@ fn unconsumed_text_is_rejected() {
             "UPDATE liv.t SET v = 'a' WHERE pk = 1 AND ck = 1 ; ",
             "DELETE FROM liv.t WHERE pk = 1;\n",
             "BEGIN BATCH DELETE FROM liv.t WHERE pk = 1; APPLY BATCH;",
+            // `src/antlr/Cql.g` `query`: `cqlStatement (';')* EOF`.
+            "DELETE FROM liv.t WHERE pk = 1;;",
+            "DELETE FROM liv.t WHERE pk = 1 ; ;\n; /* c */ ;",
+            "BEGIN BATCH DELETE FROM liv.t WHERE pk = 1; APPLY BATCH; ;",
         ],
     );
 }
@@ -113,4 +117,20 @@ async fn comments_are_hidden_as_in_cassandras_lexer() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The length limit applies to the statement as given, before comments are replaced.
+#[test]
+fn comments_do_not_get_around_the_length_limit() {
+    let comment = format!("/*{}*/", "x".repeat(16 * 1024 * 1024));
+    for statement in [
+        format!("DELETE FROM liv.t WHERE pk = 1 {comment}"),
+        format!("BEGIN BATCH DELETE FROM liv.t WHERE pk = 1; APPLY BATCH {comment}"),
+    ] {
+        let got = execute(&mut Table::new(), &statement);
+        assert!(
+            got.as_ref().is_err_and(|e| e.contains("input_length")),
+            "{got:?}"
+        );
+    }
 }

@@ -64,6 +64,8 @@ pub(crate) fn convert_cql_to_mutation(
     // Cache parsed column types for the duration of this conversion so the builder
     // sites reuse each schema type string's parse instead of re-parsing it (#1677).
     let _type_cache = type_cache::TypeCacheScope::new();
+    // On the statement as given: hiding comments could shrink it under the limit.
+    crate::cql::mutation_parser::check_input_length(statement)?;
     let statement = crate::cql::mutation_parser::without_comments(statement);
     let trimmed = statement.trim();
 
@@ -98,6 +100,8 @@ pub(crate) fn convert_cql_to_mutations(
     // One parsed-type cache for the whole conversion; a BATCH of N statements then
     // parses each distinct column type string once, not once per statement (#1677).
     let _type_cache = type_cache::TypeCacheScope::new();
+    // On the statement as given: hiding comments could shrink it under the limit.
+    crate::cql::mutation_parser::check_input_length(statement)?;
     let statement = crate::cql::mutation_parser::without_comments(statement);
     let trimmed = statement.trim();
 

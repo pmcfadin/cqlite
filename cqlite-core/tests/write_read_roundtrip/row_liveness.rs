@@ -13,10 +13,13 @@
 
 #![cfg(all(feature = "write-support", feature = "state_machine"))]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use cqlite_core::schema::TableSchema;
 use cqlite_core::storage::write_engine::merge::{compact_sstables, KWayMerger, MergeStep, RowData};
+use cqlite_core::storage::write_engine::mutation::{
+    ClusteringKey, MarkerMode, Mutation, PartitionKey, TableId,
+};
 use cqlite_core::storage::write_engine::{WriteEngine, WriteEngineConfig};
 use cqlite_core::types::Value;
 use tempfile::TempDir;
@@ -366,6 +369,7 @@ mod select {
     use cqlite_core::config::ReadPathMode;
     use cqlite_core::ingestion::{ingest, IngestionConfig};
     use cqlite_core::Config;
+    use std::path::Path;
 
     /// `ck` of every row `SELECT *` returns over the SSTables under `data`.
     async fn selected(data: &Path, mode: ReadPathMode) -> Vec<i32> {
@@ -433,4 +437,41 @@ mod select {
         }
         assert!(failures.is_empty(), "{failures:#?}");
     }
+}
+
+/// A stated "no marker" with no operation still writes its row deletion, on replay too.
+#[tokio::test]
+async fn a_row_tombstone_alone_is_not_vacuous() {
+    let mut t = Table::new();
+    let mutation = Mutation::new(
+        TableId::new("liv", "t"),
+        PartitionKey::single("pk", Value::Integer(1)),
+        Some(ClusteringKey::single("ck", Value::Integer(1))),
+        vec![],
+        2000,
+        None,
+    )
+    .with_row_tombstone(2000, 1_700_000_000);
+    let mutation = Mutation {
+        marker_mode: MarkerMode::Explicit(None),
+        ..mutation
+    };
+    t.engine
+        .as_mut()
+        .expect("engine")
+        .write(mutation)
+        .expect("write");
+    t.crash_and_replay().flush().await;
+
+    let mut merger = KWayMerger::new(t.flushed.clone(), &t.schema).expect("open merger");
+    let mut deletions = Vec::new();
+    while let MergeStep::Partition { rows, .. } = merger.step().expect("merge step") {
+        for e in rows {
+            match e.row_data {
+                RowData::Tombstone { deletion_time, .. } => deletions.push(deletion_time),
+                other => panic!("expected a row deletion, got {other:?}"),
+            }
+        }
+    }
+    assert_eq!(deletions, [2000]);
 }

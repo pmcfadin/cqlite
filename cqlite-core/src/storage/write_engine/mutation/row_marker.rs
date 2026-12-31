@@ -90,5 +90,6 @@ impl super::Mutation {
             && self.operations.is_empty()
             && self.partition_tombstone.is_none()
             && self.range_tombstones.is_empty()
+            && self.row_tombstone.is_none()
     }
 }

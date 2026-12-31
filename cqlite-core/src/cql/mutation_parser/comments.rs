@@ -38,7 +38,8 @@ pub(crate) fn without_comments(statement: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Parse one whole write statement: comments hidden, at most one trailing `;`, nothing else left.
+/// Parse one whole write statement: comments hidden, any trailing `;`s (`src/antlr/Cql.g` `query`),
+/// nothing else left.
 /// Ignoring trailing text on a write can silently change what it deletes.
 pub(super) fn finish_parse<T>(
     kind: &str,
@@ -53,8 +54,7 @@ pub(super) fn finish_parse<T>(
     };
     let input = without_comments(input);
     let (rest, value) = parser(&input).map_err(|e| syntax(format!("{e:?}")))?;
-    let rest = rest.trim();
-    let rest = rest.strip_prefix(';').unwrap_or(rest).trim();
+    let rest = rest.trim_start_matches(|c: char| c == ';' || c.is_whitespace());
     if !rest.is_empty() {
         let shown: String = rest.chars().take(50).collect();
         return Err(syntax(format!("unexpected text '{shown}'")).into());
