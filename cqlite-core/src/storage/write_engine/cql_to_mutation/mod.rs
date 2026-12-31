@@ -19,18 +19,22 @@
 //! unchanged API.
 
 #[cfg(feature = "write-support")]
+mod batch;
+#[cfg(feature = "write-support")]
 mod builders;
 #[cfg(feature = "write-support")]
 mod codec;
 #[cfg(feature = "write-support")]
 mod delta_helpers;
 #[cfg(feature = "write-support")]
+mod row_liveness;
+#[cfg(feature = "write-support")]
 mod type_cache;
 
 #[cfg(feature = "write-support")]
-pub(crate) use builders::{
-    batch_to_mutations, delete_to_mutation, insert_to_mutation, update_to_mutation,
-};
+pub(crate) use batch::batch_to_mutations;
+#[cfg(feature = "write-support")]
+pub(crate) use builders::{delete_to_mutation, insert_to_mutation, update_to_mutation};
 // `literal_to_value` is the documented schema-aware coercion entry point. It is
 // re-exported to preserve the module's public surface even though current
 // in-crate callers reach value coercion via the higher-level builders.

@@ -128,8 +128,8 @@ pub struct Mutation {
     /// leave it unset (their cells genuinely share one writetime).
     #[serde(default)]
     pub cell_write_timestamps: Option<std::collections::HashMap<String, i64>>,
-    /// Who decides the primary-key liveness marker (#4581). `Derive` (default; flush/WAL) derives it
-    /// from cells; `Explicit` (compaction) is authoritative, including "no marker". Never serialized.
+    /// Who decides the primary-key liveness marker (#4581, #4740). `Derive` (default) derives it from
+    /// cells; `Explicit` (CQL, compaction) states it, including "no marker". Not in the JSON form.
     #[serde(skip)]
     pub marker_mode: MarkerMode,
 }

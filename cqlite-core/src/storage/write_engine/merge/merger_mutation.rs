@@ -270,12 +270,17 @@ impl KWayMerger<NoTrace> {
         // column to a single surviving op, so one timestamp per column is exact.
         // Complex-element cells already carry their own timestamp via
         // `WriteComplexElement` and are excluded (`!c.is_complex_element`).
+        // Primary-key pseudo-cells (#857) are never emitted and carry no write time of their own
+        // (0 on a marker-less row). Recording that 0 put it into `Statistics.db` minTimestamp,
+        // shifting every timestamp in the output (#4740).
         let cell_write_timestamps: Option<std::collections::HashMap<String, i64>> =
             match &entry.row_data {
                 RowData::Live { cells } => {
                     let map: std::collections::HashMap<String, i64> = cells
                         .iter()
                         .filter(|c| !c.is_complex_element && c.timestamp != entry.timestamp)
+                        .filter(|c| !schema.is_clustering_key(&c.column))
+                        .filter(|c| !schema.is_partition_key(&c.column))
                         .map(|c| (c.column.clone(), c.timestamp))
                         .collect();
                     (!map.is_empty()).then_some(map)

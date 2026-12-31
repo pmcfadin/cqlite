@@ -16,9 +16,7 @@
 use std::path::{Path, PathBuf};
 
 use cqlite_core::schema::TableSchema;
-use cqlite_core::storage::write_engine::merge::{
-    compact_sstables, KWayMerger, MergeStep, RowData,
-};
+use cqlite_core::storage::write_engine::merge::{compact_sstables, KWayMerger, MergeStep, RowData};
 use cqlite_core::storage::write_engine::{WriteEngine, WriteEngineConfig};
 use cqlite_core::types::Value;
 use tempfile::TempDir;
@@ -31,19 +29,23 @@ const DDL: &str =
 /// `INSERT (pk,ck,v) VALUES (1,2,'i') USING TIMESTAMP 2000`.
 const PRE_4740_WAL_HEX: &str = "800000000bf5011103000000000000006c697601000000000000007401000000000000000200000000000000706b02000000010000000101000000000000000200000000000000636b020000000100000001000000000000000000000001000000000000007606000000010000000000000075e803000000000000000000000000000000000000008000000042d1f35103000000000000006c697601000000000000007401000000000000000200000000000000706b02000000010000000101000000000000000200000000000000636b020000000200000001000000000000000000000001000000000000007606000000010000000000000069d00700000000000000000000000000000000000000";
 
-/// What one on-disk row holds: liveness `(timestamp, ttl)` and `(column, is_live)` cells.
+/// What one on-disk row holds: liveness `(timestamp, ttl)` and `(column, is_live, timestamp)`
+/// cells.
 #[derive(Debug, PartialEq, Eq)]
 struct DiskRow {
     ck: Option<i32>,
     marker: Option<(i64, Option<i64>)>,
-    cells: Vec<(String, bool)>,
+    cells: Vec<(String, bool, i64)>,
 }
 
-fn row(ck: i32, marker: Option<i64>, cells: &[(&str, bool)]) -> DiskRow {
+fn row(ck: i32, marker: Option<i64>, cells: &[(&str, bool, i64)]) -> DiskRow {
     DiskRow {
         ck: Some(ck),
         marker: marker.map(|ts| (ts, None)),
-        cells: cells.iter().map(|(c, l)| (c.to_string(), *l)).collect(),
+        cells: cells
+            .iter()
+            .map(|(c, live, ts)| (c.to_string(), *live, *ts))
+            .collect(),
     }
 }
 
@@ -56,8 +58,7 @@ struct Table {
 
 impl Table {
     fn new() -> Self {
-        let mut schema =
-            cqlite_core::schema::cql_parser::parse_cql_schema(DDL).expect("parse DDL");
+        let mut schema = cqlite_core::schema::cql_parser::parse_cql_schema(DDL).expect("parse DDL");
         schema.keyspace = "liv".to_string();
         let mut t = Self {
             dir: TempDir::new().expect("tempdir"),
@@ -150,13 +151,13 @@ fn disk_rows(inputs: &[PathBuf], schema: &TableSchema) -> Vec<DiskRow> {
                             lv.ttl_seconds.map(i64::from),
                         )
                     });
-                    let mut cells: Vec<(String, bool)> = match e.row_data {
+                    let mut cells: Vec<(String, bool, i64)> = match e.row_data {
                         RowData::Live { cells } => cells
                             .into_iter()
                             .filter(|c| c.column != "ck" && c.column != "pk")
                             .map(|c| {
                                 let live = !matches!(c.value, Value::Tombstone(_));
-                                (c.column, live)
+                                (c.column, live, c.timestamp)
                             })
                             .collect(),
                         RowData::Tombstone { .. } => panic!("no row deletions expected"),
@@ -170,40 +171,43 @@ fn disk_rows(inputs: &[PathBuf], schema: &TableSchema) -> Vec<DiskRow> {
 }
 
 const INSERT_V: &str = "INSERT INTO liv.t (pk, ck, v) VALUES (1, 1, 'i') USING TIMESTAMP 1000";
-const INSERT_V_LATE: &str =
-    "INSERT INTO liv.t (pk, ck, v) VALUES (1, 1, 'i') USING TIMESTAMP 3000";
+const INSERT_V_LATE: &str = "INSERT INTO liv.t (pk, ck, v) VALUES (1, 1, 'i') USING TIMESTAMP 3000";
 const UPDATE_V: &str = "UPDATE liv.t USING TIMESTAMP 2000 SET v = 'u' WHERE pk = 1 AND ck = 1";
 const DELETE_V: &str = "DELETE v FROM liv.t USING TIMESTAMP 3000 WHERE pk = 1 AND ck = 1";
 
 /// Each script's statements and the single row Cassandra would hold for it.
 fn cases() -> Vec<(&'static str, Vec<&'static str>, DiskRow)> {
     vec![
-        ("insert", vec![INSERT_V], row(1, Some(1000), &[("v", true)])),
-        ("update", vec![UPDATE_V], row(1, None, &[("v", true)])),
+        (
+            "insert",
+            vec![INSERT_V],
+            row(1, Some(1000), &[("v", true, 1000)]),
+        ),
+        ("update", vec![UPDATE_V], row(1, None, &[("v", true, 2000)])),
         (
             "insert then update",
             vec![INSERT_V, UPDATE_V],
-            row(1, Some(1000), &[("v", true)]),
+            row(1, Some(1000), &[("v", true, 2000)]),
         ),
         (
             "update then insert",
             vec![UPDATE_V, INSERT_V_LATE],
-            row(1, Some(3000), &[("v", true)]),
+            row(1, Some(3000), &[("v", true, 3000)]),
         ),
         (
             "update then delete",
             vec![UPDATE_V, DELETE_V],
-            row(1, None, &[("v", false)]),
+            row(1, None, &[("v", false, 3000)]),
         ),
         (
             "insert then delete",
             vec![INSERT_V, DELETE_V],
-            row(1, Some(1000), &[("v", false)]),
+            row(1, Some(1000), &[("v", false, 3000)]),
         ),
         (
             "update set null",
             vec!["UPDATE liv.t USING TIMESTAMP 2000 SET v = null WHERE pk = 1 AND ck = 1"],
-            row(1, None, &[("v", false)]),
+            row(1, None, &[("v", false, 2000)]),
         ),
         (
             "primary-key-only insert",
@@ -213,7 +217,7 @@ fn cases() -> Vec<(&'static str, Vec<&'static str>, DiskRow)> {
         (
             "insert json",
             vec![r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "v": "j"}' USING TIMESTAMP 1000"#],
-            row(1, Some(1000), &[("v", true)]),
+            row(1, Some(1000), &[("v", true, 1000)]),
         ),
         (
             "batch insert and update",
@@ -223,7 +227,7 @@ fn cases() -> Vec<(&'static str, Vec<&'static str>, DiskRow)> {
                  UPDATE liv.t SET w = 7 WHERE pk = 1 AND ck = 1; \
                  APPLY BATCH",
             ],
-            row(1, Some(5000), &[("v", true), ("w", true)]),
+            row(1, Some(5000), &[("v", true, 5000), ("w", true, 5000)]),
         ),
         (
             "batch of updates",
@@ -233,7 +237,7 @@ fn cases() -> Vec<(&'static str, Vec<&'static str>, DiskRow)> {
                  UPDATE liv.t SET w = 7 WHERE pk = 1 AND ck = 1; \
                  APPLY BATCH",
             ],
-            row(1, None, &[("v", true), ("w", true)]),
+            row(1, None, &[("v", true, 5000), ("w", true, 5000)]),
         ),
     ]
 }
@@ -292,9 +296,9 @@ async fn update_with_ttl_writes_an_expiring_cell_and_no_marker() {
     ])
     .flush()
     .await;
-    let mut want_insert = row(2, Some(1000), &[("v", true)]);
+    let mut want_insert = row(2, Some(1000), &[("v", true, 1000)]);
     want_insert.marker = Some((1000, Some(600)));
-    let want = [row(1, None, &[("v", true)]), want_insert];
+    let want = [row(1, None, &[("v", true, 1000)]), want_insert];
     assert_eq!(t.disk(&t.flushed), want);
     let compacted = t.compact().await;
     assert_eq!(t.disk(&[compacted]), want);
@@ -331,8 +335,8 @@ async fn pre_4740_wal_bytes_replay_with_their_old_meaning() {
     assert_eq!(
         t.disk(&t.flushed),
         [
-            row(1, Some(1000), &[("v", true)]),
-            row(2, Some(2000), &[("v", true)])
+            row(1, Some(1000), &[("v", true, 1000)]),
+            row(2, Some(2000), &[("v", true, 2000)])
         ]
     );
 }
@@ -378,7 +382,10 @@ mod select {
     async fn an_update_created_row_disappears_with_its_cells() {
         let scripts: [&[&str]; 3] = [
             &[UPDATE_V, DELETE_V],
-            &[UPDATE_V, "UPDATE liv.t USING TIMESTAMP 3000 SET v = null WHERE pk = 1 AND ck = 1"],
+            &[
+                UPDATE_V,
+                "UPDATE liv.t USING TIMESTAMP 3000 SET v = null WHERE pk = 1 AND ck = 1",
+            ],
             &[INSERT_V, DELETE_V], // control: the INSERT's marker keeps the row
         ];
         let want: [&[i32]; 3] = [&[], &[], &[1]];
@@ -398,7 +405,9 @@ mod select {
                 for mode in [ReadPathMode::Auto, ReadPathMode::Full] {
                     let got = selected(&t.dir.path().join("data"), mode).await;
                     if got != want {
-                        failures.push(format!("{script:?} flush_each={flush_each} {mode:?}: {got:?}"));
+                        failures.push(format!(
+                            "{script:?} flush_each={flush_each} {mode:?}: {got:?}"
+                        ));
                     }
                 }
             }

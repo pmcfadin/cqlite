@@ -37,6 +37,8 @@ use crate::storage::write_engine::mutation::{
     TableId,
 };
 use crc32fast::Hasher;
+mod record;
+use record::decode_mutation;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -759,73 +761,6 @@ impl From<PreCellLdtWriteTtlMutation> for Mutation {
     }
 }
 
-/// Deserialize a `Mutation` from WAL bytes, tolerating records written by an
-/// older binary that predates the `Mutation::local_deletion_time` field
-/// (Issue #764), the `CellOperation::Delete::local_deletion_time` field
-/// (Issue #921), the `Mutation::row_tombstone` (Issue #932) /
-/// `cell_write_timestamps` (Issue #1018) fields, or the
-/// `CellOperation::WriteWithTtl::local_deletion_time` field (Issue #1538).
-///
-/// Attempts the layouts most-recent-first (each subsequent layout has fewer
-/// trailing fields / an older op shape): current, then layout (E) (post-#1018/
-/// pre-#1538: all current mutation fields but a 3-field `WriteWithTtl`), then
-/// (D), (C), (B), (A). Each maps to the current [`Mutation`]/[`CellOperation`]
-/// with the newer fields upgraded to their historical defaults (`None`).
-fn decode_mutation(bytes: &[u8]) -> std::result::Result<Mutation, bincode::Error> {
-    // RESIDUAL RISK (inherent to the versionless, positional bincode WAL): because
-    // the current-layout decode is tried FIRST and we return on its first `Ok(..)`,
-    // correctness for a pre-version record relies on that current-layout decode
-    // ERRORING rather than succeeding-but-wrong. #1538 widened `WriteWithTtl` 3->4
-    // fields, so a pre-#1538 record's trailing byte can be positionally misread as
-    // the new `Option<i32>` tag; there is no GENERAL guarantee every such record's
-    // trailing bytes form an invalid tag (the mirror tests only prove the realistic
-    // cases, e.g. WriteWithTtl followed by Delete). This is NOT a new bug — the same
-    // succeed-but-wrong hazard already applies to layouts A-D — just a new instance.
-    // The structural mitigation (a per-record version tag / length-prefixed op
-    // envelope) is tracked in issue #2054; do NOT attempt it here.
-    match bincode::deserialize::<Mutation>(bytes) {
-        Ok(mutation) => Ok(mutation),
-        Err(current_err) => {
-            // Layout (E): post-#1018, pre-#1538 — ALL current mutation-level
-            // trailing fields present, but `WriteWithTtl` ops carry the pre-#1538
-            // 3-field shape. Tried FIRST among the fallbacks because it has the
-            // most trailing fields (same count as the current layout), so a
-            // pre-#1538 `WriteWithTtl` record decodes here rather than misaligning
-            // under the fewer-trailing-field mirrors below. A current record never
-            // reaches this block (the current layout above already decoded it), and
-            // an older (D/C/B/A) record lacks bytes for the extra trailing field(s)
-            // and errors out of this mirror into the correct one below.
-            if let Ok(m) = bincode::deserialize::<PreCellLdtWriteTtlMutation>(bytes) {
-                return Ok(Mutation::from(m));
-            }
-            // Layout (D): post-#932, pre-#1018 — current op shapes + mutation LDT
-            // + `row_tombstone` but no trailing `cell_write_timestamps`. Tried
-            // first so a #932-era record decodes correctly rather than misaligning
-            // under the older mirrors below.
-            if let Ok(m) = bincode::deserialize::<PreCellWriteTimestampsMutation>(bytes) {
-                return Ok(Mutation::from(m));
-            }
-            // Layout (C): post-#921, pre-#932 — current op shapes + mutation LDT
-            // but no trailing `row_tombstone`. Tried first so a #921-era record
-            // with current `Delete { column, local_deletion_time }` ops decodes
-            // correctly rather than misaligning under the pre-#921 mirrors below.
-            if let Ok(m) = bincode::deserialize::<PreRowTombstoneMutation>(bytes) {
-                return Ok(Mutation::from(m));
-            }
-            // Layout (B): mutation-level LDT present, pre-#921 Delete ops.
-            if let Ok(m) = bincode::deserialize::<LegacyMutationWithLdt>(bytes) {
-                return Ok(Mutation::from(m));
-            }
-            // Layout (A): pre-#764 (no mutation LDT), pre-#921 Delete ops. If
-            // this also fails, surface the original (current-layout) error,
-            // which is the more informative one.
-            bincode::deserialize::<LegacyMutation>(bytes)
-                .map(Mutation::from)
-                .map_err(|_| current_err)
-        }
-    }
-}
-
 /// Write-ahead log for crash recovery
 ///
 /// Provides durable storage for mutations before they reach the memtable.
@@ -1355,6 +1290,7 @@ impl WriteAheadLog {
         self.append_scratch.clear();
         bincode::serialize_into(&mut self.append_scratch, mutation)
             .map_err(|e| Error::Storage(format!("Failed to serialize mutation: {}", e)))?;
+        record::append_marker(&mut self.append_scratch, mutation.marker_mode)?;
 
         // Fail-closed size ceiling (issue #1391, roborev r3). `replay()` /
         // `scan_valid_prefix` classify any entry whose declared length exceeds

@@ -14,8 +14,8 @@ use super::delta_helpers::{
 };
 #[cfg(feature = "write-support")]
 use crate::cql::ast::{
-    CqlAssignmentOperator, CqlBatch, CqlDelete, CqlExpression, CqlInsert, CqlInsertValues,
-    CqlLiteral, CqlTable, CqlUpdate, CqlUsing,
+    CqlAssignmentOperator, CqlDelete, CqlExpression, CqlInsert, CqlInsertValues, CqlTable,
+    CqlUpdate, CqlUsing,
 };
 #[cfg(feature = "write-support")]
 use crate::schema::TableSchema;
@@ -145,14 +145,15 @@ pub(crate) fn insert_to_mutation(
     let ttl_seconds = extract_ttl(&insert.using)?;
 
     let table_id = TableId::new(schema.keyspace.clone(), schema.table.clone());
-    Ok(Mutation::new(
+    let mutation = Mutation::new(
         table_id,
         partition_key,
         clustering_key,
         operations,
         timestamp_micros,
         ttl_seconds,
-    ))
+    );
+    Ok(super::row_liveness::inserted(mutation, schema))
 }
 
 /// Convert a JSON string from `INSERT INTO ... JSON` into a `Mutation`.
@@ -265,14 +266,15 @@ fn insert_json_to_mutation(
     let ttl_seconds = extract_ttl(using)?;
     let table_id = TableId::new(schema.keyspace.clone(), schema.table.clone());
 
-    Ok(Mutation::new(
+    let mutation = Mutation::new(
         table_id,
         partition_key,
         clustering_key,
         operations,
         timestamp_micros,
         ttl_seconds,
-    ))
+    );
+    Ok(super::row_liveness::inserted(mutation, schema))
 }
 
 /// Convert a parsed `CqlUpdate` AST node into a `Mutation` using schema information.
@@ -363,14 +365,15 @@ pub(crate) fn update_to_mutation(
     let ttl_seconds = extract_ttl(&update.using)?;
 
     let table_id = TableId::new(schema.keyspace.clone(), schema.table.clone());
-    Ok(Mutation::new(
+    let mutation = Mutation::new(
         table_id,
         partition_key,
         clustering_key,
         operations,
         timestamp_micros,
         ttl_seconds,
-    ))
+    );
+    Ok(super::row_liveness::updated(mutation))
 }
 
 /// Convert a parsed `CqlDelete` AST node into a `Mutation` using schema information.
@@ -487,73 +490,6 @@ pub(crate) fn delete_to_mutation(
     mutation.partition_tombstone = partition_tombstone;
     mutation.range_tombstones = range_tombstones;
     Ok(mutation)
-}
-
-/// Convert a parsed `CqlBatch` into a list of mutations.
-///
-/// If the batch has a `USING TIMESTAMP` clause and an inner statement does not
-/// have its own, the batch timestamp is applied to the inner mutation.
-#[cfg(feature = "write-support")]
-pub(crate) fn batch_to_mutations(
-    batch: &CqlBatch,
-    schema: &TableSchema,
-) -> Result<Vec<Mutation>, Error> {
-    use crate::cql::ast::{CqlBatchStatement, CqlBatchType};
-
-    if batch.batch_type == CqlBatchType::Counter {
-        return Err(Error::InvalidInput(
-            "COUNTER BATCH is not supported; CQLite uses last-write-wins semantics".to_string(),
-        ));
-    }
-
-    let batch_timestamp = batch
-        .using
-        .as_ref()
-        .and_then(|u| u.timestamp.as_ref())
-        .and_then(|expr| {
-            if let CqlExpression::Literal(CqlLiteral::Integer(ts)) = expr {
-                Some(*ts)
-            } else {
-                None
-            }
-        });
-
-    let mut mutations = Vec::with_capacity(batch.statements.len());
-    for stmt in &batch.statements {
-        let mut mutation = match stmt {
-            CqlBatchStatement::Insert(ins) => insert_to_mutation(ins, schema)?,
-            CqlBatchStatement::Update(upd) => update_to_mutation(upd, schema)?,
-            CqlBatchStatement::Delete(del) => delete_to_mutation(del, schema)?,
-        };
-
-        // Apply batch timestamp if inner statement didn't specify its own
-        if let Some(batch_ts) = batch_timestamp {
-            let inner_has_timestamp = match stmt {
-                CqlBatchStatement::Insert(ins) => ins
-                    .using
-                    .as_ref()
-                    .and_then(|u| u.timestamp.as_ref())
-                    .is_some(),
-                CqlBatchStatement::Update(upd) => upd
-                    .using
-                    .as_ref()
-                    .and_then(|u| u.timestamp.as_ref())
-                    .is_some(),
-                CqlBatchStatement::Delete(del) => del
-                    .using
-                    .as_ref()
-                    .and_then(|u| u.timestamp.as_ref())
-                    .is_some(),
-            };
-            if !inner_has_timestamp {
-                mutation.timestamp_micros = batch_ts;
-            }
-        }
-
-        mutations.push(mutation);
-    }
-
-    Ok(mutations)
 }
 
 #[cfg(all(test, feature = "write-support"))]

@@ -166,8 +166,8 @@ impl DataWriter {
     ///   `timestamp <= markedForDeleteAt`).
     /// - Cells: last-write-wins per column by timestamp; a tombstone wins a
     ///   timestamp tie (Cassandra cell reconciliation).
-    /// - Liveness: an explicit compaction `row_marker` (#4581), else the newest surviving
-    ///   mutation that writes cells or a pure primary-key insert. Row tombstones carry none.
+    /// - Liveness: the newest stated marker (#4581, #4740), or, for mutations stating none, the
+    ///   newest that writes cells or a pure primary-key insert. Row tombstones carry none.
     ///
     /// Returns `None` when the group produces no row at all (e.g. a mutation
     /// that exists only to carry a partition or range tombstone, or a row
@@ -229,6 +229,8 @@ impl DataWriter {
         // directly below and is never shadowed by complex-deletion markers.
 
         for m in group {
+            // #4740: only a mutation that states no marker has its liveness derived from content.
+            let derives = !m.marker_mode.is_explicit();
             // TTL 0 is NO_TTL (Cassandra `Attributes.getTimeToLive`), never an expiring cell (#4530).
             let m_ttl = m.ttl_seconds.filter(|t| *t != 0);
             // Shadowed by the row deletion/floor: cells, liveness and row writes at `ts <= deletion_ts` die.
@@ -483,10 +485,12 @@ impl DataWriter {
                 // regular-column write. Done BEFORE the cells LWW dedup so that a
                 // same-column `Delete` cell tombstone winning an equal-ts tie does not
                 // erase the row marker (issue #822). Keep the newest write's ts/ttl.
-                if matches!(
-                    op,
-                    CellOperation::Write { .. } | CellOperation::WriteWithTtl { .. }
-                ) {
+                if derives
+                    && matches!(
+                        op,
+                        CellOperation::Write { .. } | CellOperation::WriteWithTtl { .. }
+                    )
+                {
                     match whole_col_liveness.entry(column) {
                         std::collections::hash_map::Entry::Vacant(entry) => {
                             entry.insert((cell_ts, m_ttl));
@@ -539,7 +543,7 @@ impl DataWriter {
             } else {
                 None
             });
-            if let Some(pk_ts) = pk_liveness_ts {
+            if let Some(pk_ts) = pk_liveness_ts.filter(|_| derives) {
                 if liveness.is_none_or(|(ts, _)| pk_ts >= ts) {
                     liveness = Some((pk_ts, m_ttl));
                 }
@@ -683,69 +687,14 @@ impl DataWriter {
             }
         }
 
-        // Issue #921 (roborev High): FOLD the surviving WHOLE-COLUMN write liveness
-        // candidates — i.e. AFTER the #927 mixed-stream reconcile, which removed
-        // candidates for any column whose complex stream won (the whole-column write
-        // was entirely superseded by a newer complex marker/element stream). The
-        // remaining candidates are regular-column `Write`/`WriteWithTtl` ops that set
-        // the ROW MARKER: each contributes even when its CELL lost a same-column
-        // equal-ts `Delete` tie (issue #822) — the row marker is independent of
-        // cell-level reconciliation. This is the symmetric counterpart to the
-        // per-element liveness derivation below: a whole-column write dropped by a
-        // winning complex stream (e.g. `Write(tags)@500` + `ComplexDeletion(tags,
-        // mfda=900)`) is no longer in `whole_col_liveness`, so it cannot leak a
-        // phantom live row. Cell-less liveness sources (pure-PK insert,
-        // clustering-only write) were already folded inline above.
-        for &(ts, ttl) in whole_col_liveness.values() {
-            if liveness.is_none_or(|(cur, _)| ts >= cur) {
-                liveness = Some((ts, ttl));
-            }
-        }
-
-        // Issue #921 (roborev High): DERIVE complex-element liveness from the FINAL
-        // surviving `complex_element_ops` — i.e. AFTER the #927 mixed-stream
-        // reconcile AND the #887 strict-supersede / shadow-before-purge retain. Each
-        // surviving LIVE element (a `WriteComplexElement` carrying a value, not an
-        // element tombstone and not a `ComplexDeletion` marker) folds its OWN
-        // `(elem_ts, ttl)` into row liveness. Because we read only the survivors, an
-        // element dropped by a winning whole-column op (LIVE write OR Delete) or
-        // shadowed by a same-column complex deletion contributes nothing — it is no
-        // longer in `complex_element_ops`. A row whose only live complex elements
-        // were all dropped/shadowed therefore carries NO complex-element liveness.
-        // Simple-cell `Write`/`WriteWithTtl` and pure-PK liveness already folded into
-        // `liveness` above are independent and untouched here.
-        //
-        // The element's OWN `timestamp_micros` and `ttl_seconds` are read straight
-        // from its `WriteComplexElement` payload (the same values the writer stamps
-        // on the surviving element cell), so row liveness reflects exactly that live
-        // element.
-        for mop in &complex_element_ops {
-            if let CellOperation::WriteComplexElement {
-                value,
-                timestamp_micros: elem_ts,
-                ttl_seconds,
-                is_deleted,
-                ..
-            } = mop.op
-            {
-                // A live element has a value and is not a tombstone. Element-level
-                // tombstones (`value == None` / `is_deleted`) and empty-value
-                // members carry no liveness.
-                if *is_deleted || value.is_none() {
-                    continue;
-                }
-                if liveness.is_none_or(|(ts, _)| *elem_ts >= ts) {
-                    liveness = Some((*elem_ts, ttl_seconds.filter(|t| *t != 0)));
-                }
-            }
-        }
-
-        // Compaction (`MarkerMode::Explicit`, #4581): the reconciled marker is authoritative, even
-        // when absent (UPDATE-created, purged or shadowed), and is never cell-derived.
-        let marker = Self::authoritative_marker(group, deletion_ts);
-        if let Some(mk) = marker {
-            liveness = mk.map(|mk| (mk.timestamp_micros, mk.ttl_seconds));
-        }
+        // Folded AFTER the #927 mixed-stream reconcile and the #887 retain (issue #921).
+        let (liveness, liveness_ldt) = Self::resolve_row_liveness(
+            group,
+            deletion_ts,
+            liveness,
+            &whole_col_liveness,
+            &complex_element_ops,
+        );
         if ops.is_empty()
             && complex_element_ops.is_empty()
             && row_deletion.is_none()
@@ -758,7 +707,7 @@ impl DataWriter {
             clustering_key: group[0].clustering_key.as_ref(),
             liveness_ts: liveness.map(|(ts, _)| ts),
             ttl_seconds: liveness.and_then(|(_, ttl)| ttl),
-            liveness_ldt: marker.flatten().and_then(|mk| mk.local_expiration_time),
+            liveness_ldt,
             row_deletion,
             ops,
             complex_element_ops,

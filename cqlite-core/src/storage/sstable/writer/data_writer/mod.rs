@@ -274,6 +274,7 @@ mod marker_merge;
 mod marshal_comparator;
 mod partition;
 mod row_groups;
+mod row_liveness;
 mod rows;
 mod schema_helpers;
 /// Incremental static-column last-write-wins tracker (issue #1668, stage
