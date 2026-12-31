@@ -38,6 +38,7 @@ use crate::storage::write_engine::mutation::{
 };
 use crc32fast::Hasher;
 pub(super) mod record;
+use crate::storage::write_engine::mutation::replay::Frame;
 use record::decode_mutation;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -1290,7 +1291,7 @@ impl WriteAheadLog {
         self.append_scratch.clear();
         bincode::serialize_into(&mut self.append_scratch, mutation)
             .map_err(|e| Error::Storage(format!("Failed to serialize mutation: {}", e)))?;
-        record::append_marker(&mut self.append_scratch, mutation.marker_mode)?;
+        record::append_trailer(&mut self.append_scratch, mutation)?;
 
         // Fail-closed size ceiling (issue #1391, roborev r3). `replay()` /
         // `scan_valid_prefix` classify any entry whose declared length exceeds
@@ -1412,9 +1413,7 @@ impl WriteAheadLog {
     /// Returns an error if the WAL file cannot be opened or read (an I/O fault
     /// distinct from in-band corruption, which is reported, not errored).
     pub fn replay(&self) -> Result<RecoveryReport> {
-        // Thin wrapper over `replay_each` (issue #1661): collect the streamed
-        // mutations into the report's Vec so existing callers/tests are
-        // unchanged. `replay_each` itself never materialises the whole log.
+        // Collect `replay_each`'s streamed mutations for callers that want a Vec (#1661).
         let mut out = Vec::new();
         let mut report = self.replay_each(|m| {
             out.push(m);
@@ -1424,8 +1423,7 @@ impl WriteAheadLog {
         Ok(report)
     }
 
-    /// Streaming form of [`replay`](Self::replay): invoke `f` once per recovered
-    /// mutation instead of accumulating a whole-log `Vec<Mutation>` (issue #1661).
+    /// [`replay`](Self::replay), one mutation at a time (issue #1661).
     ///
     /// Control flow — decode/skip/stop/error semantics and the on-disk framing —
     /// is byte-for-byte identical to [`replay`](Self::replay); this is a pure
@@ -1458,6 +1456,14 @@ impl WriteAheadLog {
     where
         F: FnMut(Mutation) -> Result<()>,
     {
+        self.replay_framed(|_, mutation| f(mutation))
+    }
+
+    /// [`replay_each`](Self::replay_each), also saying where each record sits.
+    pub(crate) fn replay_framed<F>(&self, mut f: F) -> Result<RecoveryReport>
+    where
+        F: FnMut(Frame, Mutation) -> Result<()>,
+    {
         let mut file = File::open(&self.path)
             .map_err(|e| Error::Storage(format!("Failed to open WAL for replay: {}", e)))?;
         let total_len = file
@@ -1466,7 +1472,7 @@ impl WriteAheadLog {
             .len();
 
         let mut report = RecoveryReport::default();
-        let mut offset = 0u64;
+        let (mut offset, mut number) = (0u64, 0u64);
         // Reuse ONE payload buffer across entries (issue #1661): `resize` retains
         // the allocation's capacity, so the peak read buffer is bounded by the
         // largest single entry rather than a fresh `vec![0u8; len]` per entry.
@@ -1575,12 +1581,21 @@ impl WriteAheadLog {
             // (tolerating legacy pre-#764 records). A decode failure here is a
             // format skew our compat layers do not cover; because the boundary
             // is trustworthy we skip just this entry and continue.
+            number += 1;
+            let length = 8 + entry_length as u64;
             match decode_mutation(&mutation_bytes) {
                 Ok(mutation) => {
                     // Stream the mutation to the caller instead of accumulating a
                     // whole-log Vec (issue #1661). An `f` error propagates
                     // unchanged.
-                    f(mutation)?;
+                    f(
+                        Frame {
+                            number,
+                            offset,
+                            length,
+                        },
+                        mutation,
+                    )?;
                 }
                 Err(e) => {
                     tracing::error!(

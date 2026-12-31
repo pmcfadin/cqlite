@@ -7,8 +7,9 @@
 use std::cmp::Ordering;
 
 use super::{CellOperation, ClusteringBound, ClusteringKey, MarkerMode, Mutation, RangeTombstone};
-use crate::schema::{ClusteringOrder, TableSchema};
+use crate::schema::TableSchema;
 use crate::storage::write_engine::merge::KWayMerger;
+use crate::types::Value;
 use crate::{Error, Result};
 
 /// True when the tombstone's slice contains `ck`. A bound shorter than `ck` is compared over its
@@ -66,8 +67,24 @@ pub(crate) fn incomplete_row(schema: &TableSchema, found: usize) -> Error {
     ))
 }
 
+/// Each component of `key` names the clustering column at its position.
+fn check_names(key: &ClusteringKey, schema: &TableSchema) -> Result<()> {
+    let columns = schema.ordered_clustering_keys();
+    for (position, ((name, _), column)) in key.columns.iter().zip(&columns).enumerate() {
+        if !name.eq_ignore_ascii_case(&column.name) {
+            return Err(Error::InvalidInput(format!(
+                "Incomplete clustering for table '{}': clustering column {} is '{}', not '{name}'",
+                schema.table,
+                position + 1,
+                column.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// True when `key` names the first `key.columns.len()` clustering columns, in order.
-fn is_prefix(key: &ClusteringKey, schema: &TableSchema, from: usize) -> bool {
+pub(super) fn is_prefix(key: &ClusteringKey, schema: &TableSchema, from: usize) -> bool {
     let columns = schema.ordered_clustering_keys();
     key.columns.len() + from <= columns.len()
         && key
@@ -77,44 +94,76 @@ fn is_prefix(key: &ClusteringKey, schema: &TableSchema, from: usize) -> bool {
             .all(|((name, _), column)| name.eq_ignore_ascii_case(&column.name))
 }
 
-impl crate::storage::write_engine::memtable::Memtable {
-    /// Insert a mutation recovered from the WAL, repaired if it predates #4754.
-    pub(crate) fn insert_replayed(
-        &mut self,
-        mut mutation: Mutation,
-        schema: &TableSchema,
-    ) -> Result<()> {
-        mutation.repair_prefix_delete(schema);
-        mutation.check_clustering(schema).map_err(|e| {
-            Error::Storage(format!(
-                "Cannot replay the WAL: a record at timestamp {} is invalid ({e}). The WAL is \
-                 unchanged",
-                mutation.timestamp_micros
-            ))
-        })?;
-        self.insert_with_key(mutation.decorated_key(schema)?, mutation)
-    }
-}
-
 impl Mutation {
+    /// What a new write may hold: [`Self::check_clustering`], no null clustering value or bound,
+    /// no empty range, and no deletion of a static row, which has none in Cassandra.
+    pub(crate) fn check_new_write(&self, schema: &TableSchema) -> Result<()> {
+        let invalid = |reason: &str| {
+            Err(Error::InvalidInput(format!(
+                "{reason} for table '{}'",
+                schema.table
+            )))
+        };
+        if self.has_null_clustering() {
+            return invalid("Invalid null clustering value or bound");
+        }
+        self.check_clustering(schema)?;
+        if self
+            .range_tombstones
+            .iter()
+            .any(|rt| <KWayMerger>::range_is_empty(rt, schema))
+        {
+            return invalid("Empty or inverted range tombstone");
+        }
+        let static_row_delete = self.row_tombstone.is_some()
+            || self
+                .operations
+                .iter()
+                .any(|op| matches!(op, CellOperation::DeleteRow));
+        if self.clustering_key.is_none() && !schema.clustering_keys.is_empty() && static_row_delete
+        {
+            return invalid("A row deletion needs every clustering column");
+        }
+        Ok(())
+    }
+
+    pub(super) fn has_null_clustering(&self) -> bool {
+        let bounds = self
+            .range_tombstones
+            .iter()
+            .flat_map(|rt| [&rt.start, &rt.end]);
+        let bound_keys = bounds.filter_map(|bound| match bound {
+            ClusteringBound::Inclusive(key) | ClusteringBound::Exclusive(key) => Some(key),
+            ClusteringBound::Bottom | ClusteringBound::Top => None,
+        });
+        self.clustering_key
+            .iter()
+            .chain(bound_keys)
+            .any(|key| key.columns.iter().any(|(_, v)| matches!(v, Value::Null)))
+    }
+
     /// Refuse a row, or a range bound, whose clustering cannot be serialized for this table.
     pub(crate) fn check_clustering(&self, schema: &TableSchema) -> Result<()> {
         let total = schema.clustering_keys.len();
         for rt in &self.range_tombstones {
             for bound in [&rt.start, &rt.end] {
                 if let ClusteringBound::Inclusive(key) | ClusteringBound::Exclusive(key) = bound {
-                    if key.columns.is_empty() || !is_prefix(key, schema, 0) {
+                    if key.columns.is_empty() || key.columns.len() > total {
                         return Err(Error::InvalidInput(format!(
                             "Invalid range tombstone bound for table '{}': not a clustering prefix",
                             schema.table
                         )));
                     }
+                    check_names(key, schema)?;
                 }
             }
         }
         match &self.clustering_key {
-            Some(key) if key.columns.len() == total && is_prefix(key, schema, 0) => Ok(()),
-            Some(key) => Err(incomplete_row(schema, key.columns.len())),
+            Some(key) if key.columns.len() == total => check_names(key, schema),
+            // Name the column first, if the key is not even a prefix.
+            Some(key) => {
+                check_names(key, schema).and(Err(incomplete_row(schema, key.columns.len())))
+            }
             None if total == 0 => Ok(()),
             // A static-row carrier: the writer emits no clustering row for it, and never a
             // static row deletion (#4246).
@@ -143,65 +192,5 @@ impl Mutation {
                     .ok_or_else(|| incomplete_row(schema, 0))
             }
         }
-    }
-
-    /// Rewrite a `DELETE` by clustering prefix as a WAL written before #4754 holds it, into the
-    /// range tombstone it meant. Anything else is left alone, for [`Self::check_clustering`].
-    ///
-    /// Those records carry the equality prefix as `clustering_key`, with either `DeleteRow`, or
-    /// (for `a = 1 AND b > 2`) bounds over the following column alone, in value order.
-    pub(crate) fn repair_prefix_delete(&mut self, schema: &TableSchema) {
-        let Some(prefix) = &self.clustering_key else {
-            return;
-        };
-        let used = prefix.columns.len();
-        if used == 0 || used >= schema.clustering_keys.len() || !is_prefix(prefix, schema, 0) {
-            return;
-        }
-        let at_prefix = || ClusteringBound::Inclusive(prefix.clone());
-        let repaired = if matches!(self.operations.as_slice(), [CellOperation::DeleteRow])
-            && self.range_tombstones.is_empty()
-        {
-            vec![RangeTombstone {
-                start: at_prefix(),
-                end: at_prefix(),
-                deletion_time: self.timestamp_micros,
-                local_deletion_time: self
-                    .local_deletion_time
-                    .unwrap_or((self.timestamp_micros / 1_000_000) as i32),
-            }]
-        } else if self.operations.is_empty() && !self.range_tombstones.is_empty() {
-            let column = schema.ordered_clustering_keys()[used];
-            let mut repaired = self.range_tombstones.clone();
-            for rt in &mut repaired {
-                for bound in [&mut rt.start, &mut rt.end] {
-                    match bound {
-                        ClusteringBound::Inclusive(key) | ClusteringBound::Exclusive(key) => {
-                            if key.columns.len() != 1 || !is_prefix(key, schema, used) {
-                                return;
-                            }
-                            let mut columns = prefix.columns.clone();
-                            columns.append(&mut key.columns);
-                            key.columns = columns;
-                        }
-                        ClusteringBound::Bottom | ClusteringBound::Top => {}
-                    }
-                }
-                if column.order == ClusteringOrder::Desc {
-                    std::mem::swap(&mut rt.start, &mut rt.end);
-                }
-                for bound in [&mut rt.start, &mut rt.end] {
-                    if matches!(bound, ClusteringBound::Bottom | ClusteringBound::Top) {
-                        *bound = at_prefix();
-                    }
-                }
-            }
-            repaired
-        } else {
-            return;
-        };
-        self.range_tombstones = repaired;
-        self.operations.clear();
-        self.clustering_key = None;
     }
 }

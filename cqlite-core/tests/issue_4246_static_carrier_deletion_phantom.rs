@@ -94,10 +94,10 @@ use std::path::{Path, PathBuf};
 
 use cqlite_core::parser::enhanced_statistics_parser::parse_statistics_with_fallback;
 use cqlite_core::schema::{ClusteringColumn, ClusteringOrder, Column, KeyColumn, TableSchema};
+use cqlite_core::storage::sstable::writer::SSTableWriter;
 use cqlite_core::storage::write_engine::mutation::{
     CellOperation, ClusteringKey, Mutation, PartitionKey, TableId,
 };
-use cqlite_core::storage::write_engine::{WriteEngine, WriteEngineConfig};
 use cqlite_core::types::Value;
 use tempfile::TempDir;
 
@@ -249,7 +249,7 @@ fn find_exactly_one(dir: &Path, suffix: &str) -> PathBuf {
     found.pop().expect("exactly one match, just asserted")
 }
 
-/// Flush one batch through the real public `WriteEngine` (the buffered
+/// Flush one batch the way the engine does (the buffered
 /// `SSTableWriter::write_partition` path, including the issue #729 two-pass
 /// baseline pre-scan) into a fresh directory, and return it.
 fn flush_batch(temp: &TempDir, name: &str, mutations: Vec<Mutation>) -> PathBuf {
@@ -258,18 +258,16 @@ fn flush_batch(temp: &TempDir, name: &str, mutations: Vec<Mutation>) -> PathBuf 
         .enable_all()
         .build()
         .expect("tokio runtime");
-    let mut engine = WriteEngine::new(WriteEngineConfig::new(
-        data_dir.clone(),
-        temp.path().join(format!("{name}-wal")),
-        schema(),
-    ))
-    .expect("WriteEngine::new");
-    for mutation in mutations {
-        engine.write(mutation).expect("write");
-    }
-    rt.block_on(engine.flush())
-        .expect("flush")
-        .expect("flush produced an SSTable");
+    // The engine refuses a static row's deletion (#4754), so these carriers reach the writer
+    // the way the engine's flush hands them over: baseline pre-scan, then `write_partition`.
+    let schema = schema();
+    let key = mutations[0].decorated_key(&schema).expect("key");
+    let (min_ts, min_ldt, min_ttl) =
+        SSTableWriter::compute_mutations_baseline_stats(&mutations, &schema);
+    let mut writer = SSTableWriter::new(data_dir.clone(), 1, &schema).expect("writer");
+    writer.pre_seed_encoding_baselines(min_ts, min_ldt, min_ttl);
+    writer.write_partition(key, mutations).expect("write");
+    rt.block_on(writer.finish()).expect("finish");
     data_dir
 }
 

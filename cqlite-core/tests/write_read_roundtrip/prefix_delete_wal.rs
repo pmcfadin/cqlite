@@ -182,8 +182,9 @@ fn records_that_cannot_be_replayed_say_which_and_why() {
     ] {
         let dir = wal_dir(&[ROWS, record]);
         let error = refusal(&dir, &ddl(order, "ASC"));
+        // `ROWS` is one record per batched row.
         let position = format!(
-            "record 2 at byte {} ({} bytes)",
+            "record 7 at byte {} ({} bytes)",
             ROWS.len() / 2,
             record.len() / 2
         );

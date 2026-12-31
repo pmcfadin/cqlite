@@ -23,7 +23,41 @@ const MARKER_MAGIC: &[u8; 8] = b"CQLMARK\xF1";
 const MARKER_VERSION: u8 = 1;
 
 /// Append the marker trailer to a serialized `Mutation` whose `mode` is explicit.
-pub(super) fn append_marker(payload: &mut Vec<u8>, mode: MarkerMode) -> Result<()> {
+pub(super) fn append_trailer(payload: &mut Vec<u8>, mutation: &Mutation) -> Result<()> {
+    append_marker(payload, stated_mode(mutation))
+}
+
+/// The mode to record. A range or a delete always states one, so that replay can tell it from a
+/// record written before #4754; stating it changes no meaning (`Derive` gives a marker to a
+/// mutation that writes a cell, or that has a clustering and no operation).
+fn stated_mode(mutation: &Mutation) -> MarkerMode {
+    use crate::storage::write_engine::mutation::CellOperation as Op;
+    let deletes = !mutation.range_tombstones.is_empty()
+        || mutation.partition_tombstone.is_some()
+        || mutation.operations.iter().any(|op| {
+            matches!(
+                op,
+                Op::Delete { .. } | Op::DeleteRow | Op::ComplexDeletion { .. }
+            )
+        });
+    if mutation.marker_mode != MarkerMode::Derive || !deletes {
+        return mutation.marker_mode;
+    }
+    let writes = mutation.operations.iter().any(|op| {
+        matches!(
+            op,
+            Op::Write { .. } | Op::WriteWithTtl { .. } | Op::WriteComplexElement { .. }
+        )
+    });
+    let marker_only = mutation.operations.is_empty() && mutation.clustering_key.is_some();
+    MarkerMode::Explicit((writes || marker_only).then_some(RowMarker {
+        timestamp_micros: mutation.timestamp_micros,
+        ttl_seconds: mutation.ttl_seconds,
+        local_expiration_time: None,
+    }))
+}
+
+fn append_marker(payload: &mut Vec<u8>, mode: MarkerMode) -> Result<()> {
     let MarkerMode::Explicit(marker) = mode else {
         return Ok(());
     };
