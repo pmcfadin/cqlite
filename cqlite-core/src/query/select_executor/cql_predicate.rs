@@ -337,6 +337,31 @@ mod tests {
         }
     }
 
+    /// Each of the six scalar operators reaches its own comparison.
+    #[test]
+    fn compare_dispatches_all_six_operators() {
+        use Op::*;
+        let five = Value::Integer(5);
+        let three = Value::Integer(3);
+        let test = |a: &Value, op: Op, b: &Value| compare(Some(a), &op, b).unwrap() == Some(true);
+
+        assert!(!test(&five, Equal, &three));
+        assert!(test(&five, Equal, &five));
+        assert!(test(&five, NotEqual, &three));
+        assert!(!test(&five, NotEqual, &five));
+        assert!(test(&five, GreaterThan, &three));
+        assert!(!test(&three, GreaterThan, &five));
+        assert!(test(&five, GreaterThanOrEqual, &five));
+        assert!(!test(&three, GreaterThanOrEqual, &five));
+        assert!(test(&three, LessThan, &five));
+        assert!(!test(&five, LessThan, &three));
+        assert!(test(&five, LessThanOrEqual, &five));
+        assert!(!test(&five, LessThanOrEqual, &three));
+
+        // A non-scalar operator is rejected rather than silently mishandled.
+        assert!(compare(Some(&five), &In, &three).is_err());
+    }
+
     #[test]
     fn decimals_compare_as_numbers() {
         let ordered = [

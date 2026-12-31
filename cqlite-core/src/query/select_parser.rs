@@ -1143,8 +1143,14 @@ mod tests {
     fn test_uuid_does_not_break_identifier_or_minus() {
         // `a716` is a plain identifier (column name), and `-` is subtraction;
         // neither should be misread as part of a UUID.
-        let stmt = parse_select("SELECT a716 - 1 FROM ks.tbl").expect("must parse");
-        assert!(matches!(stmt.select_clause, SelectClause::Columns(_)));
+        let mut tokenizer = Tokenizer::new("a716 - 1");
+        let mut next = || tokenizer.next_token().expect("must tokenize");
+        assert_eq!(next(), Token::Identifier("a716".to_string()));
+        assert_eq!(next(), Token::Minus);
+        assert_eq!(next(), Token::Integer(1));
+        // Arithmetic is not implemented. Until issue #4786 the rest of the
+        // statement, `FROM` included, was silently dropped.
+        assert!(parse_select("SELECT a716 - 1 FROM ks.tbl").is_err());
     }
 
     #[test]

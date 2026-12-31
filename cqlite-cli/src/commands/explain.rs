@@ -335,33 +335,34 @@ fn resolve_data_root(
 
 #[cfg(feature = "write-support")]
 pub(super) fn parse_literal_values(raw: &str) -> Result<Vec<cqlite_core::Value>> {
-    use cqlite_core::query::select_ast::{SelectClause, SelectExpression};
+    use cqlite_core::query::select_ast::{ComparisonRightSide, SelectExpression, WhereExpression};
     use cqlite_core::query::select_parser::parse_select;
 
     let raw = raw.trim();
     if raw.is_empty() {
         anyhow::bail!("literal list is empty");
     }
-    let statement = parse_select(&format!("SELECT {raw}"))?;
-    if statement.from_clause.is_some()
-        || statement.where_clause.is_some()
+    // Parsed as key values, not as a select list: a `decimal` key keeps the scale
+    // the text has (`5.50` and `5.5` are different keys, issue #4786).
+    let statement = parse_select(&format!("SELECT * FROM t WHERE k IN ({raw})"))?;
+    if statement.order_by.is_some()
+        || statement.limit.is_some()
         || statement.group_by.is_some()
         || statement.having_clause.is_some()
-        || statement.order_by.is_some()
-        || statement.limit.is_some()
         || statement.per_partition_limit.is_some()
         || statement.offset.is_some()
         || statement.allow_filtering
     {
-        anyhow::bail!("only comma-separated literal projections are accepted");
+        anyhow::bail!("only comma-separated literals are accepted");
     }
-    let expressions = match statement.select_clause {
-        SelectClause::Columns(expressions) => expressions,
-        SelectClause::All | SelectClause::Distinct(_) => {
-            anyhow::bail!("only literal projections are accepted")
-        }
+    let values = match statement.where_clause {
+        Some(WhereExpression::Comparison(comparison)) => match comparison.right {
+            ComparisonRightSide::ValueList(values) if !values.is_empty() => values,
+            _ => anyhow::bail!("only comma-separated literals are accepted"),
+        },
+        _ => anyhow::bail!("only comma-separated literals are accepted"),
     };
-    expressions
+    values
         .into_iter()
         .map(|expression| match expression {
             SelectExpression::Literal(value) => Ok(value),

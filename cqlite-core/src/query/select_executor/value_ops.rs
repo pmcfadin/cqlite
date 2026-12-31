@@ -567,33 +567,6 @@ mod tests {
         );
     }
 
-    /// `eval_scalar_comparison` dispatches each of the 6 scalar operators to the
-    /// right predicate-semantics comparator (issue #2231's `mod.rs` expression
-    /// path calls this directly, so its per-operator wiring deserves its own
-    /// direct test rather than only transitive coverage).
-    #[test]
-    fn eval_scalar_comparison_dispatches_all_six_operators() {
-        use ComparisonOperator::*;
-        let five = Value::Integer(5);
-        let three = Value::Integer(3);
-
-        assert!(!eval_scalar_comparison(&Equal, &five, &three).unwrap());
-        assert!(eval_scalar_comparison(&Equal, &five, &five).unwrap());
-        assert!(eval_scalar_comparison(&NotEqual, &five, &three).unwrap());
-        assert!(!eval_scalar_comparison(&NotEqual, &five, &five).unwrap());
-        assert!(eval_scalar_comparison(&GreaterThan, &five, &three).unwrap());
-        assert!(!eval_scalar_comparison(&GreaterThan, &three, &five).unwrap());
-        assert!(eval_scalar_comparison(&GreaterThanOrEqual, &five, &five).unwrap());
-        assert!(!eval_scalar_comparison(&GreaterThanOrEqual, &three, &five).unwrap());
-        assert!(eval_scalar_comparison(&LessThan, &three, &five).unwrap());
-        assert!(!eval_scalar_comparison(&LessThan, &five, &three).unwrap());
-        assert!(eval_scalar_comparison(&LessThanOrEqual, &five, &five).unwrap());
-        assert!(!eval_scalar_comparison(&LessThanOrEqual, &five, &three).unwrap());
-
-        // A non-scalar operator is rejected rather than silently mishandled.
-        assert!(eval_scalar_comparison(&In, &five, &three).is_err());
-    }
-
     /// The query ordering comparator (used by ORDER BY / MIN / MAX) must match
     /// Cassandra/Java `Double.compare`: NaN last, -0.0 < +0.0 (issues #1870/#2010).
     #[test]
