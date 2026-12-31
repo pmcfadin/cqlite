@@ -47,6 +47,10 @@ tests, FAIL. A malformed JUnit file always FAILs (exit 1). An empty file is zero
 It needs no cargo and no nextest.toml; only the registry (for tiers). A target registered in several tiers
 (disjoint feature sets) is judged by its STRICTEST tier. A NaN, infinite or negative `time` FAILs.
 
+PLAN MODES (task 4.1): `--list-sets` prints the M check's matrix (every set a package runs in small or medium);
+`--plan-set SET` prints its runs. `default` is the whole workspace; another set selects only the targets whose
+sources (or required-features) name a feature the set turns on or off, and fails if that selects nothing.
+
 Exit: 0 PASS, 1 FAIL, 2 usage / environment. python3 + PyYAML are mandatory (no SKIP).
 """
 import argparse
@@ -355,6 +359,132 @@ def verify_nextest(entries, targets, feats, sets, packages, problems):
                     problems.append(f"nextest profile `{tier}` does not list registered target {e['target']} (verified by cargo nextest)")
 
 
+# ---- M-check planning (issue #4259, task 4.1; D5 as amended by Q71) ------------------------------------
+# One CI job per declared feature set. `default` runs the whole workspace; any other set runs, per package,
+# ONLY the targets whose compiled sources its features change (Q63). Both are DERIVED here from the registry,
+# `cargo metadata` and the sources, so .github/workflows/medium.yml keeps no list of binaries.
+PLAN_TIERS = ("medium", "small")  # run order; `large` never runs in the M check
+# cqlite-py is a PyO3 extension-module cdylib: its test binary cannot link libpython under cargo, the same
+# reason agent-gate.sh never runs `cargo test -p cqlite-py`. Its tests run in the python lane (maturin + pytest).
+PLAN_WORKSPACE_ARGS = ["--workspace", "--exclude", "cqlite-py"]
+MOD_RE = re.compile(r'(?:#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*)?^[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;', re.M)
+INCLUDE_RE = re.compile(r'include!\(\s*"([^"]+\.rs)"\s*\)')
+
+
+def plan_set_names(sets):
+    """Feature-set names the M check runs: those any package runs in small or medium."""
+    names = {n for by in sets.values() for n, d in by.items() if set(d["tiers"]) & set(PLAN_TIERS)}
+    return sorted(names, key=lambda n: (n != "default", n))
+
+
+def read_code(path):
+    with open(path, encoding="utf-8") as fh:
+        return "".join(line for line in fh if not line.lstrip().startswith("//"))
+
+
+def target_sources(src_path, kinds, manifest_dir):
+    """-> (files, complete). lib/bin: every .rs under src/. Others: the crate root plus its `mod` tree."""
+    if not set(kinds) & {"test", "example", "bench"}:
+        top = os.path.join(manifest_dir, "src")
+        if not os.path.isdir(top):
+            top = os.path.dirname(src_path)
+        return sorted(os.path.join(d, f) for d, _, fs in os.walk(top) for f in fs if f.endswith(".rs")), True
+    files, todo, complete = [], [(src_path, True)], True
+    while todo:
+        path, is_root = todo.pop()
+        if path in files:
+            continue
+        if not os.path.isfile(path):
+            complete = False
+            continue
+        files.append(path)
+        code, here = read_code(path), os.path.dirname(path)
+        stem = os.path.splitext(os.path.basename(path))[0]
+        base = here if is_root or stem == "mod" else os.path.join(here, stem)
+        for explicit, name in MOD_RE.findall(code):
+            if explicit:
+                todo.append((os.path.normpath(os.path.join(here, explicit)), True))
+                continue
+            flat, nested = os.path.join(base, name + ".rs"), os.path.join(base, name, "mod.rs")
+            todo.append((flat if os.path.isfile(flat) else nested, False))
+        todo += [(os.path.normpath(os.path.join(here, inc)), False) for inc in INCLUDE_RE.findall(code)]
+    return files, complete
+
+
+def names_a_feature(files, features):
+    if not features:
+        return False
+    site = re.compile(r'feature\s*=\s*"(?:%s)"' % "|".join(re.escape(f) for f in sorted(features)))
+    return any(site.search(read_code(p)) for p in files)
+
+
+def plan_set(meta, sets, entries, name, problems, notes):
+    """-> [(tier, [cargo selection args])] for one feature set, in run order."""
+    if name not in plan_set_names(sets):
+        problems.append(f"no package runs a feature set named `{name}` in {' or '.join(PLAN_TIERS)}")
+        return []
+    if name == "default":
+        return [(t, list(PLAN_WORKSPACE_ARGS)) for t in PLAN_TIERS]
+    by_target = {}
+    for e in entries:
+        if not e.get("disposition") and e["tier"] in PLAN_TIERS:
+            by_target.setdefault(e["target"], []).append(e)
+    runs = []
+    for p in sorted(meta["packages"], key=lambda p: p["name"]):
+        d = sets.get(p["name"], {}).get(name)
+        if p["id"] not in meta["workspace_members"] or d is None or not set(d["tiers"]) & set(PLAN_TIERS):
+            continue
+        feats, no_default = d.get("features") or [], bool(d.get("no_default_features"))
+        enabled = closure(p["features"], feats, no_default)
+        changed = (enabled ^ closure(p["features"], [], False)) - {"default"}
+        flags = ["-p", p["name"]] + (["--no-default-features"] if no_default else []) + (["--features", ",".join(feats)] if feats else [])
+        picked = {}
+        for t in p["targets"]:
+            tid = target_id(p["name"], t) if t.get("test", False) else None
+            required = set(t.get("required-features") or [])
+            if tid not in by_target or not required <= enabled:
+                continue
+            tiers = {e["tier"] for e in by_target[tid] if name in e.get("feature_sets", [name]) and e["tier"] in d["tiers"]}
+            if not tiers:
+                continue
+            files, complete = target_sources(t["src_path"], t["kind"], os.path.dirname(p["manifest_path"]))
+            if not complete:
+                notes.append(f"{tid}: module tree not fully resolved; selected rather than assumed unchanged")
+            if complete and not (required & changed) and not names_a_feature(files, changed):
+                continue
+            kind, _, leaf = tid.partition("::")[2].rpartition("/")
+            selector = ["--lib"] if not leaf else [f"--{kind or 'test'}", leaf]
+            for tier in tiers:
+                picked.setdefault(tier, []).extend(selector)
+        runs += [(tier, flags + picked[tier]) for tier in PLAN_TIERS if tier in picked]
+    if not runs:
+        problems.append(f"feature set `{name}` selects no target: an M job for it would test nothing")
+    return runs
+
+
+def emit_plan(meta, sets, entries, a, problems):
+    """`--list-sets` prints the workflow matrix as JSON; `--plan-set` prints `<tier>\t<cargo args>` lines."""
+    notes, runs = [], []
+    if a.list_sets:
+        names = plan_set_names(sets)
+        if "default" not in names:
+            problems.append("the registry declares no `default` feature set")
+        include = [{"set": n, "datasets": any("medium" in by[n]["tiers"] for by in sets.values() if n in by)} for n in names]
+    else:
+        runs = plan_set(meta, sets, entries, a.plan_set, problems, notes)
+    for note in notes:
+        print(f"test-tiers: plan: {note}", file=sys.stderr)
+    if problems:
+        for p in problems:
+            print(f"test-tiers: FAIL: {p}", file=sys.stderr)
+        return 1
+    if a.list_sets:
+        print(json.dumps({"include": include}, separators=(",", ":")))
+    for tier, args in runs:
+        print(f"{tier}\t{' '.join(args)}")
+    return 0
+
+
 BUDGETS_REL = "scripts/ci/test-budgets.yml"
 DURATION_KEYS = ("small_test_max_seconds", "nonlarge_test_max_seconds", "nonlarge_binary_max_seconds")
 
@@ -480,6 +610,8 @@ def main():
     ap.add_argument("--verify-nextest", action="store_true",
                     help="opt-in (BUILDS test binaries): ask `cargo nextest list` whether each tier profile lists the registered targets of --verify-package")
     ap.add_argument("--verify-package", action="append", default=[], help="package to verify with --verify-nextest (repeatable)")
+    ap.add_argument("--list-sets", action="store_true", help="print the M check's feature-set matrix as JSON")
+    ap.add_argument("--plan-set", metavar="SET", help="print the `<tier>TAB<cargo args>` runs of one feature set")
     ap.add_argument("--durations", nargs="+", metavar="JUNIT_XML", help="duration mode (task 1.3): check nextest JUnit file(s); advisory unless --strict")
     ap.add_argument("--strict", action="store_true", help="with --durations: breaches (and a zero-test input) FAIL")
     ap.add_argument("--budgets", default=os.path.join(root, BUDGETS_REL), help="thresholds file for --durations")
@@ -519,6 +651,8 @@ def main():
     targets, feats = enumerate_targets(meta, problems)
     sets, raw = load_registry(a.registry, problems)
     entries = validate_entries(raw, problems)
+    if a.list_sets or a.plan_set:
+        return emit_plan(meta, sets, entries, a, problems)
     check_expiry(entries, today, problems)
     cne_targets, covered = check(targets, feats, sets, entries, problems)
 
