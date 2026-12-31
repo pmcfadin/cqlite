@@ -276,7 +276,15 @@ fn convert_marshal_type_to_cql(marshal_type: &str) -> String {
     // so a tuple with a UDT element converts element by element (the UDT element
     // keeps its definition verbatim via the recursion). A malformed tuple never
     // reaches here: `validate_marshal_tuples` (gate 2) refuses it first.
-    for prefix in ["org.apache.cassandra.db.marshal.TupleType(", "TupleType("] {
+    // A composite partition key keeps every component, as `composite<a, b>` (issue #4753).
+    for (prefix, kind) in [
+        ("org.apache.cassandra.db.marshal.TupleType(", "tuple"),
+        ("TupleType(", "tuple"),
+        (
+            "org.apache.cassandra.db.marshal.CompositeType(",
+            "composite",
+        ),
+    ] {
         if let Some(params_with_close) = cleaned.strip_prefix(prefix) {
             if let Some(inner) = extract_inner_type(params_with_close) {
                 let elements: Vec<String> = split_tuple_arguments(inner)
@@ -284,7 +292,7 @@ fn convert_marshal_type_to_cql(marshal_type: &str) -> String {
                     .into_iter()
                     .map(convert_marshal_type_to_cql)
                     .collect();
-                return format!("tuple<{}>", elements.join(", "));
+                return format!("{kind}<{}>", elements.join(", "));
             }
         }
     }

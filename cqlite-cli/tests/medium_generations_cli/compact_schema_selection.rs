@@ -354,3 +354,37 @@ fn committed_deltas_schema_writes_partial_updates_under_its_own_name() {
         &["test_deltas.cell_tombstones", "test_deltas.partial_updates"],
     );
 }
+
+/// Cassandra-written inputs with a composite partition key and with a DESC clustering column,
+/// each out of a multi-table schema file where it is not the first table.
+#[test]
+fn committed_multi_table_schemas_accept_cassandra_written_inputs() {
+    for (keyspace, table, schema) in [
+        ("test_basic", "multi_partition_table", "basic-types.cql"),
+        ("test_timeseries", "app_metrics", "time-series.cql"),
+    ] {
+        let root = crate::datasets_root::sstables_root_for_table(keyspace, table)
+            .unwrap_or_else(|| panic!("{keyspace}.{table} fixture (fetch-datasets.sh)"));
+        let input = std::fs::read_dir(root.join(keyspace))
+            .expect("keyspace dir")
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(&format!("{table}-")))
+                    && p.join("nb-1-big-Data.db").is_file()
+            })
+            .expect("generation with Data.db");
+        let content = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../test-data/schemas")
+                .join(schema),
+        )
+        .expect("schema file");
+        let tmp = TempDir::new().expect("tmp");
+        let out = tmp.path().join("out");
+        let o = compact(&input, &out, schema, &content);
+        assert!(o.status.success(), "{table}: {}", text(&o));
+        assert!(!data_db(&out, keyspace, table).is_empty());
+    }
+}

@@ -221,6 +221,35 @@ fn type_agrees(held: &str, declared: &str) -> bool {
     held == declared || (held == CqlType::Blob && !names.is_empty())
 }
 
+/// The header's partition key column types: a composite key is recorded as one
+/// `composite<a, b>` entry.
+fn partition_types(held: &[ColumnInfo]) -> Vec<&str> {
+    let [only] = held else {
+        return held.iter().map(|c| c.column_type.as_str()).collect();
+    };
+    let Some(inner) = only
+        .column_type
+        .strip_prefix("composite<")
+        .and_then(|s| s.strip_suffix('>'))
+    else {
+        return vec![&only.column_type];
+    };
+    let (mut depth, mut start, mut parts) = (0i32, 0, Vec::new());
+    for (i, c) in inner.char_indices() {
+        match c {
+            '<' | '(' => depth += 1,
+            '>' | ')' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(inner[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(inner[start..].trim());
+    parts
+}
+
 /// Why `table` is not the table an input with this header belongs to.
 fn mismatches(table: &TableSchema, held: &SSTableStatistics) -> Vec<String> {
     let mut out = Vec::new();
@@ -229,7 +258,7 @@ fn mismatches(table: &TableSchema, held: &SSTableStatistics) -> Vec<String> {
     let mut clustering: Vec<_> = table.clustering_keys.iter().collect();
     clustering.sort_by_key(|k| k.position);
 
-    let mut keys = |kind: &str, held: &[ColumnInfo], declared: Vec<(&str, &str, bool)>| {
+    let mut keys = |kind: &str, held: Vec<(&str, bool)>, declared: Vec<(&str, &str, bool)>| {
         if held.len() != declared.len() {
             out.push(format!(
                 "{kind} key has {} column(s) in the input, {} in the schema",
@@ -238,21 +267,23 @@ fn mismatches(table: &TableSchema, held: &SSTableStatistics) -> Vec<String> {
             ));
             return;
         }
-        for (h, (name, data_type, descending)) in held.iter().zip(declared) {
-            if !type_agrees(&h.column_type, data_type) || h.clustering_reversed != descending {
-                let order = |d: bool| if d { " DESC" } else { "" };
+        let order = |d: bool| if d { " DESC" } else { "" };
+        for ((held, held_desc), (name, data_type, descending)) in held.into_iter().zip(declared) {
+            if !type_agrees(held, data_type) || held_desc != descending {
                 out.push(format!(
-                    "{kind} key '{name}' is {data_type}{} in the schema, {}{} in the input",
+                    "{kind} key '{name}' is {data_type}{} in the schema, {held}{} in the input",
                     order(descending),
-                    h.column_type,
-                    order(h.clustering_reversed)
+                    order(held_desc)
                 ));
             }
         }
     };
     keys(
         "partition",
-        &held.serialization_header_partition_keys,
+        partition_types(&held.serialization_header_partition_keys)
+            .into_iter()
+            .map(|t| (t, false))
+            .collect(),
         partition
             .iter()
             .map(|k| (k.name.as_str(), k.data_type.as_str(), false))
@@ -260,7 +291,10 @@ fn mismatches(table: &TableSchema, held: &SSTableStatistics) -> Vec<String> {
     );
     keys(
         "clustering",
-        &held.serialization_header_clustering_keys,
+        held.serialization_header_clustering_keys
+            .iter()
+            .map(|c| (c.column_type.as_str(), c.clustering_reversed))
+            .collect(),
         clustering
             .iter()
             .map(|k| {

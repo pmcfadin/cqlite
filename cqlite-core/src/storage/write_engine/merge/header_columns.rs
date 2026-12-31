@@ -49,3 +49,118 @@ pub(crate) fn require_header_columns(schema: &TableSchema, inputs: &InputStats) 
         lost.into_iter().collect::<Vec<_>>().join(", ")
     )))
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::error::Error;
+    use crate::schema::{Column, KeyColumn, TableSchema};
+    use crate::storage::write_engine::{
+        CellOperation, Mutation, PartitionKey, TableId, WriteEngine, WriteEngineConfig,
+    };
+    use crate::types::Value;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    /// `ks.t (id int PRIMARY KEY, <columns> text)`.
+    fn schema(columns: &[&str]) -> TableSchema {
+        let mut s = TableSchema::new_for_testing("ks", "t");
+        s.partition_keys = vec![KeyColumn {
+            name: "id".to_string(),
+            data_type: "int".to_string(),
+            position: 0,
+        }];
+        s.clustering_keys = Vec::new();
+        let column = |name: &str, data_type: &str| Column {
+            name: name.to_string(),
+            data_type: data_type.to_string(),
+            nullable: true,
+            default: None,
+            is_static: false,
+        };
+        s.columns = std::iter::once(column("id", "int"))
+            .chain(columns.iter().map(|name| column(name, "text")))
+            .collect();
+        s
+    }
+
+    fn config(root: &Path, columns: &[&str]) -> WriteEngineConfig {
+        WriteEngineConfig::new(root.join("data"), root.join("wal"), schema(columns))
+    }
+
+    /// Four flushed generations of `ks.t (id, a, b)`: enough for one maintenance bucket.
+    async fn flushed(root: &Path) -> Vec<PathBuf> {
+        let mut engine = WriteEngine::new(config(root, &["a", "b"])).expect("engine");
+        for id in 0..4 {
+            let cells = ["a", "b"]
+                .map(|column| CellOperation::Write {
+                    column: column.to_string(),
+                    value: Value::text(format!("{column}{id}")),
+                })
+                .to_vec();
+            let key = PartitionKey::single("id", Value::Integer(id));
+            let ts = i64::from(id) + 1;
+            engine
+                .write(Mutation::new(
+                    TableId::new("ks", "t"),
+                    key,
+                    None,
+                    cells,
+                    ts,
+                    None,
+                ))
+                .expect("write");
+            engine.flush().await.expect("flush").expect("info");
+        }
+        engine.close().await.expect("close");
+        data_files(root)
+    }
+
+    fn data_files(root: &Path) -> Vec<PathBuf> {
+        let dir = root.join("data").join("ks").join("t");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+            .expect("table dir")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().ends_with("-Data.db"))
+            .collect();
+        files.sort();
+        files
+    }
+
+    async fn compact(inputs: Vec<PathBuf>, out: &Path, columns: &[&str]) -> Result<(), Error> {
+        super::super::compact_sstables(inputs, out, &schema(columns), 9, None, None, false)
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test]
+    async fn compact_sstables_refuses_to_drop_a_column_and_accepts_an_added_one() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let inputs = flushed(tmp.path()).await;
+        let out = tmp.path().join("out");
+
+        let err = compact(inputs.clone(), &out, &["a"])
+            .await
+            .expect_err("'b' would be dropped");
+        assert!(matches!(err, Error::Schema(_)), "{err}");
+        assert!(err.to_string().contains("'b' (regular)"), "{err}");
+        assert!(!out.exists(), "nothing may be written");
+
+        compact(inputs, &out, &["a", "b", "added"])
+            .await
+            .expect("a column added after the inputs were written is evolution");
+    }
+
+    #[tokio::test]
+    async fn maintenance_refuses_to_drop_a_column() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let inputs = flushed(tmp.path()).await;
+        let mut engine = WriteEngine::new(config(tmp.path(), &["a"])).expect("engine");
+
+        let err = engine
+            .maintenance_step(Duration::from_secs(30))
+            .expect_err("'b' would be dropped");
+        assert!(err.to_string().contains("'b' (regular)"), "{err}");
+        assert_eq!(data_files(tmp.path()), inputs, "inputs stay, no output");
+    }
+}
