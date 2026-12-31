@@ -12,6 +12,9 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use tempfile::TempDir;
 
+#[path = "cli_dml/prefix_delete.rs"]
+mod prefix_delete;
+
 /// Get the project root directory
 fn project_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
