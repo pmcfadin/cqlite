@@ -30,7 +30,10 @@ fixture() {
 }
 
 # expect_fail <root> <needle>
+cases=0
+CASE_FLOOR=9
 expect_fail() {
+  cases=$((cases + 1))
   run "$1"
   [ "$rc" -eq 1 ] || fail "$2: expected rc 1, got $rc: $out"
   case "$out" in *"$2"*) ;; *) fail "missing '$2' in: $out" ;; esac
@@ -57,4 +60,11 @@ expect_fail "$r" "smoke has status 'fine'"
 r=$(fixture no-markers); sed -i.bak '/<!-- BEGIN ci-jobs -->/d' "$r/$DOC"
 expect_fail "$r" 'missing the `ci-jobs` markers'
 
-echo "PASS: cutover-record guard self-test"
+r=$(fixture no-markers-gate); sed -i.bak '/<!-- BEGIN gate-components -->/d' "$r/$DOC"
+expect_fail "$r" 'missing the `gate-components` markers'
+
+r=$(fixture padded-name); sed -i.bak 's/^smoke$/smoke /' "$r/scripts/agent-gate.components"
+expect_fail "$r" "has surrounding whitespace"
+
+[ "$cases" -ge "$CASE_FLOOR" ] || fail "only $cases negative cases ran, floor is $CASE_FLOOR"
+echo "PASS: cutover-record guard self-test ($cases negative cases)"

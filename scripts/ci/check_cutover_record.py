@@ -2,8 +2,8 @@
 """The testing-pipeline cutover record has a row for everything it must map (issue #4259, task 5.1).
 
 Fails when docs/development/testing-pipeline-cutover.md lacks a row for a full-gate component
-(scripts/agent-gate.components, which the gate asserts equals `--list`) or for a job of pr-gate.yml or of a tier
-workflow in .github/ci-gating-tiers.yml, has a row for one that no longer exists, has a duplicate row, or has a row
+(scripts/agent-gate.components, which the gate asserts equals `--list`) or for a job of the aggregator or of a tier
+workflow named in .github/ci-gating-tiers.yml, has a row for one that no longer exists, has a duplicate row, or has a row
 whose status is not `covered`, `planned N.M` or `GAP`. It checks that rows exist, not that their content is true.
 Retire it with the cutover PR (task 5.3).
 
@@ -40,14 +40,19 @@ def rows(text, name, problems):
     return out
 
 
-def expected_components(root):
+def expected_components(root, problems):
+    """Names from the manifest, under its closed grammar: nothing is trimmed, a padded line is a refusal."""
     with open(os.path.join(root, "scripts/agent-gate.components"), encoding="utf-8") as f:
-        return [line.strip() for line in f if line.strip() and not line.startswith("#")]
+        lines = f.read().split("\n")
+    names = [line for line in lines if line and not line.startswith("#")]
+    problems += [f"gate-components: manifest line {n!r} has surrounding whitespace" for n in names if n != n.strip()]
+    return names
 
 
 def expected_jobs(root):
     with open(os.path.join(root, ".github/ci-gating-tiers.yml"), encoding="utf-8") as f:
-        workflows = ["pr-gate.yml"] + [t["workflow"] for t in yaml.safe_load(f)["tiers"]]
+        registry = yaml.safe_load(f)
+    workflows = [registry["aggregator"]["workflow"]] + [t["workflow"] for t in registry["tiers"]]
     jobs = []
     for wf in workflows:
         with open(os.path.join(root, ".github/workflows", wf), encoding="utf-8") as f:
@@ -61,7 +66,7 @@ def main():
     try:
         with open(os.path.join(root, DOC), encoding="utf-8") as f:
             text = f.read()
-        wanted = {"gate-components": expected_components(root), "ci-jobs": expected_jobs(root)}
+        wanted = {"gate-components": expected_components(root, problems), "ci-jobs": expected_jobs(root)}
     except (OSError, KeyError, TypeError, yaml.YAMLError) as e:
         print(f"cutover-record: cannot read an input: {e}", file=sys.stderr)
         return 1

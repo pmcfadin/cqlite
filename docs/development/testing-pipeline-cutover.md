@@ -11,7 +11,7 @@ and retire the check in the 5.3 PR.
 
 ## 0. How to read this
 
-- **Component count: 43** (the design says 41). Derived from `bash scripts/agent-gate.sh --list`, which equals the
+- **Component count: 43 at the baseline** (the design says 41). Derived from `bash scripts/agent-gate.sh --list`, which equals the
   non-comment lines of `scripts/agent-gate.components`. The 2026 census counted 41; `complexity` and `test-tiers` are newer.
 - **Required CI** is one context, `required`. It runs `pr-gate-core` and polls five tiers: `flight`, `core-tests`,
   `component-tests`, `bindings-tests`, `gate-lanes` (`.github/ci-gating-tiers.yml`).
@@ -34,7 +34,7 @@ and retire the check in the 5.3 PR.
 - The `static` lane is design D5 item 5. `tasks.md` has no task line for it and no lane in progress is building it, so its
   rows are GAP.
 
-## 1. Full-gate components (43)
+## 1. Full-gate components
 
 <!-- BEGIN gate-components -->
 | Component | What it proves | Features / environment | s | Required CI today | Target lane | Status |
