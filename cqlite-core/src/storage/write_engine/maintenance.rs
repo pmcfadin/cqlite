@@ -2377,6 +2377,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)] // failure injection is a unix mode bit
     #[test]
     fn test_maintenance_step_inputs_intact_on_unwriteable_tmp_dir() {
         // Failure injection: make the data_dir read-only so creating the tmp
@@ -2386,27 +2387,24 @@ mod tests {
         // running as root (where permissions are not enforced).
 
         // Skip if running as root (CI containers sometimes run as root)
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            // Try /proc/self first (Linux), fall back to checking euid via libc
-            let is_root = std::fs::metadata("/proc/self")
-                .map(|m| m.uid() == 0)
-                .unwrap_or_else(|_| {
-                    // On macOS, /proc/self doesn't exist; use a writable sentinel
-                    false
-                });
-            // Also check by trying to write to /etc/cqlite-test-root-check
-            let is_root_macos = std::fs::write("/etc/cqlite-test-root-check", b"")
-                .map(|_| {
-                    let _ = std::fs::remove_file("/etc/cqlite-test-root-check");
-                    true
-                })
-                .unwrap_or(false);
-            if is_root || is_root_macos {
-                // Running as root — permission denial won't work; skip.
-                return;
-            }
+        use std::os::unix::fs::MetadataExt;
+        // Try /proc/self first (Linux), fall back to checking euid via libc
+        let is_root = std::fs::metadata("/proc/self")
+            .map(|m| m.uid() == 0)
+            .unwrap_or_else(|_| {
+                // On macOS, /proc/self doesn't exist; use a writable sentinel
+                false
+            });
+        // Also check by trying to write to /etc/cqlite-test-root-check
+        let is_root_macos = std::fs::write("/etc/cqlite-test-root-check", b"")
+            .map(|_| {
+                let _ = std::fs::remove_file("/etc/cqlite-test-root-check");
+                true
+            })
+            .unwrap_or(false);
+        if is_root || is_root_macos {
+            // Running as root — permission denial won't work; skip.
+            return;
         }
 
         let temp_dir = TempDir::new().unwrap();
@@ -2431,17 +2429,13 @@ mod tests {
         }
 
         // Make data_dir read-only so creating tmp dir fails
-        #[cfg(unix)]
         let data_dir = temp_dir.path().join("data");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(
-                &data_dir,
-                std::fs::Permissions::from_mode(0o555), // read+execute, no write
-            )
-            .unwrap();
-        }
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            &data_dir,
+            std::fs::Permissions::from_mode(0o555), // read+execute, no write
+        )
+        .unwrap();
 
         let policy = crate::storage::write_engine::STCSPolicy::new(4, 32, 0.5, 1.5, 0).unwrap();
         engine.set_merge_policy(Box::new(policy)).unwrap();
@@ -2449,11 +2443,7 @@ mod tests {
         let result = engine.maintenance_step(Duration::from_secs(60));
 
         // Restore permissions before asserting (so TempDir can clean up)
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         assert!(
             result.is_err(),

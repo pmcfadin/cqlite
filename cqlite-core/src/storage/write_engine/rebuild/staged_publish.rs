@@ -456,6 +456,7 @@ mod tests {
         assert!(find_leftover(tmp.path()).is_none(), "staging dir removed");
     }
 
+    // Kept as #4726 requires: it pins the exact unix mode, which `read_only_tests` cannot.
     #[cfg(unix)]
     #[test]
     fn read_only_staged_files_publish_and_stay_read_only() {
