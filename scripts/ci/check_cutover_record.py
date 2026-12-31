@@ -7,7 +7,8 @@ workflow named in .github/ci-gating-tiers.yml, has a row for one that no longer 
 whose status is not `covered`, `planned N.M` or `GAP`. It checks that rows exist, not that their content is true.
 Retire it with the cutover PR (task 5.3).
 
-Usage: check_cutover_record.py [repo-root]. Exit 0 PASS, 1 FAIL, 2 environment.
+Usage: check_cutover_record.py [repo-root]. Exit 0 PASS, 1 FAIL (the record is wrong), 2 environment (PyYAML is
+missing, or the record or one of its sources cannot be read or parsed).
 """
 import os
 import re
@@ -67,9 +68,9 @@ def main():
         with open(os.path.join(root, DOC), encoding="utf-8") as f:
             text = f.read()
         wanted = {"gate-components": expected_components(root, problems), "ci-jobs": expected_jobs(root)}
-    except (OSError, KeyError, TypeError, yaml.YAMLError) as e:
+    except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as e:
         print(f"cutover-record: cannot read an input: {e}", file=sys.stderr)
-        return 1
+        return 2
     for name, expected in wanted.items():
         if not expected:
             problems.append(f"{name}: 0 RECOGNISED in the source; the derivation is broken")
