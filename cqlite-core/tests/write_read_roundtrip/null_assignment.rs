@@ -14,7 +14,7 @@
 #![cfg(all(feature = "write-support", feature = "state_machine"))]
 
 use cqlite_core::cql::mutation_parser::parse_insert_statement;
-use cqlite_core::storage::write_engine::merge::{KWayMerger, MergeStep, RowData};
+use cqlite_core::storage::write_engine::{WriteEngine, WriteEngineConfig};
 
 use super::row_liveness::{row, DiskRow, Table};
 
@@ -155,36 +155,50 @@ async fn insert_json_follows_default_null_and_default_unset() {
     .await;
 }
 
-/// A multi-cell collection must never get a cell tombstone: writing its complex deletion is
-/// issue #4739.
+/// Cassandra deletes a whole multi-cell collection or UDT here. Writing that deletion is #4748,
+/// so until then the statement is refused and nothing of it, or of its batch, is applied.
 #[tokio::test]
-async fn a_multi_cell_collection_gets_no_cell_tombstone() {
-    for statement in [
-        "INSERT INTO liv.t (pk, ck, m) VALUES (1, 1, null) USING TIMESTAMP 200",
-        "UPDATE liv.t USING TIMESTAMP 200 SET m = null WHERE pk = 1 AND ck = 1",
-        r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1}' USING TIMESTAMP 200"#,
-        r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "m": null}' USING TIMESTAMP 200"#,
-    ] {
-        let mut t = Table::new();
-        t.exec(&[statement]);
-        // A statement that sets only the multi-cell column leaves nothing to flush.
-        let engine = t.engine.as_mut().expect("engine");
-        let Some(info) = engine.flush().await.expect("flush") else {
-            continue;
-        };
-        let mut merger = KWayMerger::new(vec![info.data_path], &t.schema).expect("merger");
-        while let MergeStep::Partition { rows, .. } = merger.step().expect("step") {
-            for e in rows {
-                let RowData::Live { cells } = e.row_data else {
-                    panic!("{statement}: row deletion");
-                };
-                assert!(
-                    cells.iter().all(|c| c.column != "m"),
-                    "{statement}: {cells:?}"
-                );
+async fn deleting_a_multi_cell_column_by_null_is_refused_and_applies_nothing() {
+    const FIRST: &str = "INSERT INTO liv.t (pk, ck, v) VALUES (2, 2, 'first')";
+    let explicit = [
+        "INSERT INTO liv.t (pk, ck, m) VALUES (1, 1, null)".to_string(),
+        "UPDATE liv.t SET v = 'x', m = null WHERE pk = 1 AND ck = 1".to_string(),
+        r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "m": null}'"#.to_string(),
+        r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "m": null}' DEFAULT UNSET"#.to_string(),
+    ];
+    let omitted = [r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1}'"#.to_string()];
+    let mut failures = Vec::new();
+    for (statement, hint) in explicit
+        .iter()
+        .map(|s| (s, ""))
+        .chain(omitted.iter().map(|s| (s, "DEFAULT UNSET")))
+    {
+        let batch = format!("BEGIN BATCH {FIRST}; {statement}; APPLY BATCH");
+        for statement in [statement, &batch] {
+            // The memtable and, after a crash, the WAL: a fresh table each, as a flush drains both.
+            for replayed in [false, true] {
+                let mut t = Table::new();
+                match t.engine.as_mut().expect("engine").execute(statement) {
+                    Ok(_) => failures.push(format!("accepted: {statement}")),
+                    Err(e) => {
+                        let e = e.to_string();
+                        let wanted = "deleting a non-frozen collection or UDT is not supported yet";
+                        if !e.contains(wanted) || !e.contains(hint) {
+                            failures.push(format!("{statement}: {e}"));
+                        }
+                    }
+                }
+                if replayed {
+                    t.crash_and_replay();
+                }
+                let engine = t.engine.as_mut().expect("engine");
+                if engine.flush().await.expect("flush").is_some() {
+                    failures.push(format!("applied (replayed={replayed}): {statement}"));
+                }
             }
         }
     }
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// The public parser returns a `CqlInsert`, which has nowhere to record `DEFAULT UNSET`.
@@ -246,4 +260,27 @@ async fn an_inserted_null_hides_the_value_in_an_older_sstable() {
         matches!(values.get("w"), Some(Value::Integer(5))),
         "{values:?}"
     );
+}
+
+/// A non-frozen UDT is refused like a collection; a frozen one is still a cell tombstone.
+#[test]
+fn only_a_non_frozen_udt_is_refused() {
+    let mut schema = cqlite_core::schema::cql_parser::parse_cql_schema(
+        "CREATE TABLE liv.u (pk int PRIMARY KEY, a address, f frozen<address>)",
+    )
+    .expect("parse DDL");
+    schema.keyspace = "liv".to_string();
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let config = WriteEngineConfig::new(dir.path().join("data"), dir.path().join("wal"), schema);
+    let mut engine = WriteEngine::new(config).expect("open engine");
+    let err = engine
+        .execute("UPDATE liv.u SET a = null WHERE pk = 1")
+        .expect_err("non-frozen UDT");
+    assert!(
+        err.to_string().contains("non-frozen collection or UDT"),
+        "{err}"
+    );
+    engine
+        .execute("UPDATE liv.u SET f = null WHERE pk = 1")
+        .expect("frozen UDT");
 }

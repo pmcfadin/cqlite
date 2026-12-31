@@ -12,31 +12,38 @@ use crate::storage::write_engine::mutation::{CellOperation, Mutation};
 use crate::types::Value;
 use crate::Error;
 
-/// Turn every `column = null` in `operations` into what Cassandra writes for it.
+/// Turn every `column = null` in `operations` into the cell tombstone Cassandra writes for a
+/// single-cell column (frozen collections and UDTs included).
 ///
-/// A single-cell column (frozen collections and UDTs included) gets a cell tombstone. A
-/// multi-cell one needs a complex deletion and never a cell tombstone: writing it is #4739, so
-/// until then the assignment is dropped here.
-pub(super) fn assign(operations: &mut Vec<CellOperation>, schema: &TableSchema) {
+/// A multi-cell column needs a complex deletion, which is not written yet (#4748), so the
+/// statement is refused: dropping the assignment would report a delete that never happened.
+/// `hint` ends the error message.
+pub(super) fn assign(
+    operations: &mut [CellOperation],
+    schema: &TableSchema,
+    hint: &str,
+) -> Result<(), Error> {
     let local_deletion_time = Some(wall_clock_local_deletion_time());
-    operations.retain_mut(|op| {
+    for op in operations {
         let CellOperation::Write {
             column,
             value: Value::Null,
         } = op
         else {
-            return true;
+            continue;
         };
         if is_multi_cell(schema, column) {
-            // #4739 seam: emit the complex deletion (at the statement timestamp - 1) here.
-            return false;
+            return Err(Error::UnsupportedFormat(format!(
+                "Column '{column}': deleting a non-frozen collection or UDT is not supported \
+                 yet, and nothing was applied{hint}"
+            )));
         }
         *op = CellOperation::Delete {
             column: std::mem::take(column),
             local_deletion_time,
         };
-        true
-    });
+    }
+    Ok(())
 }
 
 /// Non-frozen list, set, map or UDT.
@@ -70,8 +77,6 @@ pub(super) fn insert_with_default(
     if default_unset || !matches!(insert.values, CqlInsertValues::Json(_)) {
         return Ok(mutation);
     }
-    // A multi-cell column set to an explicit null has no operation left and is listed again here;
-    // `assign` drops it again.
     let named: HashSet<&str> = mutation
         .operations
         .iter()
@@ -94,7 +99,11 @@ pub(super) fn insert_with_default(
             value: Value::Null,
         })
         .collect();
-    assign(&mut omitted, schema);
+    assign(
+        &mut omitted,
+        schema,
+        ". INSERT JSON deletes a column it omits under DEFAULT NULL; add DEFAULT UNSET to keep it",
+    )?;
     mutation.operations.append(&mut omitted);
     Ok(mutation)
 }

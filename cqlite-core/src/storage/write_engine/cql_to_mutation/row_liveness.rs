@@ -27,14 +27,14 @@ pub(super) fn inserted(mut mutation: Mutation, schema: &TableSchema) -> Result<M
         local_expiration_time: None,
     });
     mutation.marker_mode = MarkerMode::Explicit(marker);
-    nulls::assign(&mut mutation.operations, schema);
+    nulls::assign(&mut mutation.operations, schema, "")?;
     Ok(mutation)
 }
 
 /// `UPDATE`: no marker.
 pub(super) fn updated(mut mutation: Mutation, schema: &TableSchema) -> Result<Mutation, Error> {
     require_key(&mutation, schema)?;
-    nulls::assign(&mut mutation.operations, schema);
+    nulls::assign(&mut mutation.operations, schema, "")?;
     mutation.marker_mode = MarkerMode::Explicit(None);
     Ok(mutation)
 }
