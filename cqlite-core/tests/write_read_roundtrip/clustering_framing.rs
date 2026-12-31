@@ -140,7 +140,7 @@ fn bytes(b: &[u8]) -> Value {
 fn decimal(scale: i32, unscaled: &[u8]) -> Value {
     Value::Decimal {
         scale,
-        unscaled: unscaled.to_vec().into(),
+        unscaled: unscaled.to_vec(),
     }
 }
 

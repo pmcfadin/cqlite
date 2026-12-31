@@ -676,6 +676,7 @@ pub(crate) fn range_tombstone_covers(
 /// overrides `valueLengthIfFixed` (boolean, int, float, bigint, double, timestamp, uuid,
 /// timeuuid) is written raw; every other type -- tinyint, smallint, date, time, decimal, varint,
 /// inet, text, blob and all frozen composites -- is `[unsigned vint length][bytes]` (#4778).
+#[cfg(test)]
 pub(crate) fn serialize_value_for_clustering(
     value: &Value,
     comparator: &ComparatorType,
