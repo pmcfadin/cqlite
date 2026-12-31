@@ -1,7 +1,8 @@
 //! Issue #4740: what a cell may borrow from its row.
 //!
 //! `db/rows/Cell.java` `Serializer` sets `USE_ROW_TIMESTAMP` only on a row with liveness. A file
-//! where it is set on a row without is rejected, never read with timestamp 0.
+//! where it is set on a row without is rejected, never read with timestamp 0. Cassandra's own
+//! file, where the row has one, reads as its `sstabledump` says.
 
 #![cfg(all(feature = "write-support", feature = "cli-helpers"))]
 
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use cqlite_core::ingestion::{ingest, IngestionConfig};
 use cqlite_core::schema::cql_parser::parse_cql_schema;
-use cqlite_core::storage::write_engine::merge::KWayMerger;
+use cqlite_core::storage::write_engine::merge::{KWayMerger, MergeStep, RowData};
 use cqlite_core::types::Value;
 use tempfile::TempDir;
 
@@ -130,4 +131,58 @@ async fn writetime_of_a_collection_is_its_newest_element_not_the_marker() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Cassandra's unmodified file: each element borrows the row timestamp and carries its own TTL.
+#[tokio::test]
+async fn cassandras_expiring_elements_read_as_its_sstabledump_says() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../test-data/fixtures/issue_4740/expiring_elements");
+    let dump = std::fs::read_to_string(fixture.join("sstabledump.json")).expect("sstabledump");
+    let dump: serde_json::Value = serde_json::from_str(&dump).expect("JSON");
+    let row = &dump[0]["rows"][0];
+    let micros = |at: &serde_json::Value| {
+        chrono::DateTime::parse_from_rfc3339(at.as_str().expect("a time"))
+            .expect("RFC 3339")
+            .timestamp_micros()
+    };
+    let timestamp = micros(&row["liveness_info"]["tstamp"]);
+    let want: Vec<_> = row["cells"]
+        .as_array()
+        .expect("cells")
+        .iter()
+        .filter(|c| c["name"] == "m")
+        .map(|c| {
+            let ttl = c["ttl"].as_u64().expect("ttl") as u32;
+            let expires_at = (micros(&c["expires_at"]) / 1_000_000) as i32;
+            (timestamp, Some(ttl), Some(expires_at))
+        })
+        .collect();
+    assert_eq!(want.len(), 2, "the dump's two elements");
+
+    let mut schema = parse_cql_schema(DDL).expect("parse DDL");
+    schema.keyspace = "cq4744_ttl".to_string();
+    let file = fixture.join("sstables/nb-1-big-Data.db");
+    let mut merger = KWayMerger::new(vec![file], &schema).expect("open merger");
+    let mut got = Vec::new();
+    while let MergeStep::Partition { rows, .. } = merger.step().expect("merge step") {
+        for entry in rows {
+            let RowData::Live { cells } = entry.row_data else {
+                panic!("a live row");
+            };
+            got.extend(
+                cells
+                    .iter()
+                    .filter(|c| c.column == "m")
+                    .map(|c| (c.timestamp, c.ttl, c.local_deletion_time)),
+            );
+        }
+    }
+    assert_eq!(got, want);
+
+    let temp = TempDir::new().expect("tempdir");
+    let data = temp.path().join("data");
+    patched(&data, ROW); // `ROW` for `ROW`: Cassandra's bytes
+    let writetime = select(&data, DDL, "SELECT WRITETIME(m) FROM cq4744_ttl.e").await;
+    assert_eq!(writetime, Ok(vec![Some(Value::BigInt(timestamp))]));
 }
