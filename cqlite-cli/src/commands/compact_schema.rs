@@ -20,7 +20,7 @@ use std::sync::Arc;
 /// Every `CREATE TABLE` of a CQL schema file in file order, each with the file-level keyspace
 /// (`CREATE KEYSPACE` / `USE`) in force where it is unqualified, and the names of those that did
 /// not parse.
-pub(crate) fn cql_tables(content: &str) -> (Vec<TableSchema>, Vec<String>) {
+pub(crate) fn cql_tables(content: &str) -> (Vec<(TableSchema, String)>, Vec<String>) {
     let mut file_keyspace: Option<String> = None;
     let mut tables = Vec::new();
     let mut unparsed = Vec::new();
@@ -72,7 +72,8 @@ pub(crate) fn cql_tables(content: &str) -> (Vec<TableSchema>, Vec<String>) {
                     if let (true, Some(keyspace)) = (unset, &file_keyspace) {
                         table.keyspace = keyspace.clone();
                     }
-                    tables.push(table);
+                    let name = cassandra_name(&stmt, &table.table);
+                    tables.push((table, name));
                 }
                 Err(_) => unparsed.push(statement_table(&stmt)),
             },
@@ -80,6 +81,20 @@ pub(crate) fn cql_tables(content: &str) -> (Vec<TableSchema>, Vec<String>) {
         }
     }
     (tables, unparsed)
+}
+
+/// The name Cassandra gives the table: unquoted identifiers fold to lowercase.
+fn cassandra_name(statement: &str, table: &str) -> String {
+    let spelled = statement_table(statement);
+    if spelled
+        .rsplit('.')
+        .next()
+        .is_some_and(|t| t.starts_with('"'))
+    {
+        table.to_string()
+    } else {
+        table.to_ascii_lowercase()
+    }
 }
 
 /// The table name a `CREATE TABLE` statement spells, for one that did not parse.
@@ -94,7 +109,7 @@ fn statement_table(statement: &str) -> String {
 }
 
 /// The tables of a `--schema` file: every `CREATE TABLE` of a CQL file, or the one of a JSON file.
-fn declared_tables(schema_path: &Path) -> Result<(Vec<TableSchema>, Vec<String>)> {
+fn declared_tables(schema_path: &Path) -> Result<(Vec<(TableSchema, String)>, Vec<String>)> {
     let extension = schema_path
         .extension()
         .and_then(|s| s.to_str())
@@ -107,7 +122,8 @@ fn declared_tables(schema_path: &Path) -> Result<(Vec<TableSchema>, Vec<String>)
             None,
             false,
         )?;
-        return Ok((vec![table], Vec::new()));
+        let name = table.table.clone();
+        return Ok((vec![(table, name)], Vec::new()));
     }
     let content = std::fs::read_to_string(schema_path)
         .with_context(|| format!("Failed to read schema file: {}", schema_path.display()))?;
@@ -126,14 +142,15 @@ fn is_cql(extension: &str) -> bool {
 }
 
 /// The same table declared twice identically is one candidate.
-fn deduplicated(tables: Vec<TableSchema>) -> Result<Vec<TableSchema>> {
-    let mut seen: Vec<serde_json::Value> = Vec::new();
+fn deduplicated(tables: Vec<(TableSchema, String)>) -> Result<Vec<(TableSchema, String)>> {
+    let mut seen: Vec<(serde_json::Value, String)> = Vec::new();
     let mut out = Vec::new();
-    for table in tables {
-        let value = serde_json::to_value(&table).context("cannot compare schema tables")?;
+    for (table, name) in tables {
+        let schema = serde_json::to_value(&table).context("cannot compare schema tables")?;
+        let value = (schema, name.clone());
         if !seen.contains(&value) {
             seen.push(value);
-            out.push(table);
+            out.push((table, name));
         }
     }
     Ok(out)
@@ -243,14 +260,6 @@ enum Role {
     Value,
 }
 
-/// How a header type agrees with a declared one.
-#[derive(Clone, Copy, PartialEq)]
-enum Fit {
-    Exact,
-    /// A type change whose stored bytes Cassandra reads, and compacts, unchanged.
-    Compatible,
-}
-
 /// `ascii` widened to `text`, anywhere inside collections (`UTF8Type.isCompatibleWith`).
 fn ascii_widened(held: &CqlType, declared: &CqlType) -> bool {
     use CqlType::{Ascii, Frozen, List, Map, Set, Text};
@@ -275,19 +284,23 @@ fn compatible(held: &CqlType, declared: &CqlType, role: Role) -> bool {
             ))
 }
 
-fn type_fit(held: &str, declared: &str, role: Role) -> Option<Fit> {
-    let declared = normalize(CqlType::parse(declared).ok()?, false);
+/// The declared type is the header's, or one Cassandra reads the header's cells as.
+fn type_agrees(held: &str, declared: &str, role: Role) -> bool {
+    let Ok(declared) = CqlType::parse(declared).map(|t| normalize(t, false)) else {
+        return false;
+    };
     if held.contains(".UserType(") {
-        return udt_marshal_agrees(held, &declared).then_some(Fit::Exact);
+        return udt_marshal_agrees(held, &declared);
     }
-    let held = normalize(CqlType::parse(held).ok()?, false);
+    let Ok(held) = CqlType::parse(held).map(|t| normalize(t, false)) else {
+        return false;
+    };
     // CQLite's writer spells a column whose UDT it has no definition for as `BytesType` (#929).
     let mut names = Vec::new();
     udt_names(&declared, &mut names);
-    if held == declared || (held == CqlType::Blob && !names.is_empty()) {
-        return Some(Fit::Exact);
-    }
-    compatible(&held, &declared, role).then_some(Fit::Compatible)
+    held == declared
+        || (held == CqlType::Blob && !names.is_empty())
+        || compatible(&held, &declared, role)
 }
 
 /// A UDT inside a tuple reaches here converted element by element; no schema type matches it, and
@@ -329,16 +342,9 @@ fn partition_types(held: &[ColumnInfo]) -> Vec<&str> {
     parts
 }
 
-/// Why `table` is not the table an input with this header belongs to; `fit` drops to
-/// [`Fit::Compatible`] when any column agrees only that way.
-fn mismatches(
-    table: &TableSchema,
-    held: &SSTableStatistics,
-    json: bool,
-    fit: &mut Fit,
-) -> Vec<String> {
+/// Why `table` is not the table an input with this header belongs to.
+fn mismatches(table: &TableSchema, held: &SSTableStatistics, json: bool) -> Vec<String> {
     let mut out = Vec::new();
-    let mut compatible_only = false;
     let mut partition: Vec<_> = table.partition_keys.iter().collect();
     partition.sort_by_key(|k| k.position);
     let mut clustering: Vec<_> = table.clustering_keys.iter().collect();
@@ -360,9 +366,7 @@ fn mismatches(
         }
         let order = |d: bool| if d { " DESC" } else { "" };
         for ((held, held_desc), (name, data_type, descending)) in held.into_iter().zip(declared) {
-            let found = type_fit(held, data_type, role);
-            compatible_only |= found == Some(Fit::Compatible);
-            if found.is_none() || held_desc != descending {
+            if !type_agrees(held, data_type, role) || held_desc != descending {
                 let note = if json && held_desc && !descending {
                     " (a JSON schema cannot declare a DESC clustering column; use a CQL CREATE \
                      TABLE with CLUSTERING ORDER BY, or the output header would say ascending)"
@@ -408,9 +412,7 @@ fn mismatches(
             || clustering.iter().any(|k| k.name == h.name);
         match table.columns.iter().find(|c| c.name == h.name) {
             Some(c) if !is_key && c.is_static == h.is_static => {
-                let found = type_fit(&h.column_type, &c.data_type, Role::Value);
-                compatible_only |= found == Some(Fit::Compatible);
-                if found.is_none() {
+                if !type_agrees(&h.column_type, &c.data_type, Role::Value) {
                     out.push(format!(
                         "column '{}' is {} in the schema, {} in the input{}",
                         h.name,
@@ -434,9 +436,6 @@ fn mismatches(
             )),
             None => out.push(format!("column '{}' {MISSING}", h.name)),
         }
-    }
-    if compatible_only {
-        *fit = Fit::Compatible;
     }
     out
 }
@@ -495,15 +494,14 @@ pub(crate) fn select_compaction_table(
 
     let mut fitting = Vec::new();
     let mut rejected = Vec::new();
-    for table in tables {
-        let mut fit = Fit::Exact;
+    for (table, name) in tables {
         let why = headers.iter().find_map(|(input, stats)| {
-            let why = mismatches(&table, stats, json, &mut fit);
+            let why = mismatches(&table, stats, json);
             (!why.is_empty()).then(|| format!("{input}: {}", why.join(", ")))
         });
         match why {
             Some(why) => rejected.push(format!("{} ({why})", label(&table))),
-            None => fitting.push((table, fit)),
+            None => fitting.push((table, name)),
         }
     }
     let skipped = if unparsed.is_empty() {
@@ -531,12 +529,8 @@ pub(crate) fn select_compaction_table(
     let identity = directory_identity(input_dir);
     if let Some((named, keyspace)) = &identity {
         let fit: Vec<String> = fitting.iter().map(|(t, _)| label(t)).collect();
-        // Cassandra's directory keeps the table name's case, so an exact match comes first.
-        if fitting.iter().any(|(t, _)| &t.table == named) {
-            fitting.retain(|(t, _)| &t.table == named);
-        } else {
-            fitting.retain(|(t, _)| t.table.eq_ignore_ascii_case(named));
-        }
+        // Cassandra's directory keeps the table name's case.
+        fitting.retain(|(_, name)| name == named);
         if fitting.is_empty() {
             bail!(
                 "the input directory {dir} names table '{named}', but the inputs' serialization \
@@ -565,10 +559,6 @@ pub(crate) fn select_compaction_table(
              schema file that declares only the inputs' table"
         );
     }
-    if fitting.iter().any(|(_, fit)| *fit == Fit::Exact) {
-        fitting.retain(|(_, fit)| *fit == Fit::Exact);
-    }
-
     if fitting.len() > 1 {
         let names: Vec<String> = fitting.iter().map(|(t, _)| label(t)).collect();
         bail!(

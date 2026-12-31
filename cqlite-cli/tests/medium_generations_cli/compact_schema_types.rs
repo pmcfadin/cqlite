@@ -227,24 +227,33 @@ fn type_changes_cassandra_reads_compatibly_are_accepted() {
     }
 }
 
+/// The header names no table: an input written before a column was widened looks exactly like a
+/// table that still has the narrower type, so only the directory may decide.
 #[test]
-fn an_exact_table_wins_and_two_compatible_ones_are_ambiguous() {
+fn several_fitting_tables_are_refused_unless_the_directory_names_one() {
     let tmp = TempDir::new().expect("tmp");
-    let input = inputs("compat");
-    let both = format!("{}\n{}\n", compat("w", &[("a", "text")]), compat("t", &[]));
-    assert_compacts(tmp.path(), &input, "t", "exact-wins.cql", &both);
-    let two = format!(
-        "{}\n{}\n",
-        compat("w", &[("a", "text")]),
-        compat("x", &[("u", "uuid")])
-    );
-    assert_refused(
-        tmp.path(),
-        &input,
-        "two.cql",
-        &two,
-        &["ro.w", "ro.x", "more than one"],
-    );
+    let exact = compat("t", &[]);
+    let widened = compat("w", &[("a", "text")]);
+    let other = compat("x", &[("u", "uuid")]);
+    for (name, first, second, names) in [
+        ("exact-first", &exact, &widened, ["ro.t", "ro.w"]),
+        ("exact-last", &widened, &exact, ["ro.w", "ro.t"]),
+        ("compatible", &widened, &other, ["ro.w", "ro.x"]),
+        ("compatible-swapped", &other, &widened, ["ro.x", "ro.w"]),
+    ] {
+        let schema = format!("{first}\n{second}\n");
+        let cql = format!("{name}.cql");
+        let needles = [names[0], names[1], "more than one"];
+        assert_refused(tmp.path(), &inputs("compat"), &cql, &schema, &needles);
+    }
+    let id = "0123456789abcdef0123456789abcdef";
+    let input = copied(tmp.path(), "compat", &format!("ro/w-{id}"));
+    for (name, schema) in [
+        ("w-after.cql", format!("{exact}\n{widened}\n")),
+        ("w-before.cql", format!("{widened}\n{exact}\n")),
+    ] {
+        assert_compacts(tmp.path(), &input, "w", name, &schema);
+    }
 }
 
 #[test]
@@ -337,15 +346,44 @@ fn one_table_declared_twice_is_one_candidate() {
 fn the_directory_name_tells_quoted_and_unquoted_tables_apart() {
     let tmp = TempDir::new().expect("tmp");
     let quoted = DATETYPE.replace("ro.t ", "ro.\"T\" ");
-    let both = format!("{DATETYPE}\n{quoted}\n");
-    for (relative, table) in [("a/ro/t", "t"), ("b/ro/T", "T")] {
-        let id = "0123456789abcdef0123456789abcdef";
-        let input = copied(tmp.path(), "datetype", &format!("{relative}-{id}"));
-        let out = tmp.path().join(format!("out-{table}"));
-        let o = compact(&input, &out, "case.cql", &both);
-        assert!(o.status.success(), "{table}: {}", text(&o));
-        assert!(out.join("ro").join(table).is_dir(), "{table}: {}", text(&o));
+    let id = "0123456789abcdef0123456789abcdef";
+    for (order, both) in [
+        format!("{DATETYPE}\n{quoted}\n"),
+        format!("{quoted}\n{DATETYPE}\n"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (relative, table) in [("a/ro/t", "t"), ("b/ro/T", "T")] {
+            let relative = format!("{order}/{relative}-{id}");
+            let input = copied(tmp.path(), "datetype", &relative);
+            let out = tmp.path().join(format!("out-{order}-{table}"));
+            let o = compact(&input, &out, "case.cql", both);
+            assert!(o.status.success(), "{table}: {}", text(&o));
+            assert!(out.join("ro").join(table).is_dir(), "{table}: {}", text(&o));
+        }
     }
+}
+
+#[test]
+fn a_table_of_another_case_is_not_the_directorys_table() {
+    let tmp = TempDir::new().expect("tmp");
+    let id = "0123456789abcdef0123456789abcdef";
+    let input = copied(tmp.path(), "datetype", &format!("ro/t-{id}"));
+    let quoted = DATETYPE.replace("ro.t ", "ro.\"T\" ");
+    let unfit = DATETYPE.replace("v timestamp", "v date");
+    for (name, schema) in [
+        ("unfit-first.cql", format!("{unfit}\n{quoted}\n")),
+        ("unfit-last.cql", format!("{quoted}\n{unfit}\n")),
+    ] {
+        let needles = ["names table 't'", "ro.T"];
+        assert_refused(tmp.path(), &input, name, &schema, &needles);
+    }
+    // Unquoted, Cassandra folds the name to lowercase, so `ro.T` is the directory's `t`.
+    let out = tmp.path().join("out-unquoted");
+    let unquoted = DATETYPE.replace("ro.t ", "ro.T ");
+    let o = compact(&input, &out, "unquoted.cql", &unquoted);
+    assert!(o.status.success(), "{}", text(&o));
 }
 
 #[test]

@@ -93,8 +93,7 @@ CQL write statements that Cassandra rejects are now rejected. These were accepte
   every column that table lacked (#4753). It now uses the table whose types and columns match each
   input's serialization header (the `<table>-<id>` directory name decides between several), and
   otherwise refuses before writing. Compaction (library and write-engine maintenance), `salvage` and
-  `rebuild --components statistics` refuse a schema that lacks a column the input holds, and
-  compaction refuses an input whose `Statistics.db` is missing.
+  `rebuild --components statistics` refuse a schema that lacks a column the input holds.
 - A serialization header's `IntegerType` is read as `varint` (it was `int`) and the legacy
   `DateType` as `timestamp` (it was `date`), so reads without a schema no longer fail or return
   wrong values for those columns (#4753).
@@ -110,7 +109,6 @@ Inputs that `compact` accepted before and now refuses:
   `blob`, `timeuuid` as `uuid` inside a collection or a key);
 - a UDT inside a tuple (the output could not be read back);
 - a `DESC` clustering column or a static column described by a JSON schema;
-- an input without a readable `Statistics.db`;
 - a CQL file with a `CREATE TABLE` that does not parse, for inputs outside a `<table>-<id>`
   directory.
 

@@ -26,9 +26,10 @@ pub(crate) fn require_header_columns(
     let mut lost = BTreeSet::new();
     for input in inputs.iter() {
         let stats = input.statistics().map_err(|e| {
-            Error::schema(format!(
-                "refused: cannot check an input against table {}.{}, its Statistics.db is missing \
-                 or unusable ({e}), so a column it holds could be dropped",
+            Error::InvalidInput(format!(
+                "refused: cannot check an input's columns against table {}.{}, its Statistics.db \
+                 is missing or unusable ({e}); restore it or regenerate it with `cqlite rebuild \
+                 --components statistics`",
                 schema.keyspace, schema.table
             ))
         })?;

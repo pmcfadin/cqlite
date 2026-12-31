@@ -827,12 +827,13 @@ cargo run --package cqlite-cli -- \
 `cqlite compact <dir> --output <out> --schema <file>` writes the table of the schema file that the
 inputs belong to. It is never chosen by its position in the file.
 
-- A table fits when every input's serialization header agrees with it. An exact type match wins over
-  a compatible one. Compatible: `ascii` read as `text` (also inside lists, sets and maps), `ascii`
+- A table fits when every input's serialization header agrees with it: the same types, or
+  compatible ones. Compatible: `ascii` read as `text` (also inside lists, sets and maps), `ascii`
   or `text` as `blob`, and, outside the primary key, `timeuuid` as `uuid` and `timestamp` and
   `bigint` as each other.
-- The header names no table. When several tables fit, a Cassandra directory
-  (`<keyspace>/<table>-<32 hex id>/`) picks one; otherwise the run is refused.
+- The header names no table. When several tables fit, even if one matches the types exactly (an
+  input can predate a type change), only a Cassandra directory (`<keyspace>/<table>-<32 hex id>/`,
+  table name in the same case) picks one; otherwise the run is refused.
 - A column the inputs hold must be declared. A CQL schema file cannot say a column was dropped: use
   a JSON schema that keeps it in `columns` and lists its drop time in microseconds.
 

@@ -528,7 +528,7 @@ fn load_compaction_table_schema_selected(
 
     let mut matched: Option<cqlite_core::schema::TableSchema> = None;
     let mut all_tables: Vec<String> = Vec::new();
-    for ts in crate::commands::compact_schema::cql_tables(&content).0 {
+    for (ts, _) in crate::commands::compact_schema::cql_tables(&content).0 {
         let in_keyspace = target_keyspace.is_none_or(|k| ts.keyspace.eq_ignore_ascii_case(k));
         let Some(target) = target_table else {
             if in_keyspace {
