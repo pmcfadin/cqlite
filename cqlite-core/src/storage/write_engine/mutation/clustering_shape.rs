@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 
 use super::{CellOperation, ClusteringBound, ClusteringKey, MarkerMode, Mutation, RangeTombstone};
 use crate::schema::{ClusteringOrder, TableSchema};
+use crate::storage::write_engine::merge::KWayMerger;
 use crate::{Error, Result};
 
 /// True when the tombstone's slice contains `ck`. A bound shorter than `ck` is compared over its
@@ -38,6 +39,22 @@ pub(crate) fn covers(rt: &RangeTombstone, ck: &ClusteringKey, schema: &TableSche
         ClusteringBound::Bottom => false,
     };
     after_start && before_end
+}
+
+/// A partition's range tombstones as the writer may emit them: every mutation's clustering is
+/// checked first, and the ranges are made disjoint (one memtable may hold nested deletes).
+pub(crate) fn partition_range_tombstones(
+    mutations: &[Mutation],
+    schema: &TableSchema,
+) -> Result<Vec<RangeTombstone>> {
+    for mutation in mutations {
+        mutation.check_clustering(schema)?;
+    }
+    let ranges = mutations.iter().flat_map(|m| m.range_tombstones.iter());
+    Ok(<KWayMerger>::coalesce_partition_range_tombstones(
+        ranges.cloned().collect(),
+        schema,
+    ))
 }
 
 /// The error for a row whose clustering does not name every clustering column.

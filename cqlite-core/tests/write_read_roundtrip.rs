@@ -61,6 +61,8 @@ mod full_roundtrip;
 mod index;
 #[path = "write_read_roundtrip/null_assignment.rs"]
 mod null_assignment;
+#[path = "write_read_roundtrip/prefix_delete.rs"]
+mod prefix_delete;
 #[path = "write_read_roundtrip/row_liveness.rs"]
 mod row_liveness;
 #[path = "write_read_roundtrip/statement_strictness.rs"]
