@@ -365,5 +365,42 @@ if command -v cargo >/dev/null 2>&1; then
   ROUT="$(cd "$ROOT" && python3 "$CHECK" 2>&1)"; RRC=$?
   if [ "$RRC" -eq 0 ] && grep -qE 'RECOGNISED' <<<"$ROUT"; then ok "R1 real tree PASSes ($(tail -1 <<<"$ROUT" | sed 's/.*enumerated from cargo metadata; //'))"; else bad "R1 real tree rc=$RRC: $(grep FAIL <<<"$ROUT" | head -3)"; fi
 fi
+# Z1-Z5 check_tier_ran.py: a registered target that executed no test fails unless a reason is DERIVED.
+RAN="$ROOT/scripts/ci/check_tier_ran.py"
+mkdir -p "$W/r/src" "$W/r/tests" "$W/r/junit/junit-default" "$W/r/junit/junit-with-opt"
+printf '#[test]\nfn a() {}\n' >"$W/r/src/lib.rs"
+printf '#![cfg(all(\n    feature = "nobody",\n    unix\n))]\n#[test]\nfn a() {}\n' >"$W/r/tests/t_one.rs"
+printf '#[test]\nfn a() {}\n' >"$W/r/tests/t_opt.rs"
+python3 - "$W" <<'PY'
+import json, sys
+w = sys.argv[1]
+meta = json.load(open(w + "/meta.json"))
+pkg = meta["packages"][0]
+pkg["manifest_path"] = w + "/r/Cargo.toml"
+for t, src in zip(pkg["targets"], ["src/lib.rs", "tests/t_one.rs", "tests/t_opt.rs", "src/lib.rs"]):
+    t["src_path"] = w + "/r/" + src
+meta["resolve"] = {"nodes": [{"id": "p1", "features": ["a", "default"]}]}
+json.dump(meta, open(w + "/r/meta.json", "w"))
+PY
+printf '%s\n' "$BASE_SETS$GOOD_TESTS" >"$W/r/reg.yml"
+report() { # <file> <suite>...
+  local out=$1; shift
+  { echo '<testsuites>'; for s in "$@"; do echo "<testsuite name=\"$s\"><testcase name=\"c\"/></testsuite>"; done; echo '</testsuites>'; } >"$out"
+}
+ran() { OUT="$(python3 "$RAN" --junit "$W/r/junit" --metadata "$W/r/meta.json" --registry "$W/r/reg.yml" 2>&1)"; RC=$?; }
+report "$W/r/junit/junit-default/medium-1.xml" pk
+report "$W/r/junit/junit-with-opt/medium-1.xml" pk::t_opt
+ran; expect_pass "Z1 a crate-root multi-line cfg no set enables is a derived reason"
+grep -q 'gated: 1' <<<"$OUT" && ok "Z1 the empty target is printed by reason" || bad "Z1 report: $OUT"
+report "$W/r/junit/junit-with-opt/medium-1.xml" pk
+ran; expect_fail Z2 "pk::t_opt" 'pk::t_opt executed no test and nothing explains it'
+report "$W/r/junit/junit-with-opt/medium-1.xml" pk::t_opt
+: >"$W/r/tests/t_one.rs"
+ran; expect_fail Z3 "an empty integration test" 'pk::t_one executed no test .*an integration test with no test attribute'
+printf '#[test]\n#[ignore]\nfn a() {}\n' >"$W/r/tests/t_one.rs"
+ran; expect_pass "Z4 every test ignored is a derived reason"
+rm "$W/r/junit/junit-with-opt/medium-1.xml"
+ran; expect_fail Z5 "a missing set report" 'no JUnit report for feature set `with-opt`'
+
 echo "test-tiers self-test: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]
