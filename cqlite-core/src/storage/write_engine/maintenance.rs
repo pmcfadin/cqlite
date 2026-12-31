@@ -2431,12 +2431,12 @@ mod tests {
         }
 
         // Make data_dir read-only so creating tmp dir fails
-        let data_dir = temp_dir.path().join("data");
+        let _data_dir = temp_dir.path().join("data");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(
-                &data_dir,
+                &_data_dir,
                 std::fs::Permissions::from_mode(0o555), // read+execute, no write
             )
             .unwrap();
@@ -2452,7 +2452,7 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(&_data_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
         assert!(
