@@ -1,9 +1,6 @@
 //! Issue #3935 — the LAST TWO `time` ordering sites: `Value::PartialOrd` and the
-//! write engine's `compare_values`, the second of which is the comparator that
-//! WOULD decide the physical row order written to `Data.db` for a `time`
-//! CLUSTERING COLUMN. See `# WHAT compare_values GOVERNS TODAY` below before
-//! reading that as a disk-reaching claim: the write path REFUSES a `time`
-//! clustering column today, so the refusal precedes any ordering effect.
+//! write engine's `compare_values`, which decides the physical row order written
+//! to `Data.db` for a `time` clustering column.
 //!
 //! # The defect
 //!
@@ -23,37 +20,9 @@
 //!   column (see the TODAY section below).
 //!
 //! The split is the harm, and a PARTIAL fix would have DEEPENED it, so #3935
-//! swept the class. This file pins the two sites this round changed, plus the
-//! asymmetry that must NOT be "unified" away, plus the write surface's
-//! DECLARED GAP.
-//!
-//! # WHAT `compare_values` GOVERNS TODAY
-//!
-//! An earlier revision of this header asserted flatly that `compare_values`
-//! "decides the PHYSICAL ROW ORDER written to `Data.db` for a `time` CLUSTERING
-//! COLUMN". That is FALSE TODAY, and this file's own
-//! `a_time_clustering_column_is_refused_by_the_write_path_declared_gap` is what
-//! falsifies it: `data_writer/encoding::serialize_value_for_clustering` has no
-//! `Custom` arm, so `(Value::Time(_), ComparatorType::Custom("time"))` reaches
-//! its `_ =>` fail-closed refusal ("Type mismatch or unsupported clustering
-//! type"). CQLite cannot WRITE a `time` clustering column at all, so the
-//! refusal precedes any ordering effect and no `time` clustering row order
-//! reaches disk from CQLite today. A false claim standing beside its own
-//! falsifying test is the defect class that produced #3935 in the first place,
-//! so it is stated here rather than left for the next reader to trip over.
-//!
-//! What `compare_values` DOES govern today, and what it would govern later:
-//!
-//! * TODAY — the memtable `BTreeMap` key order, via `ClusteringKey`'s `Ord`
-//!   (that is in-memory placement, not bytes on disk); and
-//! * TODAY — the compaction/flush MERGE order, via `write_engine::merge`'s
-//!   `ClusteringKey::compare` sort "for output order", for every clustering
-//!   type the serializer DOES support;
-//! * LATER — the physical row order in the emitted `Data.db` for a `time`
-//!   clustering column, once `serialize_value_for_clustering` grows the
-//!   `Custom("time")` arm. The comparator half is already correct (the
-//!   declared-gap case corroborates the order the merge WOULD emit), so only
-//!   the serializer is missing.
+//! swept the class. This file pins the two sites this round changed, the
+//! asymmetry that must NOT be "unified" away, and the physical row order in
+//! `Data.db` (writable since #4778 gave `time` a clustering serializer).
 //!
 //! Range validation was considered and REFUSED (issue #3935, lead ruling): if
 //! stock Cassandra can write a value, CQLite must read it, and Cassandra's own
@@ -459,42 +428,9 @@ fn all_publicly_reachable_time_comparators_agree() {
 }
 
 // ===========================================================================
-// THE DISK-REACHING CONSEQUENCE — DECLARED GAP, measured, not assumed.
-//
-// The chain the site-6 fix sits on is `compare_values` -> `ClusteringKey` ->
-// `merge`'s "Sort merged rows by clustering key for output order" -> the bytes
-// in `Data.db`. The sort is now BYTE_ORDER, and the case below was written to
-// pin the resulting physical row order by FILE OFFSET in the raw file.
-//
-// IT IS NOT REACHABLE THROUGH CQLITE'S WRITE SURFACE TODAY, and that was
-// MEASURED rather than predicted: `WriteEngine::flush` on a `time` clustering
-// column returns
-//   InvalidInput("Type mismatch or unsupported clustering type:
-//                 value=Time(..), comparator=Custom(\"time\")")
-// because `data_writer/encoding::serialize_value_for_clustering` — the ONE
-// serializer on the write-out path, shared by flush AND compaction (its callers
-// are `serialize_clustering_prefix_to_vec` and `rows.rs`) — has no `Custom` arm
-// at all. So CQLite cannot WRITE a `time` (or `inet`) clustering column, and the
-// refusal precedes any ordering effect on disk.
-//
-// The ordering fix is therefore CORRECT AND CURRENTLY LATENT at the byte level,
-// and observable at the semantic level: `ClusteringKey::compare` also decides
-// range-tombstone coverage (`encoding::range_tombstone_covers`), where a signed
-// `time` comparison wrongly includes or excludes a row.
-//
-// Rather than invent a surface or weaken an assertion, the gap is PINNED: the
-// case below asserts the fail-closed refusal and names what it blocks. Adding a
-// `Custom("time")` arm to that serializer is a NEW WRITE CAPABILITY needing its
-// own Cassandra byte-parity authority (the framing question — fixed-width raw 8
-// bytes vs a vint length prefix, note the inconsistent `Date` arm beside it) and
-// is out of #3935's ordering scope. When it lands, THIS CASE REDS, which is the
-// prompt to replace it with a real row-order assertion: write the four rows,
-// locate each value's 8-byte big-endian form in the raw `Data.db` and compare
-// FILE OFFSETS — an oracle that runs no reader and no comparator (#3042), so it
-// cannot be satisfied by a uniform writer+reader error. The sibling
-// `issue_3935_collection_time_byte_order.rs` already does exactly that for the
-// collection surfaces and its `on_disk_order`/`find_data_db` helpers are the
-// pattern to copy.
+// THE DISK-REACHING CONSEQUENCE: `compare_values` -> `ClusteringKey` -> the
+// memtable and merge sort -> the bytes in `Data.db`. Read by FILE OFFSET, with
+// no reader and no comparator in the oracle (#3042).
 // ===========================================================================
 
 fn schema() -> TableSchema {
@@ -525,12 +461,9 @@ fn schema() -> TableSchema {
     }
 }
 
-/// Write one row per clustering value into ONE partition and flush, returning
-/// the flush ERROR as a string.
-///
-/// Fails closed if the flush SUCCEEDS: that would mean the write path has gained
-/// `time` clustering support and the declared gap above is stale.
-fn write_rows_expecting_flush_error(clustering_values: &[i64]) -> String {
+/// Write one row per clustering value into ONE partition, flush, and return the
+/// raw `Data.db`.
+fn write_rows_and_flush(clustering_values: &[i64]) -> Vec<u8> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -560,56 +493,27 @@ fn write_rows_expecting_flush_error(clustering_values: &[i64]) -> String {
             .expect("the memtable write itself succeeds");
     }
 
-    match rt.block_on(engine.flush()) {
-        Err(e) => e.to_string(),
-        Ok(_) => panic!(
-            "flush SUCCEEDED for a `time` clustering column. The declared gap in \
-             this file is now STALE: `serialize_value_for_clustering` has gained \
-             a Custom(\"time\") arm, so REPLACE this pin with the real on-disk \
-             row-order assertion described above this case."
-        ),
-    }
+    let info = rt
+        .block_on(engine.flush())
+        .expect("a `time` clustering column is writable (#4778)")
+        .expect("an sstable");
+    std::fs::read(info.data_path).expect("Data.db")
 }
 
-/// DECLARED GAP PIN: CQLite's write path REFUSES a `time` clustering column, so
-/// the byte-level row-order consequence of the site-6 fix is not observable
-/// through the write surface yet. Asserts the refusal AND that it comes from the
-/// clustering SERIALIZER (naming the unsupported comparator), so this case
-/// cannot be satisfied by an unrelated write failure.
-///
-/// This reds the day a `Custom("time")` clustering arm is added — which is the
-/// point: at that moment the byte-level row-order assertion described above
-/// becomes writable and must replace this pin.
+/// Rows reach disk in `TimeType`'s BYTE_ORDER, each value length-prefixed.
 #[test]
-fn a_time_clustering_column_is_refused_by_the_write_path_declared_gap() {
+fn time_clustering_rows_are_written_in_byte_order() {
     assert_premises();
 
-    let err = write_rows_expecting_flush_error(&INSERTION_ORDER);
-    assert!(
-        err.contains("unsupported clustering type"),
-        "expected the clustering SERIALIZER's fail-closed refusal, got: {err}"
-    );
-    assert!(
-        err.contains("Custom(\"time\")"),
-        "the refusal must name Custom(\"time\") as the unsupported comparator, \
-         so this pin cannot be satisfied by an unrelated write failure; got: {err}"
-    );
-
-    // Corroboration at the serializer's own level of abstraction: the sort that
-    // WOULD decide the row order is already correct, so only the serializer is
-    // missing. (Re-stated here because the case above proves a refusal, not a
-    // correct order.)
-    let sch = schema();
-    let mut sorted: Vec<i64> = INSERTION_ORDER.to_vec();
-    sorted.sort_by(|a, b| {
-        ClusteringKey::single(CK, Value::Time(*a))
-            .compare(&ClusteringKey::single(CK, Value::Time(*b)), &sch)
-            .expect("comparison itself is supported")
-    });
-    assert_eq!(
-        sorted,
-        EXPECTED.to_vec(),
-        "the row order the merge WOULD emit is already TimeType's BYTE_ORDER; \
-         only `serialize_value_for_clustering` blocks it reaching disk"
-    );
+    let data = write_rows_and_flush(&INSERTION_ORDER);
+    let offset = |nanos: i64| {
+        let mut framed = vec![8u8];
+        framed.extend_from_slice(&nanos.to_be_bytes());
+        data.windows(framed.len())
+            .position(|w| w == framed)
+            .unwrap_or_else(|| panic!("{nanos} is not in Data.db as [len=8][value]"))
+    };
+    let mut on_disk: Vec<i64> = INSERTION_ORDER.to_vec();
+    on_disk.sort_by_key(|&nanos| offset(nanos));
+    assert_eq!(on_disk, EXPECTED.to_vec(), "physical row order");
 }

@@ -533,10 +533,6 @@ impl V5CompressedLegacyParser {
                         }
                         return Ok(ParseStep::NeedMore);
                     }
-                    if self.peek_is_partition_header(data, offset) {
-                        // STRUCTURAL end: the next partition's header.
-                        return flush_and_emitted!(offset, true);
-                    }
                 }
                 DataRowOutcome::Declined => {
                     // The policy DECLINED the row with no error to report (#3782:

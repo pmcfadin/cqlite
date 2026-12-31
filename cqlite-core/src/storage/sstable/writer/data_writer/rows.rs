@@ -1028,41 +1028,7 @@ impl DataWriter {
         clustering_key: &crate::storage::write_engine::mutation::ClusteringKey,
         schema: &TableSchema,
     ) -> Result<()> {
-        // Build header: 2 bits per column
-        // 00 = PRESENT, 01 = EMPTY, 10 = NULL, 11 = reserved
-        let mut header = 0u64;
-        for (i, (_, value)) in clustering_key.columns.iter().enumerate() {
-            let state = match value {
-                Value::Null => 2, // NULL
-                _ => 0,           // PRESENT
-            };
-            header |= (state as u64) << (i * 2);
-        }
-
-        // Write header as VUInt
-        encode_unsigned(header, &mut self.buffer);
-
-        // Write values for PRESENT columns
-        for (i, (_, value)) in clustering_key.columns.iter().enumerate() {
-            if !matches!(value, Value::Null) {
-                // Get clustering column definition
-                if i >= schema.clustering_keys.len() {
-                    return Err(Error::Schema(format!(
-                        "Clustering key has more columns than schema: {} > {}",
-                        i + 1,
-                        schema.clustering_keys.len()
-                    )));
-                }
-                let cluster_col = &schema.clustering_keys[i];
-                let comparator = ComparatorType::from_data_type(&cluster_col.data_type)?;
-
-                // Write value bytes (type-specific encoding)
-                let value_bytes = serialize_value_for_clustering(value, &comparator)?;
-                self.buffer.extend_from_slice(&value_bytes);
-            }
-        }
-
-        Ok(())
+        serialize_clustering_prefix_into(clustering_key, schema, &mut self.buffer)
     }
 
     /// Write column bitmap

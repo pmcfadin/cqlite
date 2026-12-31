@@ -428,6 +428,7 @@ pub(crate) fn refuse_unwritable_schema(schema: &TableSchema) -> Result<()> {
 pub(crate) fn refuse_unwritable_mutation(schema: &TableSchema, mutation: &Mutation) -> Result<()> {
     use crate::storage::write_engine::mutation::CellOperation;
     refuse_unwritable_schema(schema)?;
+    refuse_unwritable_clustering(schema, mutation)?;
     for op in &mutation.operations {
         if let CellOperation::Write { column, value }
         | CellOperation::WriteWithTtl { column, value, .. } = op
@@ -436,6 +437,28 @@ pub(crate) fn refuse_unwritable_mutation(schema: &TableSchema, mutation: &Mutati
                 encode_vector_cell(&c.data_type, value)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// Encode every clustering key the mutation carries, as flush would (#4779).
+fn refuse_unwritable_clustering(schema: &TableSchema, mutation: &Mutation) -> Result<()> {
+    use crate::storage::write_engine::mutation::ClusteringBound;
+    let bounds = mutation
+        .range_tombstones
+        .iter()
+        .flat_map(|rt| [&rt.start, &rt.end])
+        .filter_map(|bound| match bound {
+            ClusteringBound::Inclusive(k) | ClusteringBound::Exclusive(k) => Some(k),
+            ClusteringBound::Bottom | ClusteringBound::Top => None,
+        });
+    for key in mutation.clustering_key.iter().chain(bounds) {
+        if key.columns.iter().any(|(_, v)| matches!(v, Value::Null)) {
+            return Err(Error::InvalidInput(
+                "a clustering column cannot be null".to_string(),
+            ));
+        }
+        serialize_clustering_prefix_to_vec(key, schema)?;
     }
     Ok(())
 }

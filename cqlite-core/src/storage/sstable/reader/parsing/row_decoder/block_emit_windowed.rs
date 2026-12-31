@@ -580,33 +580,6 @@ impl V5CompressedLegacyParser {
                                     );
                                     break; // End of block
                                 }
-
-                                // CRITICAL FIX (Issue #166): NO HEURISTICS - Try-parse approach
-                                //
-                                // Instead of guessing based on byte patterns (e.g., checking if flags <= 0x20
-                                // or validating key_len ranges), we ACTUALLY TRY TO PARSE the next structure.
-                                //
-                                // Why heuristics fail:
-                                // - Row with small value (e.g., boolean=0x0A) can look like key_len
-                                // - Row flags=0x00 or 0x20 pass "<= 0x20" checks meant for partitions
-                                // - Any byte-pattern guessing will eventually fail on edge cases
-                                //
-                                // The only reliable approach: try to parse as partition header.
-                                // If that succeeds, it's a partition. If it fails, continue with rows.
-                                if self.peek_is_partition_header(data, offset) {
-                                    debug!(
-                                        "V5CompressedLegacy: Partition {} complete: {} rows parsed (next partition detected at offset {})",
-                                        partition_index, row_count, offset
-                                    );
-                                    partition_complete = true;
-                                    break; // Next partition starts here
-                                }
-
-                                // Peek failed - not a partition header, so continue parsing rows
-                                debug!(
-                                    "V5CompressedLegacy: Partition {} - Continuing to row {} at offset {} (peek confirmed this is NOT a partition header)",
-                                    partition_index, row_count + 1, offset
-                                );
                             }
                             Err(e) => {
                                 // End of valid data in partition

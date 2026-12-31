@@ -309,15 +309,9 @@ impl V5CompressedLegacyParser {
                         if offset >= data.len() {
                             break;
                         }
-
-                        if self.peek_is_partition_header(data, offset) {
-                            tracing::debug!(
-                                "V5CompressedLegacy: Partition {} detected at offset {} after {} rows",
-                                partition_index + 1, offset, row_count
-                            );
-                            partition_complete = true;
-                            break;
-                        }
+                        // No look-ahead for a next partition header: Cassandra ends every
+                        // partition with END_OF_PARTITION, and a row's `flags, header` bytes
+                        // parse as a header when a clustering value is empty (#4782).
                     }
                     Err(e) => {
                         // Issue #3721: `Err` here is normally the end-of-partition

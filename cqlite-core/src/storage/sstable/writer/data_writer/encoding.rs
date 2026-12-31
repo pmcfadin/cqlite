@@ -670,62 +670,89 @@ pub(crate) fn range_tombstone_covers(
     after_start && before_end
 }
 
-/// Serialize value for clustering key (type-specific encoding)
+/// Serialize one clustering value with its framing.
 ///
-/// Fixed-width types: raw bytes (no length prefix)
-/// Variable-width types: VInt length + bytes
+/// The framing is the TYPE's property (Cassandra 5.0.8 `AbstractType.writeValue`): a type that
+/// overrides `valueLengthIfFixed` (boolean, int, float, bigint, double, timestamp, uuid,
+/// timeuuid) is written raw; every other type -- tinyint, smallint, date, time, decimal, varint,
+/// inet, text, blob and all frozen composites -- is `[unsigned vint length][bytes]` (#4778).
 pub(crate) fn serialize_value_for_clustering(
     value: &Value,
     comparator: &ComparatorType,
 ) -> Result<Vec<u8>> {
-    match (value, comparator) {
-        // Fixed-width types (no length prefix)
-        (Value::Boolean(b), ComparatorType::Boolean) => Ok(vec![if *b { 1 } else { 0 }]),
-        (Value::TinyInt(n), ComparatorType::TinyInt) => Ok(n.to_be_bytes().to_vec()),
-        (Value::SmallInt(n), ComparatorType::SmallInt) => Ok(n.to_be_bytes().to_vec()),
-        (Value::Integer(n), ComparatorType::Int) => Ok(n.to_be_bytes().to_vec()),
-        (Value::BigInt(n), ComparatorType::BigInt) => Ok(n.to_be_bytes().to_vec()),
-        (Value::Float32(f), ComparatorType::Float32) => Ok(f.to_bits().to_be_bytes().to_vec()),
-        (Value::Float(f), ComparatorType::Float) => Ok(f.to_bits().to_be_bytes().to_vec()),
-        (Value::Timestamp(millis), ComparatorType::Timestamp) => Ok(millis.to_be_bytes().to_vec()),
-        (Value::Date(days), ComparatorType::Date) => {
-            // Cassandra DATE in clustering keys: stored as unsigned int with Integer.MIN_VALUE offset
-            let stored = days.wrapping_sub(i32::MIN) as u32;
-            let mut result = Vec::new();
-            encode_unsigned(4, &mut result);
-            result.extend_from_slice(&stored.to_be_bytes());
-            Ok(result)
-        }
-        (Value::Uuid(bytes), ComparatorType::Uuid | ComparatorType::TimeUuid) => Ok(bytes.to_vec()),
+    let mut out = Vec::new();
+    serialize_clustering_value_into(value, comparator, &mut out)?;
+    Ok(out)
+}
 
-        // Variable-width types (VInt length + bytes)
-        (Value::Text(s), ComparatorType::Text) => {
-            let bytes = s.as_ref();
-            let mut result = Vec::new();
-            encode_unsigned(bytes.len() as u64, &mut result);
-            result.extend_from_slice(bytes);
-            Ok(result)
-        }
-        (Value::Blob(bytes), ComparatorType::Blob) => {
-            let mut result = Vec::new();
-            encode_unsigned(bytes.len() as u64, &mut result);
-            result.extend_from_slice(bytes);
-            Ok(result)
-        }
-
-        // Frozen collections as clustering keys: serialize the full collection bytes with VInt length prefix
-        (Value::Frozen(inner), _) => {
-            let bytes = serialize_value(inner)?;
-            let mut result = Vec::new();
-            encode_unsigned(bytes.len() as u64, &mut result);
-            result.extend_from_slice(&bytes);
-            Ok(result)
-        }
-
-        _ => Err(Error::InvalidInput(format!(
+/// [`serialize_value_for_clustering`] appending to `out` with no temporary (#1673).
+fn serialize_clustering_value_into(
+    value: &Value,
+    comparator: &ComparatorType,
+    out: &mut Vec<u8>,
+) -> Result<()> {
+    use ComparatorType as C;
+    let custom = |name: &str| matches!(comparator, C::Custom(c) if c.eq_ignore_ascii_case(name));
+    let fixed = matches!(
+        (value, comparator),
+        (Value::Boolean(_), C::Boolean)
+            | (Value::Integer(_), C::Int)
+            | (Value::BigInt(_), C::BigInt)
+            | (Value::Float32(_), C::Float32)
+            | (Value::Float(_), C::Float)
+            | (Value::Timestamp(_), C::Timestamp)
+            | (Value::Uuid(_), C::Uuid | C::TimeUuid)
+    );
+    if fixed {
+        return serialize_value_into(value, out);
+    }
+    let variable = match value {
+        Value::TinyInt(_) => matches!(comparator, C::TinyInt),
+        Value::SmallInt(_) => matches!(comparator, C::SmallInt),
+        Value::Date(_) => matches!(comparator, C::Date),
+        Value::Time(_) => custom("time"),
+        Value::Inet(_) => custom("inet"),
+        Value::Decimal { .. } => matches!(comparator, C::Decimal),
+        Value::Varint(_) => matches!(comparator, C::Varint),
+        Value::Text(_) => matches!(comparator, C::Text),
+        Value::Blob(_) => matches!(comparator, C::Blob),
+        // Frozen collections, tuples and UDTs carry their own inner framing.
+        Value::Frozen(_)
+        | Value::List(_)
+        | Value::Set(_)
+        | Value::Map(_)
+        | Value::Tuple(_)
+        | Value::Udt(_) => true,
+        _ => false,
+    };
+    if !variable {
+        return Err(Error::InvalidInput(format!(
             "Type mismatch or unsupported clustering type: value={:?}, comparator={:?}",
             value, comparator
-        ))),
+        )));
+    }
+    // The length precedes the bytes but is known only after them: append it, then rotate.
+    let start = out.len();
+    match value {
+        Value::Frozen(inner) => serialize_value_into(inner, out)?,
+        other => serialize_value_into(other, out)?,
+    }
+    let body = out.len() - start;
+    encode_unsigned(body as u64, out);
+    let prefix = out.len() - start - body;
+    out[start..].rotate_right(prefix);
+    Ok(())
+}
+
+/// Whether this clustering value is written as the header's EMPTY state, with no value bytes.
+///
+/// A row's clustering value is never null in Cassandra, so the reader's `Null` for an empty
+/// fixed-width or numeric value is written back as EMPTY.
+fn is_empty_clustering_value(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Empty(_) => true,
+        Value::Text(bytes) | Value::Blob(bytes) => bytes.is_empty(),
+        _ => false,
     }
 }
 
@@ -733,7 +760,7 @@ pub(crate) fn serialize_value_for_clustering(
 ///
 /// Format (same as the clustering prefix written in Data.db rows):
 /// ```text
-/// [header: unsigned VInt]   ← 2 bits per column: 00=present, 10=null
+/// [header: unsigned VInt]   ← 2 bits per column: 00=present, 01=empty
 /// [value bytes…]            ← type-specific bytes for each PRESENT column
 /// ```
 ///
@@ -743,20 +770,28 @@ pub(super) fn serialize_clustering_prefix_to_vec(
     clustering_key: &ClusteringKey,
     schema: &TableSchema,
 ) -> Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    serialize_clustering_prefix_into(clustering_key, schema, &mut buf)?;
+    Ok(buf)
+}
+
+/// [`serialize_clustering_prefix_to_vec`] appending to `buf`, for the per-row writer (#1673).
+pub(super) fn serialize_clustering_prefix_into(
+    clustering_key: &ClusteringKey,
+    schema: &TableSchema,
+    buf: &mut Vec<u8>,
+) -> Result<()> {
     let mut header = 0u64;
     for (i, (_, value)) in clustering_key.columns.iter().enumerate() {
-        let state: u64 = match value {
-            Value::Null => 2, // NULL
-            _ => 0,           // PRESENT
-        };
+        // `ClusteringPrefix.Serializer.makeHeader` (5.0.8): 1 = empty, 0 = present.
+        let state = u64::from(is_empty_clustering_value(value));
         header |= state << (i * 2);
     }
 
-    let mut buf: Vec<u8> = Vec::new();
-    encode_unsigned(header, &mut buf);
+    encode_unsigned(header, buf);
 
     for (i, (_, value)) in clustering_key.columns.iter().enumerate() {
-        if !matches!(value, Value::Null) {
+        if !is_empty_clustering_value(value) {
             if i >= schema.clustering_keys.len() {
                 return Err(crate::error::Error::Schema(format!(
                     "Clustering key index {} out of range (schema has {})",
@@ -766,12 +801,11 @@ pub(super) fn serialize_clustering_prefix_to_vec(
             }
             let cluster_col = &schema.clustering_keys[i];
             let comparator = ComparatorType::from_data_type(&cluster_col.data_type)?;
-            let value_bytes = serialize_value_for_clustering(value, &comparator)?;
-            buf.extend_from_slice(&value_bytes);
+            serialize_clustering_value_into(value, &comparator, buf)?;
         }
     }
 
-    Ok(buf)
+    Ok(())
 }
 
 // Promoted-index (`IndexInfo`) `ClusteringPrefix` serialization lives in the

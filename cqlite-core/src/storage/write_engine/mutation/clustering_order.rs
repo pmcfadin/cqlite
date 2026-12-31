@@ -44,6 +44,12 @@ pub(super) fn compare_values(a: &Value, b: &Value) -> Result<Ordering> {
         (Null, _) => Ok(Ordering::Less),
         (_, Null) => Ok(Ordering::Greater),
 
+        // The empty value sorts before every value of its type, and reverses with a DESC
+        // column (`Int32Type.compareCustom`; #4778).
+        (Empty(a), Empty(b)) => Ok(a.cmp(b)),
+        (Empty(_), _) => Ok(Ordering::Less),
+        (_, Empty(_)) => Ok(Ordering::Greater),
+
         (Boolean(a), Boolean(b)) => Ok(a.cmp(b)),
         (TinyInt(a), TinyInt(b)) => Ok(a.cmp(b)),
         (SmallInt(a), SmallInt(b)) => Ok(a.cmp(b)),
@@ -59,22 +65,6 @@ pub(super) fn compare_values(a: &Value, b: &Value) -> Result<Ordering> {
         // which since #3935 it does for EVERY arm, `Time` included, and with
         // `types::comparator::custom::compare_time`.
         //
-        // ONE DECLARED EXCEPTION to that "EVERY arm" claim, recorded because the
-        // sentence above is a claim about code and would otherwise be false as
-        // written (issue #3805, lead ruling Q2): this function does NOT handle
-        // `Value::Empty`, the empty-buffer sentinel, which falls through to the
-        // mismatched-variant `Err` below while `Value::partial_cmp` sorts it
-        // strictly FIRST. Deliberate, not an oversight: `Value::Empty` arises
-        // from a multicell collection's CELL PATH (a map key), and a CLUSTERING
-        // value never decodes to it, so the divergent input cannot occur here --
-        // adding an untested arm to this hot merge path to satisfy an
-        // unreachable invariant is the worse trade. IF a clustering value ever
-        // CAN decode to `Value::Empty` (an empty clustering component is legal
-        // to Cassandra's storage engine -- see `cql3/UpdateParameters.java:88-101`
-        // at `cassandra-5.0.8`, which forbids it in CQL for COMPACT TABLES only),
-        // this function needs an `Empty` arm ordering it FIRST, matching
-        // `Int32Type.compareCustom` (`db/marshal/Int32Type.java:61-71`) and
-        // `Value::partial_cmp`.
         (Float32(a), Float32(b)) => Ok(crate::float_cmp::cassandra_float_cmp(*a, *b)),
         (Float(a), Float(b)) => Ok(crate::float_cmp::cassandra_double_cmp(*a, *b)),
         (Text(a), Text(b)) => Ok(a.cmp(b)),
@@ -135,6 +125,11 @@ pub(super) fn compare_values(a: &Value, b: &Value) -> Result<Ordering> {
                 }
             }
             Ok(a.len().cmp(&b.len()))
+        }
+
+        // `IntegerType`, `DecimalType` and `UserType` order, shared with set/map elements.
+        (Varint(_), Varint(_)) | (Decimal { .. }, Decimal { .. }) | (Udt(_), Udt(_)) => {
+            Ok(crate::storage::sstable::writer::data_writer::compare_collection_elements(a, b))
         }
 
         // Frozen wrapper: compare inner values

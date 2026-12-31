@@ -31,6 +31,8 @@
 
 #![cfg(feature = "write-support")]
 
+#[path = "write_read_roundtrip/clustering_framing.rs"]
+mod clustering_framing;
 #[path = "write_read_roundtrip/data_multi.rs"]
 mod data_multi;
 #[path = "write_read_roundtrip/data_single.rs"]

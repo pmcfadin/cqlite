@@ -875,19 +875,19 @@ fn fixture_composite_desc_clustering_jsonl_parity() {
 // (manifest: cass.data_db_decode.clustering_bounds.null_vs_empty)
 //
 // A static row has an ABSENT (null) clustering — the prefix is OMITTED entirely.
-// A clustered row with an EMPTY text clustering carries a clustering header
-// (PRESENT) followed by a ZERO-LENGTH value. These are byte-distinct, and this
-// test asserts both at absolute offsets. No Cassandra fixture isolates a
-// 0-length text clustering, so this is covered by the deterministic writer path
-// (and the static/absent side is also cross-checked against the real fixture in
-// Section 2).
+// A clustered row with an EMPTY text clustering carries a clustering header with
+// the column's EMPTY bit (`ClusteringPrefix.Serializer.makeHeader`, 5.0.8) and
+// no value bytes. These are byte-distinct, and this test asserts both at
+// absolute offsets. Cassandra-written bytes for an empty clustering are compared
+// in `write_read_roundtrip/clustering_framing.rs` (#4778); the static/absent
+// side is cross-checked against the real fixture in Section 2.
 // ===========================================================================
 
 /// EMPTY (present, zero-length) vs ABSENT (omitted) clustering, byte-for-byte.
 #[test]
 fn null_vs_empty_clustering_value_byte_distinction() {
     // (a) EMPTY text clustering: a clustered row with ck = "" → clustering
-    //     header PRESENT (0) followed by a ZERO-length VInt, then row_size.
+    //     header EMPTY (1), no value bytes, then row_size.
     let schema = text_clustering_schema();
     let ck_empty = ClusteringKey::single("ck", Value::text(String::new()));
     let m_empty = Mutation::new(
@@ -906,23 +906,15 @@ fn null_vs_empty_clustering_value_byte_distinction() {
         0,
         "empty-clustering row is a regular (non-static) row; it MUST carry a prefix"
     );
-    // Clustering header: single column PRESENT → 0.
+    // Clustering header: single column EMPTY → 1.
     let header = read_uvint_loc(&bytes, flags.end());
     fail_vint(
         header,
-        0,
-        "empty-clustering header (column PRESENT, not absent)",
+        1,
+        "empty-clustering header (column EMPTY, not absent)",
     );
-    // The PRESENT text value is a zero-length VInt (EMPTY, not NULL/absent).
-    let len = read_uvint_loc(&bytes, header.end());
-    fail_vint(
-        len,
-        0,
-        "EMPTY text clustering value must be a PRESENT zero-length value \
-         (distinct from an absent/static clustering which omits the prefix)",
-    );
-    // row_size follows immediately after the zero-length value.
-    let row_size = read_uvint_loc(&bytes, len.end());
+    // row_size follows the header immediately: an EMPTY value has no bytes.
+    let row_size = read_uvint_loc(&bytes, header.end());
     let prev_size = read_uvint_loc(&bytes, row_size.end());
     fail_vint(
         prev_size,
@@ -987,28 +979,16 @@ fn null_vs_empty_clustering_value_byte_distinction() {
     // + a zero-length value that the static/absent row omits entirely.
     let empty_row_size_off_after_flags = row_size.start - flags.end();
     let absent_row_size_off_after_flags = s_row_size.start - sflags.end();
-    assert_ne!(
-        empty_row_size_off_after_flags, absent_row_size_off_after_flags,
-        "EMPTY vs ABSENT clustering must be byte-distinct: in the EMPTY layout \
-         row_size begins {empty_row_size_off_after_flags} byte(s) after the flag byte \
-         (clustering header + zero-length value), but in the static/ABSENT layout it \
-         begins {absent_row_size_off_after_flags} byte(s) after — if these were equal \
-         the EMPTY clustering header/length would have leaked into (or been dropped \
-         from) the static row layout"
-    );
-    // Concretely: EMPTY consumes the clustering header + len VInt the absent row
-    // does not; the static layout's row_size sits exactly one byte (the extended
+    // Concretely: EMPTY consumes the clustering header the absent row does not; the static layout's row_size sits exactly one byte (the extended
     // flags) past the leading flag byte.
     assert_eq!(
-        empty_row_size_off_after_flags,
-        header.len + len.len,
-        "EMPTY layout row_size must sit exactly past the clustering header + \
-         zero-length value VInt"
+        empty_row_size_off_after_flags, header.len,
+        "EMPTY layout row_size must sit exactly past the clustering header"
     );
     assert_eq!(
         absent_row_size_off_after_flags, sext.len,
         "static/ABSENT layout row_size must sit exactly past the extended-flags \
-         byte (no clustering header/length in between)"
+         byte (no clustering header in between)"
     );
 }
 

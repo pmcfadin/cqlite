@@ -244,6 +244,13 @@ const DISPOSITIONS: &[(&str, &str, Disposition)] = &[
         "serialize_value_for_clustering",
         RefusesNoSentinelArm,
     ),
+    // The same, appending: the clustering header writes a sentinel as the EMPTY state and never
+    // calls this (#4778).
+    (
+        "storage/sstable/writer/data_writer/encoding.rs",
+        "serialize_clustering_value_into",
+        RefusesNoSentinelArm,
+    ),
     // ── the declared-type encoder for vector-bearing columns (#4764) ──
     (
         "storage/sstable/writer/data_writer/typed_wire.rs",

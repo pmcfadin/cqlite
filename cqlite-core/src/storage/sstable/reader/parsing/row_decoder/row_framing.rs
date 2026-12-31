@@ -1505,6 +1505,7 @@ impl V5CompressedLegacyParser {
             T::BigInt | T::Double | T::Timestamp => Some(8),
             T::Uuid | T::TimeUuid => Some(16),
             T::Frozen(inner) => Self::clustering_fixed_width(inner),
+            T::Vector(element, n) => Self::clustering_fixed_width(element)?.checked_mul(*n),
             _ => None,
         }
     }

@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Rewriting a vector column wrote it as a list and reported success (#4764). Vectors, including
   those frozen or nested inside other types, are now written as `VectorType` writes them.
+- **Clustering values are framed as Cassandra frames them (#4778, #4779).** `tinyint` and `smallint`
+  clustering values were written without their length prefix, which corrupted the SSTable. `decimal`,
+  `varint`, `inet` and `time` were accepted and then failed at flush. An empty value is now written
+  as the header's empty state and keeps Cassandra's order on `DESC` columns. A clustering value the
+  writer cannot encode, or a null one, is refused before the WAL.
+- **Reading a partition with an empty clustering value after its first row (#4782)** no longer fails
+  with a corruption error. `vector<float, n>` clustering columns are now readable.
 - Rewriting a counter table replaced each counter context with a bare total (#4765). Compaction,
   maintenance, salvage, rebuild and the write path now refuse counter tables and write nothing.
 
