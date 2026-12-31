@@ -14,8 +14,6 @@ use crate::cql::ast::{CqlBinaryOperator, CqlExpression, CqlLiteral, CqlTable, Cq
 #[cfg(feature = "write-support")]
 use crate::schema::TableSchema;
 #[cfg(feature = "write-support")]
-use crate::storage::write_engine::mutation::{ClusteringBound, ClusteringKey, RangeTombstone};
-#[cfg(feature = "write-support")]
 use crate::types::Value;
 #[cfg(feature = "write-support")]
 use crate::Error;
@@ -93,9 +91,9 @@ fn collect_equality_bindings(
 /// A single range predicate extracted from a DELETE WHERE clause (e.g. `ck > 'a'`).
 #[cfg(feature = "write-support")]
 pub(super) struct RangePredicate {
-    column: String,
-    operator: CqlBinaryOperator,
-    value: CqlExpression,
+    pub(super) column: String,
+    pub(super) operator: CqlBinaryOperator,
+    pub(super) value: CqlExpression,
 }
 
 /// Equality and range predicates extracted from a DELETE WHERE clause.
@@ -189,80 +187,6 @@ fn collect_delete_predicates(
     Ok(())
 }
 
-/// Build `RangeTombstone` values from a set of range predicates.
-///
-/// **Limitation**: This currently only produces correct results for tables with
-/// a single clustering key column. For multi-column clustering keys, each bound
-/// is constructed from a single column's value, which may not produce the
-/// intended composite range.
-///
-/// All range predicates must reference clustering key columns. The function
-/// produces a single `RangeTombstone` covering the intersection of all bounds.
-#[cfg(feature = "write-support")]
-pub(super) fn build_range_tombstones(
-    range_predicates: &[RangePredicate],
-    schema: &TableSchema,
-    timestamp_micros: i64,
-) -> Result<Vec<RangeTombstone>, Error> {
-    let ordered_ck = schema.ordered_clustering_keys();
-    let ck_names: Vec<String> = ordered_ck.iter().map(|c| c.name.to_lowercase()).collect();
-
-    // Validate all range predicates reference clustering columns
-    for pred in range_predicates {
-        if !ck_names.contains(&pred.column) {
-            return Err(Error::InvalidInput(format!(
-                "Range predicate on non-clustering column '{}'; only clustering key columns support range deletions",
-                pred.column
-            )));
-        }
-    }
-
-    // Build bounds: find lower and upper for each clustering column
-    let mut lower_bound: Option<ClusteringBound> = None;
-    let mut upper_bound: Option<ClusteringBound> = None;
-
-    for pred in range_predicates {
-        let ck_col = ordered_ck
-            .iter()
-            .find(|c| c.name.to_lowercase() == pred.column)
-            .ok_or_else(|| {
-                Error::InvalidInput(format!(
-                    "Internal: clustering column '{}' missing after validation",
-                    pred.column
-                ))
-            })?;
-        let cql_type = cached_parse(&ck_col.data_type)?;
-        let value = expression_to_value(&pred.value, &cql_type)?;
-        if matches!(value, Value::Null) {
-            return Err(super::row_liveness::null_key(&ck_col.name));
-        }
-        let ck = ClusteringKey::new(vec![(ck_col.name.clone(), value)]);
-
-        match pred.operator {
-            CqlBinaryOperator::Gt => {
-                lower_bound = Some(ClusteringBound::Exclusive(ck));
-            }
-            CqlBinaryOperator::Ge => {
-                lower_bound = Some(ClusteringBound::Inclusive(ck));
-            }
-            CqlBinaryOperator::Lt => {
-                upper_bound = Some(ClusteringBound::Exclusive(ck));
-            }
-            CqlBinaryOperator::Le => {
-                upper_bound = Some(ClusteringBound::Inclusive(ck));
-            }
-            _ => unreachable!("only Lt/Le/Gt/Ge reach build_range_tombstones"),
-        }
-    }
-
-    Ok(vec![RangeTombstone {
-        start: lower_bound.unwrap_or(ClusteringBound::Bottom),
-        end: upper_bound.unwrap_or(ClusteringBound::Top),
-        deletion_time: timestamp_micros,
-        local_deletion_time: wall_clock_local_deletion_time(),
-    }])
-}
-
 /// Resolved partition key and clustering key columns from a WHERE clause.
 #[cfg(feature = "write-support")]
 pub(super) struct ResolvedKeys {
@@ -285,6 +209,25 @@ pub(super) fn resolve_key_bindings(
 ) -> Result<ResolvedKeys, Error> {
     let ordered_pk = schema.ordered_partition_keys();
     let ordered_ck = schema.ordered_clustering_keys();
+
+    // Every binding restricts one key column, once (#4754): nothing is silently dropped.
+    for (i, (name, _)) in bindings.iter().enumerate() {
+        let is_key = ordered_pk
+            .iter()
+            .map(|c| &c.name)
+            .chain(ordered_ck.iter().map(|c| &c.name))
+            .any(|key| key.to_lowercase() == *name);
+        if !is_key {
+            return Err(Error::InvalidInput(format!(
+                "Non PRIMARY KEY columns found in where clause: {name}"
+            )));
+        }
+        if bindings[..i].iter().any(|(earlier, _)| earlier == name) {
+            return Err(Error::InvalidInput(format!(
+                "{name} cannot be restricted by more than one relation if it includes an Equal"
+            )));
+        }
+    }
 
     // Resolve partition key values (required)
     let mut pk_columns: Vec<(String, Value)> = Vec::with_capacity(ordered_pk.len());

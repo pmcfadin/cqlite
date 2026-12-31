@@ -371,7 +371,7 @@ impl DataWriter {
 
         // Clustering header + values (only when the bound carries values).
         if let Some(ck) = clustering {
-            self.write_clustering_prefix(ck, schema)?;
+            self.write_bound_clustering(ck, schema)?;
         }
 
         // Deletion time: Cassandra canonical order (markedForDeleteAt first,
@@ -463,7 +463,7 @@ impl DataWriter {
         }
         self.buffer
             .write_all(&(cluster_count as u16).to_be_bytes())?;
-        self.write_clustering_prefix(clustering, schema)?;
+        self.write_bound_clustering(clustering, schema)?;
 
         // Reject only a genuine below-baseline ordering violation in normal
         // (non-negative i32) time space; a far-future LDT (negative as i32) is

@@ -28,6 +28,7 @@ mod builders;
 #[cfg(feature = "write-support")]
 mod codec;
 #[cfg(feature = "write-support")]
+mod delete_restrictions;
 mod delta_helpers;
 #[cfg(feature = "write-support")]
 mod nulls;

@@ -8,9 +8,11 @@
 #[cfg(feature = "write-support")]
 use super::codec::{expression_to_value, json_value_to_cql_value};
 #[cfg(feature = "write-support")]
+use super::delete_restrictions::{delete_target, DeleteTarget};
+#[cfg(feature = "write-support")]
 use super::delta_helpers::{
-    build_range_tombstones, extract_delete_predicates, extract_timestamp, extract_ttl,
-    extract_where_bindings, resolve_key_bindings, validate_table, wall_clock_local_deletion_time,
+    extract_delete_predicates, extract_timestamp, extract_ttl, extract_where_bindings,
+    resolve_key_bindings, validate_table, wall_clock_local_deletion_time,
 };
 #[cfg(feature = "write-support")]
 use crate::cql::ast::{
@@ -25,7 +27,8 @@ use crate::storage::sstable::writer::data_writer::{
 };
 #[cfg(feature = "write-support")]
 use crate::storage::write_engine::mutation::{
-    CellOperation, ClusteringKey, Mutation, PartitionKey, PartitionTombstone, TableId,
+    CellOperation, ClusteringKey, Mutation, PartitionKey, PartitionTombstone,
+    RangeTombstone, TableId,
 };
 #[cfg(feature = "write-support")]
 use crate::types::Value;
@@ -415,65 +418,65 @@ pub(crate) fn delete_to_mutation(
     let predicates = extract_delete_predicates(&delete.where_clause)?;
     let keys = resolve_key_bindings(&predicates.equality_bindings, schema)?;
 
+    let target = delete_target(&predicates, &keys.clustering, schema)?;
     let partition_key = PartitionKey::new(keys.partition);
-    let clustering_key = if keys.clustering.is_empty() {
-        None
-    } else {
-        Some(ClusteringKey::new(keys.clustering))
-    };
 
     // DELETE does not use TTL
     let timestamp_micros = extract_timestamp(&delete.using)?;
 
-    // Determine if this is a partition-level delete:
-    // No clustering keys specified AND no specific columns AND table has clustering columns
-    // AND no range predicates → generate a partition tombstone instead of a row tombstone
-    let has_clustering_columns = !schema.clustering_keys.is_empty();
-    let is_partition_delete = clustering_key.is_none()
-        && delete.columns.is_empty()
-        && has_clustering_columns
-        && predicates.range_predicates.is_empty();
-
-    // Build operations: partition tombstone, row delete, range tombstone, or per-column deletes
-    let operations: Vec<CellOperation> = if is_partition_delete {
-        // Partition tombstone: no cell operations needed
-        vec![]
-    } else if delete.columns.is_empty() {
-        if predicates.range_predicates.is_empty() {
-            vec![CellOperation::DeleteRow]
-        } else {
-            // Range tombstone — no row-level operation required
-            vec![]
-        }
-    } else {
-        delete
-            .columns
+    let columns = &delete.columns;
+    let static_columns = !columns.is_empty()
+        && columns
             .iter()
-            .map(|col_id| CellOperation::Delete {
-                column: col_id.name.clone(),
-                // CQL DELETE has no per-cell surfaced LDT; the writer derives it
-                // from the mutation timestamp (historical behavior, #921 finding 2).
-                local_deletion_time: None,
-            })
-            .collect()
-    };
+            .all(|c| schema.get_column(&c.name).is_some_and(|c| c.is_static));
+    if static_columns && !matches!(target, DeleteTarget::Partition) {
+        return Err(Error::InvalidInput(
+            "Invalid restrictions on clustering columns since the DELETE statement modifies \
+             only static columns"
+                .to_string(),
+        ));
+    }
+    if !columns.is_empty() && matches!(target, DeleteTarget::Range(..) | DeleteTarget::Nothing) {
+        return Err(Error::InvalidInput(
+            "Range deletions are not supported for specific columns".to_string(),
+        ));
+    }
 
-    // Build partition tombstone if this is a partition-level delete
-    let partition_tombstone = if is_partition_delete {
-        Some(PartitionTombstone {
+    let mut clustering_key = None;
+    let mut operations: Vec<CellOperation> = columns
+        .iter()
+        .map(|col_id| CellOperation::Delete {
+            column: col_id.name.clone(),
+            // CQL DELETE has no per-cell surfaced LDT; the writer derives it
+            // from the mutation timestamp (historical behavior, #921 finding 2).
+            local_deletion_time: None,
+        })
+        .collect();
+    let mut partition_tombstone = None;
+    let mut range_tombstones = vec![];
+    match target {
+        DeleteTarget::Partition if columns.is_empty() => {
+            partition_tombstone = Some(PartitionTombstone {
+                deletion_time: timestamp_micros,
+                local_deletion_time: wall_clock_local_deletion_time(),
+            });
+        }
+        DeleteTarget::Partition => {}
+        DeleteTarget::Row(key) => {
+            clustering_key = Some(key);
+            if columns.is_empty() {
+                operations.push(CellOperation::DeleteRow);
+            }
+        }
+        DeleteTarget::Range(start, end) => range_tombstones.push(RangeTombstone {
+            start,
+            end,
             deletion_time: timestamp_micros,
             local_deletion_time: wall_clock_local_deletion_time(),
-        })
-    } else {
-        None
-    };
-
-    // Build range tombstones from range predicates (if any)
-    let range_tombstones = if predicates.range_predicates.is_empty() {
-        vec![]
-    } else {
-        build_range_tombstones(&predicates.range_predicates, schema, timestamp_micros)?
-    };
+        }),
+        // Writes nothing: with no marker (below) the mutation is vacuous.
+        DeleteTarget::Nothing => {}
+    }
 
     // Row/cell tombstones (DeleteRow / Delete) must carry their localDeletionTime
     // from the wall clock, consistent with partition and range tombstones above.

@@ -648,26 +648,9 @@ pub(crate) fn range_tombstone_covers(
     clustering_key: Option<&ClusteringKey>,
     schema: &TableSchema,
 ) -> bool {
-    use std::cmp::Ordering;
-
-    let Some(ck) = clustering_key else {
-        return false;
-    };
-    let cmp = |bound: &ClusteringKey| ck.compare(bound, schema).unwrap_or_else(|_| ck.cmp(bound));
-
-    let after_start = match &rt.start {
-        ClusteringBound::Inclusive(b) => cmp(b) != Ordering::Less,
-        ClusteringBound::Exclusive(b) => cmp(b) == Ordering::Greater,
-        ClusteringBound::Bottom => true,
-        ClusteringBound::Top => false,
-    };
-    let before_end = match &rt.end {
-        ClusteringBound::Inclusive(b) => cmp(b) != Ordering::Greater,
-        ClusteringBound::Exclusive(b) => cmp(b) == Ordering::Less,
-        ClusteringBound::Top => true,
-        ClusteringBound::Bottom => false,
-    };
-    after_start && before_end
+    clustering_key.is_some_and(|ck| {
+        crate::storage::write_engine::mutation::clustering_shape::covers(rt, ck, schema)
+    })
 }
 
 /// Serialize value for clustering key (type-specific encoding)

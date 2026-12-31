@@ -91,7 +91,7 @@ impl<S: TraceSink> KWayMerger<S> {
 
     /// Coalesce the range tombstones of a SINGLE partition into a disjoint,
     /// clustering-sorted sequence (helper for [`Self::coalesce_range_tombstones`]).
-    pub(in super::super) fn coalesce_partition_range_tombstones(
+    pub(crate) fn coalesce_partition_range_tombstones(
         ranges: Vec<RangeTombstone>,
         schema: &TableSchema,
     ) -> Vec<RangeTombstone> {

@@ -3,7 +3,7 @@
 //! Represents INSERT, UPDATE, DELETE operations as structured mutations.
 //! Supports cell-level operations with timestamps and TTL.
 //!
-//! This module implements the core data types for M5 write support:
+//! The core data types for M5 write support:
 //! - `Mutation`: Represents a write operation (INSERT, UPDATE, DELETE)
 //! - `DecoratedKey`: Token + raw key bytes for partition ordering
 //! - `PartitionKey`: Multi-column partition key with schema-aware encoding
@@ -11,6 +11,7 @@
 //! - `CellOperation`: Cell-level write/delete operations
 
 mod clustering_order;
+pub(crate) mod clustering_shape;
 mod row_marker;
 use self::clustering_order::{compare_values, compare_values_typed};
 pub use self::row_marker::{MarkerMode, RowMarker};

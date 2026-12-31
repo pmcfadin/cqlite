@@ -638,11 +638,8 @@ impl WriteEngine {
                 // later corruption but skip further application.
                 return Ok(());
             }
-            match mutation.decorated_key(&config.schema) {
-                Ok(decorated_key) => match memtable.insert_with_key(decorated_key, mutation) {
-                    Ok(()) => recovered += 1,
-                    Err(e) => apply_error = Some(e),
-                },
+            match memtable.insert_replayed(mutation, &config.schema) {
+                Ok(()) => recovered += 1,
                 Err(e) => apply_error = Some(e),
             }
             Ok(())
@@ -923,6 +920,7 @@ impl WriteEngine {
         }
 
         reject_counter_cells(&mutation)?;
+        mutation.check_clustering(&self.config.schema)?;
 
         self.acceptor.accept(mutation)
     }

@@ -252,6 +252,7 @@ mod cell_path;
 /// TimeUUID cell paths for new list elements (#4739).
 mod cell_path_clock;
 mod cells;
+mod clustering_guard;
 mod collection_order;
 /// Multi-cell assignment, append and cell reconciliation (#4739, #4741).
 mod collection_overwrite;
