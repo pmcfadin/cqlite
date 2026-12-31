@@ -145,8 +145,7 @@ fn test_only_live_markers_finalize_to_zero() {
     assert!(meta.tombstone_histogram.is_empty());
 
     meta.finalize();
-    // EncodingStats.java:69,87: an unset minimum is TIMESTAMP_EPOCH.
-    assert_eq!(meta.min_timestamp, 1_442_880_000_000_000);
+    assert_eq!(meta.min_timestamp, 0);
     assert_eq!(meta.max_timestamp, 0);
     assert_eq!(meta.min_local_deletion_time, 0);
     assert_eq!(meta.max_local_deletion_time, 0);
@@ -170,8 +169,7 @@ fn test_statistics_metadata_finalize() {
     meta.finalize();
 
     // Should normalize sentinel values to 0
-    // EncodingStats.java:69,87: an unset minimum is TIMESTAMP_EPOCH.
-    assert_eq!(meta.min_timestamp, 1_442_880_000_000_000);
+    assert_eq!(meta.min_timestamp, 0);
     assert_eq!(meta.max_timestamp, 0);
     assert_eq!(meta.min_local_deletion_time, 0);
     assert_eq!(meta.max_local_deletion_time, 0);

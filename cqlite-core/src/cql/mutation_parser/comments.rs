@@ -11,7 +11,7 @@ use crate::error::Result;
 /// (`src/antlr/Lexer.g` `COMMENT`, `MULTILINE_COMMENT`). Quoted strings, quoted identifiers and
 /// `$$` literals are left alone. An unterminated `/*` stays and fails to parse. A line comment
 /// may also end at the end of the input, where callers have already trimmed the newline.
-pub(crate) fn without_comments(statement: &str) -> Cow<'_, str> {
+fn without_comments(statement: &str) -> Cow<'_, str> {
     if !["--", "//", "/*"].iter().any(|m| statement.contains(m)) {
         return Cow::Borrowed(statement);
     }
@@ -36,6 +36,21 @@ pub(crate) fn without_comments(statement: &str) -> Cow<'_, str> {
         rest = tail;
     }
     Cow::Owned(out)
+}
+
+/// `statement` from its first token on: leading whitespace and comments skipped, nothing copied.
+pub(crate) fn after_leading_comments(statement: &str) -> &str {
+    let mut rest = statement.trim_start();
+    loop {
+        let skipped = if rest.starts_with("--") || rest.starts_with("//") {
+            rest.find(['\n', '\r']).unwrap_or(rest.len())
+        } else if let Some(end) = rest.strip_prefix("/*").and_then(|body| body.find("*/")) {
+            end + 4
+        } else {
+            return rest;
+        };
+        rest = rest.split_at(skipped).1.trim_start();
+    }
 }
 
 /// Parse one whole write statement: comments hidden, any trailing `;`s (`src/antlr/Cql.g` `query`),

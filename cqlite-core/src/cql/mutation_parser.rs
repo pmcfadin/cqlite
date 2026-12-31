@@ -19,7 +19,7 @@ use nom::{
 
 mod comments;
 mod insert;
-pub(crate) use comments::without_comments;
+pub(crate) use comments::after_leading_comments;
 pub use insert::parse_insert_statement;
 pub(crate) use insert::parse_insert_with_default;
 use insert::{insert_statement_impl, refuse_default_unset};
@@ -49,7 +49,7 @@ fn starts_with_ascii_ci(input: &str, keyword: &str) -> bool {
 }
 
 /// Enforce the shared [`MAX_INPUT_LENGTH`] DoS guard (Issue #402).
-pub(crate) fn check_input_length(input: &str) -> Result<()> {
+fn check_input_length(input: &str) -> Result<()> {
     if input.len() > MAX_INPUT_LENGTH {
         return Err(ParserError::resource_limit(
             "input_length",

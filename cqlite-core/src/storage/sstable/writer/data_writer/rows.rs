@@ -271,6 +271,7 @@ impl DataWriter {
                             }
                             complex_element_ops.push(MergedOp {
                                 now_seconds,
+                                derives_liveness: derives,
                                 op,
                                 timestamp_micros: *marked_for_delete_at,
                                 row_ttl_seconds: m_ttl,
@@ -286,6 +287,7 @@ impl DataWriter {
                             }
                             complex_element_ops.push(MergedOp {
                                 now_seconds,
+                                derives_liveness: derives,
                                 op,
                                 timestamp_micros: *elem_ts,
                                 row_ttl_seconds: m_ttl,
@@ -352,6 +354,7 @@ impl DataWriter {
                         // is unaffected.
                         complex_element_ops.push(MergedOp {
                             now_seconds,
+                            derives_liveness: derives,
                             op,
                             timestamp_micros: *elem_ts,
                             row_ttl_seconds: m_ttl,
@@ -384,6 +387,7 @@ impl DataWriter {
                         // RECONCILE COMPARISON, never the serialized marker.
                         complex_element_ops.push(MergedOp {
                             now_seconds,
+                            derives_liveness: derives,
                             op,
                             timestamp_micros: *marked_for_delete_at,
                             row_ttl_seconds: m_ttl,
@@ -505,6 +509,7 @@ impl DataWriter {
 
                 let candidate = MergedOp {
                     now_seconds,
+                    derives_liveness: derives,
                     op,
                     timestamp_micros: cell_ts,
                     row_ttl_seconds: m_ttl,
@@ -694,6 +699,7 @@ impl DataWriter {
             liveness,
             &whole_col_liveness,
             &complex_element_ops,
+            now_seconds,
         );
         if ops.is_empty()
             && complex_element_ops.is_empty()

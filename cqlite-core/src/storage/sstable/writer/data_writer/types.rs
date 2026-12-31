@@ -32,6 +32,8 @@ pub(crate) struct MergedOp<'a> {
     /// `cell_wins` and to stamp it on disk (the row's `RowWrite::now_seconds` carries this
     /// reading to the emission), so the reconcile winner is exactly the cell that is written.
     pub(crate) now_seconds: i32,
+    /// The originating mutation states no marker, so a live element gives the row liveness (#4740).
+    pub(crate) derives_liveness: bool,
 }
 
 /// The wall clock, in GC-clock seconds (`FBUtilities.nowInSeconds()`); `0` before the epoch.

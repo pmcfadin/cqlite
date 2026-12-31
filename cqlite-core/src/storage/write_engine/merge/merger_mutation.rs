@@ -270,18 +270,22 @@ impl KWayMerger<NoTrace> {
         // column to a single surviving op, so one timestamp per column is exact.
         // Complex-element cells already carry their own timestamp via
         // `WriteComplexElement` and are excluded (`!c.is_complex_element`).
-        let cell_write_timestamps: Option<std::collections::HashMap<String, i64>> =
-            match &entry.row_data {
-                RowData::Live { cells } => {
-                    let map: std::collections::HashMap<String, i64> = cells
-                        .iter()
-                        .filter(|c| !c.is_complex_element && c.timestamp != entry.timestamp)
-                        .map(|c| (c.column.clone(), c.timestamp))
-                        .collect();
-                    (!map.is_empty()).then_some(map)
-                }
-                RowData::Tombstone { .. } => None,
-            };
+        let cell_write_timestamps: Option<std::collections::HashMap<String, i64>> = match &entry
+            .row_data
+        {
+            RowData::Live { cells } => {
+                let map: std::collections::HashMap<String, i64> = cells
+                    .iter()
+                    .filter(|c| !c.is_complex_element && c.timestamp != entry.timestamp)
+                    .filter(|c| {
+                        !schema.is_clustering_key(&c.column) && !schema.is_partition_key(&c.column)
+                    })
+                    .map(|c| (c.column.clone(), c.timestamp))
+                    .collect();
+                (!map.is_empty()).then_some(map)
+            }
+            RowData::Tombstone { .. } => None,
+        };
 
         // #4581: the reconciled marker rides to the writer verbatim (ts/TTL/LDT), never re-derived.
         let marker_mode = MarkerMode::Explicit(match &entry.row_data {

@@ -13,8 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and range tombstones with the current time, removing newer data, and an untimed batch gave each
   statement its own time (#4752).
 - At equal timestamps the expiring row marker and the static tombstone now win, as in Cassandra.
-  Statements that write nothing no longer produce an empty partition, and an unset minimum
-  timestamp is Cassandra's epoch instead of 0.
+  Statements that write nothing no longer produce an empty partition.
+- A row, range or partition `DELETE` with a `null` key value is now rejected, as in Cassandra.
 
 - CQL `UPDATE` wrote primary-key liveness, which Cassandra writes only for `INSERT` (#4740), so an
   `UPDATE`-created row survived the deletion of its cells. `UPDATE ... SET col = null` now writes a

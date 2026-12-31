@@ -489,7 +489,9 @@ pub(crate) fn delete_to_mutation(
     }
     mutation.partition_tombstone = partition_tombstone;
     mutation.range_tombstones = range_tombstones;
-    if !delete.columns.is_empty() {
+    if delete.columns.is_empty() {
+        super::row_liveness::require_non_null_key(&mutation)?;
+    } else {
         super::row_liveness::require_key(&mutation, schema)?;
     }
     Ok(mutation)

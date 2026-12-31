@@ -51,6 +51,12 @@ fn regular_columns_need_the_full_clustering_key() {
             "INSERT INTO liv.t (pk, ck, v) VALUES (1, null, 'a')",
             r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": null}'"#,
             "UPDATE liv.t SET v = 'a' WHERE pk = 1 AND ck = null",
+            "DELETE FROM liv.t WHERE pk = null",
+            "DELETE FROM liv.t WHERE pk = 1 AND ck = null",
+            "DELETE FROM liv.t WHERE pk = null AND ck > 1",
+            "DELETE FROM liv.t WHERE pk = 1 AND ck > null",
+            "DELETE FROM liv.t WHERE pk = 1 AND ck <= null",
+            "BEGIN BATCH DELETE FROM liv.t WHERE pk = null; APPLY BATCH",
             "BEGIN BATCH INSERT INTO liv.t (pk, v) VALUES (1, 'a'); APPLY BATCH",
         ],
         &[

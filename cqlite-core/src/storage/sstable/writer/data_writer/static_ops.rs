@@ -36,10 +36,11 @@ use crate::storage::write_engine::reconcile_rules::cell_wins;
 
 /// Running last-write-wins tracker for static-column operations (issue
 /// #1668, stage 5c-ii). See the module doc for the order-dependence note.
-#[derive(Default)]
 pub(crate) struct StaticOpsTracker {
     /// column_name → winning `StaticMergedOp` seen so far.
     best: std::collections::HashMap<String, StaticMergedOp>,
+    /// One wall-clock reading for every comparison, so a tie does not depend on arrival time.
+    now_seconds: i32,
 }
 
 impl StaticMergedOp {
@@ -51,14 +52,25 @@ impl StaticMergedOp {
             row_ttl_seconds: self.row_ttl_seconds,
             cell_local_deletion_time: self.cell_local_deletion_time,
             now_seconds,
+            derives_liveness: false,
         }
+    }
+}
+
+/// `std::mem::take` leaves a fresh tracker behind, with its own clock reading.
+impl Default for StaticOpsTracker {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 impl StaticOpsTracker {
     /// A fresh tracker with no candidates yet.
     pub(crate) fn new() -> Self {
-        Self::default()
+        Self {
+            best: std::collections::HashMap::new(),
+            now_seconds: wall_clock_seconds(),
+        }
     }
 
     /// Fold one mutation's static-column operations into the running
@@ -74,7 +86,7 @@ impl StaticOpsTracker {
         if shadow_floor.is_some_and(|floor| mutation.timestamp_micros <= floor) {
             return;
         }
-        let now = wall_clock_seconds();
+        let now = self.now_seconds;
         for op in &mutation.operations {
             if !is_static_operation(op, schema) {
                 continue;

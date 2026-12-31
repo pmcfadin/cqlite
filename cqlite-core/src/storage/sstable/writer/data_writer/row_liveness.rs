@@ -8,9 +8,9 @@
 //! `LivenessInfo`).
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use super::types::{implicit_expiration, wall_clock_seconds, MergedOp};
+use super::types::{implicit_expiration, MergedOp};
 use crate::storage::write_engine::mutation::{CellOperation, Mutation, RowMarker};
 
 /// `(timestamp, ttl)` of a row's liveness.
@@ -39,12 +39,13 @@ impl super::DataWriter {
     pub(crate) fn explicit_row_marker(
         group: &[&Mutation],
         deletion_ts: Option<i64>,
+        now_seconds: i32,
     ) -> Option<RowMarker> {
         group
             .iter()
             .filter_map(|m| m.marker_mode.marker())
             .filter(|mk| deletion_ts.is_none_or(|dts| mk.timestamp_micros > dts))
-            .max_by_key(supersedence(wall_clock_seconds()))
+            .max_by_key(supersedence(now_seconds))
     }
 
     /// Resolve the row's liveness and, for a stated expiring marker, its authoritative expiry.
@@ -58,6 +59,7 @@ impl super::DataWriter {
         cell_less: Liveness,
         whole_col: &HashMap<&str, (i64, Option<u32>)>,
         elements: &[MergedOp<'_>],
+        now_seconds: i32,
     ) -> (Liveness, Option<i32>) {
         let mut liveness = cell_less;
         let fold = |ts: i64, ttl: Option<u32>, liveness: &mut Liveness| {
@@ -70,11 +72,6 @@ impl super::DataWriter {
             fold(ts, ttl, &mut liveness);
         }
         if group.iter().any(|m| !m.marker_mode.is_explicit()) {
-            let stated: HashSet<*const CellOperation> = group
-                .iter()
-                .filter(|m| m.marker_mode.is_explicit())
-                .flat_map(|m| m.operations.iter().map(std::ptr::from_ref))
-                .collect();
             for mop in elements {
                 let CellOperation::WriteComplexElement {
                     value,
@@ -87,14 +84,14 @@ impl super::DataWriter {
                     continue;
                 };
                 // Element tombstones and empty-value members carry no liveness.
-                if *is_deleted || value.is_none() || stated.contains(&std::ptr::from_ref(mop.op)) {
+                if *is_deleted || value.is_none() || !mop.derives_liveness {
                     continue;
                 }
                 let ttl = ttl_seconds.filter(|t| *t != 0);
                 fold(*timestamp_micros, ttl, &mut liveness);
             }
         }
-        match Self::explicit_row_marker(group, deletion_ts) {
+        match Self::explicit_row_marker(group, deletion_ts, now_seconds) {
             Some(mk)
                 if liveness.is_none_or(|(cur, ttl)| {
                     mk.timestamp_micros > cur

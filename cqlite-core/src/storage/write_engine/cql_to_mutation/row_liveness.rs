@@ -39,23 +39,34 @@ pub(super) fn updated(mut mutation: Mutation, schema: &TableSchema) -> Result<Mu
     Ok(mutation)
 }
 
+/// No key column the statement names may be null, whatever the statement writes or deletes.
+pub(super) fn require_non_null_key(mutation: &Mutation) -> Result<(), Error> {
+    let keys = mutation.partition_key.columns.iter();
+    let clustering = mutation.clustering_key.iter().flat_map(|k| &k.columns);
+    match keys
+        .chain(clustering)
+        .find(|(_, value)| matches!(value, Value::Null))
+    {
+        Some((name, _)) => Err(null_key(name)),
+        None => Ok(()),
+    }
+}
+
+pub(super) fn null_key(name: &str) -> Error {
+    Error::InvalidInput(format!(
+        "Invalid null value for primary key column '{name}'"
+    ))
+}
+
 /// Cassandra 5.0.8 `cql3/restrictions/StatementRestrictions.java`: no key column may be null, and
 /// anything but static columns needs every clustering column ("Some clustering keys are
 /// missing"). An `INSERT` of the key alone creates a row, so it needs the whole key too.
 pub(super) fn require_key(mutation: &Mutation, schema: &TableSchema) -> Result<(), Error> {
+    require_non_null_key(mutation)?;
     let clustering = mutation
         .clustering_key
         .as_ref()
         .map(|k| k.columns.as_slice());
-    let keys = mutation.partition_key.columns.iter();
-    if let Some((name, _)) = keys
-        .chain(clustering.unwrap_or_default())
-        .find(|(_, value)| matches!(value, Value::Null))
-    {
-        return Err(Error::InvalidInput(format!(
-            "Invalid null value for primary key column '{name}'"
-        )));
-    }
     if clustering.map_or(0, <[_]>::len) == schema.clustering_keys.len() {
         return Ok(());
     }

@@ -233,6 +233,9 @@ pub(super) fn build_range_tombstones(
             })?;
         let cql_type = cached_parse(&ck_col.data_type)?;
         let value = expression_to_value(&pred.value, &cql_type)?;
+        if matches!(value, Value::Null) {
+            return Err(super::row_liveness::null_key(&ck_col.name));
+        }
         let ck = ClusteringKey::new(vec![(ck_col.name.clone(), value)]);
 
         match pred.operator {

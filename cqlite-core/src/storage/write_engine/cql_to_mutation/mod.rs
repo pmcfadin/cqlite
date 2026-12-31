@@ -64,25 +64,23 @@ pub(crate) fn convert_cql_to_mutation(
     // Cache parsed column types for the duration of this conversion so the builder
     // sites reuse each schema type string's parse instead of re-parsing it (#1677).
     let _type_cache = type_cache::TypeCacheScope::new();
-    // On the statement as given: hiding comments could shrink it under the limit.
-    crate::cql::mutation_parser::check_input_length(statement)?;
-    let statement = crate::cql::mutation_parser::without_comments(statement);
-    let trimmed = statement.trim();
+    // Only to pick the parser, which gets the statement as given.
+    let trimmed = crate::cql::mutation_parser::after_leading_comments(statement);
 
     if trimmed.len() >= 6 && trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"INSERT") {
         let (insert, default_unset) =
-            crate::cql::mutation_parser::parse_insert_with_default(trimmed)?;
+            crate::cql::mutation_parser::parse_insert_with_default(statement)?;
         nulls::insert_with_default(&insert, schema, default_unset)
     } else if trimmed.len() >= 6 && trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"UPDATE") {
-        let update = crate::cql::mutation_parser::parse_update_statement(trimmed)?;
+        let update = crate::cql::mutation_parser::parse_update_statement(statement)?;
         update_to_mutation(&update, schema)
     } else if trimmed.len() >= 6 && trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"DELETE") {
-        let delete = crate::cql::mutation_parser::parse_delete_statement(trimmed)?;
+        let delete = crate::cql::mutation_parser::parse_delete_statement(statement)?;
         delete_to_mutation(&delete, schema)
     } else {
         Err(Error::InvalidInput(format!(
             "Unsupported mutation statement. Expected INSERT, UPDATE, or DELETE: {}",
-            &trimmed[..trimmed.len().min(50)]
+            trimmed.chars().take(50).collect::<String>()
         )))
     }
 }
@@ -100,16 +98,14 @@ pub(crate) fn convert_cql_to_mutations(
     // One parsed-type cache for the whole conversion; a BATCH of N statements then
     // parses each distinct column type string once, not once per statement (#1677).
     let _type_cache = type_cache::TypeCacheScope::new();
-    // On the statement as given: hiding comments could shrink it under the limit.
-    crate::cql::mutation_parser::check_input_length(statement)?;
-    let statement = crate::cql::mutation_parser::without_comments(statement);
-    let trimmed = statement.trim();
+    // Only to pick the parser, which gets the statement as given.
+    let trimmed = crate::cql::mutation_parser::after_leading_comments(statement);
 
     if trimmed.len() >= 5 && trimmed.as_bytes()[..5].eq_ignore_ascii_case(b"BEGIN") {
-        let (batch, unset) = crate::cql::mutation_parser::parse_batch_with_defaults(trimmed)?;
+        let (batch, unset) = crate::cql::mutation_parser::parse_batch_with_defaults(statement)?;
         batch_to_mutations(&batch, &unset, schema)
     } else {
-        let mutation = convert_cql_to_mutation(trimmed, schema)?;
+        let mutation = convert_cql_to_mutation(statement, schema)?;
         Ok(vec![mutation])
     }
 }
