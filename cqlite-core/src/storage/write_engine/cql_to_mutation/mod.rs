@@ -35,8 +35,6 @@ mod type_cache;
 
 #[cfg(feature = "write-support")]
 pub(crate) use batch::batch_to_mutations;
-#[cfg(all(test, feature = "write-support"))]
-use builders::insert_to_mutation;
 #[cfg(feature = "write-support")]
 pub(crate) use builders::{delete_to_mutation, update_to_mutation};
 // `literal_to_value` is the documented schema-aware coercion entry point. It is

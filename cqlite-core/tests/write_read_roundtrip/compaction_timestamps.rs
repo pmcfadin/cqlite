@@ -329,14 +329,7 @@ async fn salvage_and_statistics_rebuild_keep_the_timestamps() {
             assert!(report.refused.is_none(), "{name}: {:?}", report.refused);
 
             let salvaged = data_files(&salvage_out);
-            let rebuilt = rebuild_out.join(
-                input
-                    .file_name()
-                    .expect("name")
-                    .to_str()
-                    .expect("utf-8")
-                    .to_string(),
-            );
+            let rebuilt = rebuild_out.join(input.file_name().expect("name"));
             let (salvaged_ts, salvaged_stats, rebuilt_stats) =
                 tokio::task::spawn_blocking(move || {
                     (timestamps(&salvaged), stats(&salvaged[0]), stats(&rebuilt))
