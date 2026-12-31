@@ -242,10 +242,10 @@ fn an_unreadable_wal_record_fails_the_open_and_keeps_the_log() {
     let dir = replay_dir(OLD_UNPREFIXED_DELETE);
     let wal = dir.path().join("wal").join(WriteAheadLog::WAL_FILENAME);
     let before = std::fs::read(&wal).expect("wal");
-    let error = open(dir.path(), &schema(WAL_DDL))
-        .err()
-        .expect("open must fail")
-        .to_string();
+    let error = match open(dir.path(), &schema(WAL_DDL)) {
+        Ok(_) => panic!("open must fail"),
+        Err(e) => e.to_string(),
+    };
     assert!(error.contains("Cannot replay the WAL"), "{error}");
     assert_eq!(std::fs::read(&wal).expect("wal"), before);
 }

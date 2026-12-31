@@ -2,7 +2,6 @@
 //!
 //! Represents INSERT, UPDATE, DELETE operations as structured mutations.
 //! Supports cell-level operations with timestamps and TTL.
-//!
 //! The core data types for M5 write support:
 //! - `Mutation`: Represents a write operation (INSERT, UPDATE, DELETE)
 //! - `DecoratedKey`: Token + raw key bytes for partition ordering
