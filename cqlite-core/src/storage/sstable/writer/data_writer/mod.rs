@@ -280,6 +280,7 @@ mod rows;
 mod schema_helpers;
 /// Incremental static-column last-write-wins tracker (issue #1668, stage
 /// 5c-ii). See [`static_ops::StaticOpsTracker`].
+mod static_complex;
 mod static_ops;
 mod static_rows;
 /// Cross-call resumable incremental partition-write session (issue #1668,

@@ -24,6 +24,7 @@ mod regression_4106_empty_set_member_tests;
 // why it lives here).
 mod component_len;
 mod meta;
+use super::row_ttl::record_element;
 pub(crate) use meta::ComplexColumnMeta;
 use meta::ElementTimestamps;
 
@@ -249,34 +250,6 @@ impl V5CompressedLegacyParser {
         // #4645: `true` = SELECT decode, Cassandra read shape (see `read_shape`).
         user_read: bool,
     ) -> Result<(Value, usize, ComplexColumnMeta)> {
-        use crate::storage::sstable::reader::compaction_row::ComplexElement;
-
-        // Helper to push a per-element cell into `elements_out` (compaction
-        // path only). `decoded_value` is the resolved element value (the list
-        // member, the set member parsed from the path, or the map value);
-        // `None` for a tombstoned / empty element. The effective timestamp is
-        // the element-own writetime when present, else the inherited row
-        // timestamp (USE_ROW_TIMESTAMP).
-        fn record_element(
-            out: &mut Option<&mut Vec<ComplexElement>>,
-            cell: &ComplexCellParse,
-            decoded_value: Option<Value>,
-            decoded_key: Option<Value>,
-            row_timestamp: i64,
-        ) {
-            if let Some(vec) = out.as_mut() {
-                vec.push(ComplexElement {
-                    cell_path: cell.path_bytes.clone(),
-                    value: decoded_value,
-                    decoded_key,
-                    timestamp: cell.element_writetime.unwrap_or(row_timestamp),
-                    ttl: cell.element_ttl,
-                    local_deletion_time: cell.element_local_deletion_time,
-                    is_deleted: cell.is_deleted,
-                    has_empty_value: cell.has_empty_value,
-                });
-            }
-        }
         tracing::debug!(
             "V5CompressedLegacy: Parsing complex column '{}' type='{}' has_complex_deletion={} at offset {}",
             column.name, column.data_type, has_complex_deletion, offset
@@ -1264,6 +1237,7 @@ impl V5CompressedLegacyParser {
             element_writetime,
             element_ttl,
             element_local_deletion_time,
+            use_row_ttl,
             is_expiring,
         })
     }

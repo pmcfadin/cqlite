@@ -329,6 +329,26 @@ impl StatisticsMetadata {
             })
     }
 
+    /// Fix the baseline `Data.db` is delta-encoded against, so the serialization header
+    /// records that one even when the content turns out to hold lower values (#4776): an
+    /// input header may sit above its own data (`CQLSSTableWriter` writes the epochs).
+    /// A missing timestamp or TTL becomes Cassandra's epoch, which the header would write.
+    pub fn seed_encoding_baseline(&mut self, min_timestamp: i64, min_ldt: i32, min_ttl: i32) {
+        let baseline = EncodingStatsBaseline {
+            min_timestamp: if min_timestamp == i64::MAX {
+                super::TIMESTAMP_EPOCH
+            } else {
+                min_timestamp
+            },
+            min_local_deletion_time: min_ldt,
+            min_ttl: if min_ttl == i32::MAX { 0 } else { min_ttl },
+        };
+        self.min_timestamp = baseline.min_timestamp;
+        self.min_local_deletion_time = baseline.min_local_deletion_time;
+        self.min_ttl = baseline.min_ttl;
+        self.encoding_stats_baseline = Some(baseline);
+    }
+
     /// Update timestamp range with a new timestamp value.
     ///
     /// LIVE deletion markers must never enter the min/max aggregates (issue

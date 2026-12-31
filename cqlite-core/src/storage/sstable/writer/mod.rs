@@ -924,9 +924,8 @@ impl SSTableWriter {
         min_local_deletion_time: i32,
         min_ttl: i32,
     ) {
-        self.stats.min_timestamp = min_timestamp;
-        self.stats.min_local_deletion_time = min_local_deletion_time;
-        self.stats.min_ttl = min_ttl;
+        self.stats
+            .seed_encoding_baseline(min_timestamp, min_local_deletion_time, min_ttl);
         // Push final baselines to DataWriter immediately so the very first
         // write_partition call uses them.
         self.data_writer.update_stats_from_metadata(&self.stats);

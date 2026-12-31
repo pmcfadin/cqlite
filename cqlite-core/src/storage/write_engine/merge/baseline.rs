@@ -110,7 +110,9 @@ pub(crate) fn compute_baseline_min_in(inputs: &InputStats) -> (i64, i32, i32) {
                     baseline_min_ldt = baseline_min_ldt.min(ldt_bits);
                 }
                 if let Some(min_ttl) = ts_stats.min_ttl {
-                    if min_ttl > 0 && min_ttl < i32::MAX as i64 {
+                    // `0` is a real minimum (`EncodingStats.NO_STATS.minTTL`): a header
+                    // may say it over expiring cells (#4774).
+                    if (0..i32::MAX as i64).contains(&min_ttl) {
                         baseline_min_ttl = baseline_min_ttl.min(min_ttl as i32);
                     }
                 }

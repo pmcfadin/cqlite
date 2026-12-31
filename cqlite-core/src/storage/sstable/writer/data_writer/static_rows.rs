@@ -106,6 +106,9 @@ impl DataWriter {
         if is_row_tombstone {
             flags |= ROW_HAS_DELETION;
         }
+        if !static_complex::group(static_ops).is_empty() {
+            flags |= ROW_HAS_COMPLEX_DELETION;
+        }
 
         // Issue #1196: a static row carries NO row-level primary-key liveness.
         // Cassandra's static block is the pseudo-row keyed on the empty
@@ -134,6 +137,8 @@ impl DataWriter {
                     mop.op,
                     crate::storage::write_engine::mutation::CellOperation::Write { .. }
                         | crate::storage::write_engine::mutation::CellOperation::WriteWithTtl { .. }
+                        | crate::storage::write_engine::mutation::CellOperation::WriteComplexElement { .. }
+                        | crate::storage::write_engine::mutation::CellOperation::ComplexDeletion { .. }
                 )
             });
             let has_nulls = static_ops.iter().any(|mop| match &mop.op {
@@ -149,7 +154,25 @@ impl DataWriter {
             // Count static columns only for static row
             let static_column_count = schema.columns.iter().filter(|c| c.is_static).count();
 
-            if all_writes && !has_nulls && static_ops.len() == static_column_count {
+            // A multi-cell column has one op per element.
+            let present: std::collections::HashSet<&str> = static_ops
+                .iter()
+                .filter_map(|mop| match static_complex::complex_op_clock(&mop.op) {
+                    Some((column, _)) => Some(column),
+                    None => match &mop.op {
+                        crate::storage::write_engine::mutation::CellOperation::Write {
+                            column,
+                            ..
+                        }
+                        | crate::storage::write_engine::mutation::CellOperation::WriteWithTtl {
+                            column,
+                            ..
+                        } => Some(column.as_str()),
+                        _ => None,
+                    },
+                })
+                .collect();
+            if all_writes && !has_nulls && present.len() == static_column_count {
                 flags |= ROW_HAS_ALL_COLUMNS;
             }
         }
@@ -352,7 +375,7 @@ impl DataWriter {
                 crate::storage::write_engine::mutation::CellOperation::Delete {
                     column, ..
                 } => Some(column.as_str()),
-                _ => None,
+                op => static_complex::complex_op_clock(op).map(|(column, _)| column),
             })
             .collect();
 
@@ -387,6 +410,7 @@ impl DataWriter {
             .map(|c| &c.name)
             .collect();
 
+        let mut complex = static_complex::group(static_ops);
         let mut cells_written: u64 = 0;
         for mop in self.sorted_static_ops(static_ops, schema) {
             match &mop.op {
@@ -491,15 +515,31 @@ impl DataWriter {
                 crate::storage::write_engine::mutation::CellOperation::DeleteRow => {
                     // Row deletion handled at row level with HAS_DELETION flag
                 }
-                // Per-element complex ops (epic #899) are never collected into the
-                // static-op set (collect_static_operations skips them); STATIC
-                // complex columns are out of scope for the Phase B capability.
+                // One multi-cell column, written at its first op. No row timestamp exists
+                // for an element to borrow (#1196).
                 crate::storage::write_engine::mutation::CellOperation::WriteComplexElement {
+                    column,
                     ..
                 }
                 | crate::storage::write_engine::mutation::CellOperation::ComplexDeletion {
+                    column,
                     ..
-                } => {}
+                } => {
+                    let Some((deletion, elements)) = complex.remove(column.as_str()) else {
+                        continue;
+                    };
+                    let col = schema
+                        .columns
+                        .iter()
+                        .find(|c| &c.name == column)
+                        .ok_or_else(|| {
+                            Error::InvalidInput(format!(
+                                "static column '{column}' is not in the schema"
+                            ))
+                        })?;
+                    self.write_complex_column_per_element(buf, col, deletion, &elements, i64::MIN)?;
+                    cells_written += elements.len() as u64;
+                }
             }
         }
 
