@@ -73,6 +73,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: PyYAML for the tier scripts
+        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet 'pyyaml==6.0.2'
+
       - name: Test-tier inventory (a drifted profile would silently run fewer tests)
         run: python3 scripts/ci/check_test_tiers.py
 
@@ -144,7 +147,9 @@ jobs:
           echo "$links"
           [ "$(printf '%s\n' "$links" | grep -c .)" -eq 1 ] || { echo "::error::the namespace holds more than loopback"; exit 1; }
           [ "$(unshare -n -- id -u)" = "$(id -u)" ] || { echo "::error::uid changed inside the namespace"; exit 1; }
-          echo "after: unshare -n works as uid $(id -u)"
+          caps=$(unshare -n -- sed -n 's/^CapEff:[[:space:]]*//p' /proc/self/status)
+          [ -n "$caps" ] && [ -z "${caps//0/}" ] || { echo "::error::a command inside the namespace holds capabilities (CapEff=${caps:-unread})"; exit 1; }
+          echo "after: unshare -n works as uid $(id -u) with no effective capability"
 
       - name: Build this set's test binaries
         run: |
@@ -290,7 +295,7 @@ jobs:
           test -s "$AGENT_GATE_SUMMARY_FILE" || { echo "::error::no gate summary was written"; exit 1; }
           cat "$AGENT_GATE_SUMMARY_FILE"
 
-          run_id=$(sed -n 's/^run-id: //p' "$AGENT_GATE_SUMMARY_FILE" | head -1)
+          run_id=$(sed -n '/^run-id: /{s///p;q;}' "$AGENT_GATE_SUMMARY_FILE")
           [ -n "$run_id" ] || { echo "::error::the gate summary carries no run-id"; exit 1; }
           # Where the time went (build vs test runner), from the component's own log.
           grep -hE "Finished .* target|[0-9]+ passed.* in [0-9.]+s|^Time: |tests run:" "$run_id"/*.log 2>/dev/null | head -40 || true
@@ -394,6 +399,10 @@ jobs:
         with:
           pattern: junit-*
           path: ${{ runner.temp }}/junit-all
+
+      - name: PyYAML for the tier scripts
+        if: '!cancelled()'
+        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet 'pyyaml==6.0.2'
 
       - name: Require every registered small/medium target to have executed a test
         if: '!cancelled()'

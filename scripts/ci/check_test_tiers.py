@@ -49,8 +49,8 @@ It needs no cargo and no nextest.toml; only the registry (for tiers). A target r
 
 PLAN MODES (task 4.1): `--list-sets` prints the M check's matrix (every set a package runs in small or medium);
 `--plan-set SET` prints its runs. `default` is the whole workspace; another set selects only the targets whose
-sources (or required-features) name a feature the set turns on (or, if it only turns features off, off), and fails if
-that selects nothing.
+sources (or required-features) name a feature the set turns on (or, if it only turns features off, off), plus those
+where a feature it turns off switches code IN (see `switched_in`), and fails if that selects nothing.
 
 Exit: 0 PASS, 1 FAIL, 2 usage / environment. python3 + PyYAML are mandatory (no SKIP).
 """
@@ -412,11 +412,77 @@ def target_sources(src_path, kinds, manifest_dir):
     return files, complete
 
 
+# The M check runs on ubuntu-24.04 x86_64.
+HOST_CFG = {'target_os="linux"': True, 'target_os="macos"': False, 'target_os="windows"': False,
+            'target_arch="x86_64"': True, 'target_arch="aarch64"': False, "unix": True, "windows": False, "test": True}
+def split_args(text):
+    parts, depth, cur = [], 0, ""
+    for ch in text:
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return [p for p in parts + [cur] if p.strip()]
+
+
+def evaluate(expr, enabled):
+    """-> True, False, or None when the predicate is not understood."""
+    expr = expr.strip()
+    m = re.match(r"^(all|any|not)\s*\((.*)\)$", expr, re.S)
+    if m:
+        values = [evaluate(p, enabled) for p in split_args(m[2])]
+        if m[1] == "not":
+            return None if len(values) != 1 or values[0] is None else not values[0]
+        decisive = m[1] == "any"
+        if decisive in values:
+            return decisive
+        return None if None in values else not decisive
+    m = re.match(r'^feature\s*=\s*"([^"]+)"$', expr)
+    if m:
+        return m[1] in enabled
+    return HOST_CFG.get(re.sub(r"\s", "", expr))
+
+
 def names_a_feature(files, features):
     if not features:
         return False
     site = re.compile(r'feature\s*=\s*"(?:%s)"' % "|".join(re.escape(f) for f in sorted(features)))
     return any(site.search(read_code(p)) for p in files)
+
+
+CFG_RE = re.compile(r"\bcfg(_attr|!)?\s*\(")
+
+
+def switched_in(files, off, enabled, base):
+    """Can turning `off` features OFF make these sources compile or take anything the default build does not?
+
+    A plain `cfg(..)` counts only when it holds under the set and not under default (`not(..)`): code that only
+    disappears gives this set nothing to run. `cfg!`/`cfg_attr` choose between two behaviours, so any change counts.
+    A predicate that is not understood, or a feature named outside one, counts too."""
+    if not off:
+        return False
+    named = re.compile(r'feature\s*=\s*"(?:%s)"' % "|".join(re.escape(f) for f in sorted(off)))
+    for path in files:
+        code, spans = read_code(path), []
+        for m in CFG_RE.finditer(code):
+            i, depth = m.end(), 1
+            while depth and i < len(code):
+                depth += {"(": 1, ")": -1}.get(code[i], 0)
+                i += 1
+            pred = code[m.end():i - 1]
+            if m[1] == "_attr":
+                pred = (split_args(pred) or [""])[0]
+            spans.append((m.end(), m.end() + len(pred)))
+            if not named.search(pred):
+                continue
+            now, before = evaluate(pred, enabled), evaluate(pred, base)
+            if now is None or before is None or (now != before and (m[1] or now)):
+                return True
+        if any(not any(a <= hit.start() < b for a, b in spans) for hit in named.finditer(code)):
+            return True
+    return False
 
 
 def plan_set(meta, sets, entries, name, problems, notes):
@@ -438,8 +504,10 @@ def plan_set(meta, sets, entries, name, problems, notes):
         feats, no_default = d.get("features") or [], bool(d.get("no_default_features"))
         enabled = closure(p["features"], feats, no_default)
         base = closure(p["features"], [], False)
-        # A set that turns features ON is about those; one that only turns them off is about what went away.
-        changed = ((enabled - base) or (base - enabled)) - {"default"}
+        # A set that turns features ON selects what names them, plus what its OFF features (no_default_features)
+        # switch in. A set that only turns features off is about what went away, so there every naming counts.
+        on, off = enabled - base - {"default"}, base - enabled - {"default"}
+        changed = on or off
         flags = ["-p", p["name"]] + (["--no-default-features"] if no_default else []) + (["--features", ",".join(feats)] if feats else [])
         picked = {}
         for t in p["targets"]:
@@ -453,7 +521,8 @@ def plan_set(meta, sets, entries, name, problems, notes):
             files, complete = target_sources(t["src_path"], t["kind"], os.path.dirname(p["manifest_path"]))
             if not complete:
                 notes.append(f"{tid}: module tree not fully resolved; selected rather than assumed unchanged")
-            if complete and not (required & changed) and not names_a_feature(files, changed):
+            if complete and not (required & changed) and not names_a_feature(files, changed) \
+                    and not (on and switched_in(files, off, enabled, base)):
                 continue
             kind, _, leaf = tid.partition("::")[2].rpartition("/")
             selector = ["--lib"] if not leaf else [f"--{kind or 'test'}", leaf]

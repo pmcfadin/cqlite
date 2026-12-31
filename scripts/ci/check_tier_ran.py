@@ -26,41 +26,8 @@ import check_test_tiers as tiers  # noqa: E402
 import yaml  # noqa: E402
 
 UNRUNNABLE = {"cqlite-py"}
-# The M check runs on ubuntu-24.04 x86_64.
-HOST_CFG = {'target_os="linux"': True, 'target_os="macos"': False, 'target_os="windows"': False,
-            'target_arch="x86_64"': True, 'target_arch="aarch64"': False, "unix": True, "windows": False, "test": True}
 TEST_ATTR = re.compile(r"#\[\s*(?:\w+\s*::\s*)*(?:test|rstest|test_case)\b")
 IGNORE_ATTR = re.compile(r"#\[\s*ignore\b")
-
-
-def split_args(text):
-    parts, depth, cur = [], 0, ""
-    for ch in text:
-        depth += {"(": 1, ")": -1}.get(ch, 0)
-        if ch == "," and depth == 0:
-            parts.append(cur)
-            cur = ""
-        else:
-            cur += ch
-    return [p for p in parts + [cur] if p.strip()]
-
-
-def evaluate(expr, enabled):
-    """-> True, False, or None when the predicate is not understood."""
-    expr = expr.strip()
-    m = re.match(r"^(all|any|not)\s*\((.*)\)$", expr, re.S)
-    if m:
-        values = [evaluate(p, enabled) for p in split_args(m[2])]
-        if m[1] == "not":
-            return None if len(values) != 1 or values[0] is None else not values[0]
-        decisive = m[1] == "any"
-        if decisive in values:
-            return decisive
-        return None if None in values else not decisive
-    m = re.match(r'^feature\s*=\s*"([^"]+)"$', expr)
-    if m:
-        return m[1] in enabled
-    return HOST_CFG.get(re.sub(r"\s", "", expr))
 
 
 def root_cfgs(code):
@@ -80,7 +47,7 @@ def excuse(pkg, target, enabled_sets):
         return "unrunnable", ""
     required = set(target.get("required-features") or [])
     cfgs = root_cfgs(tiers.read_code(target["src_path"]))
-    if all(not required <= on or any(evaluate(c, on) is False for c in cfgs) for on in enabled_sets):
+    if all(not required <= on or any(tiers.evaluate(c, on) is False for c in cfgs) for on in enabled_sets):
         return "gated", " ".join("".join(cfgs).split()) or "requires " + ",".join(sorted(required))
     # The mod tree from the crate root, for every kind: a bin must not borrow its library's tests.
     files, complete = tiers.target_sources(target["src_path"], ["test"], os.path.dirname(pkg["manifest_path"]))
@@ -119,13 +86,18 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--junit", required=True)
     ap.add_argument("--metadata", help="cargo metadata JSON file WITH `resolve` (default: run cargo metadata)")
-    ap.add_argument("--registry", default="test-data/test-tiers.yml")
+    ap.add_argument("--registry", default=os.path.join(tiers.repo_root(), "test-data", "test-tiers.yml"))
     a = ap.parse_args(argv)
     if a.metadata:
         with open(a.metadata) as fh:
             meta = json.load(fh)
     else:
-        meta = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1"]))
+        try:
+            meta = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"],
+                                                      cwd=tiers.repo_root()))
+        except (OSError, subprocess.CalledProcessError, ValueError) as e:
+            print(f"tier-ran: FAIL: `cargo metadata --locked` failed: {e}", file=sys.stderr)
+            return 1
     with open(a.registry) as fh:
         reg = yaml.safe_load(fh)
     sets = reg["feature_sets"]

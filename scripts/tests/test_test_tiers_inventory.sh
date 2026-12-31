@@ -327,6 +327,10 @@ printf '#[cfg(feature = "extra")]\npub fn g() {}\n' >"$W/pl/src/inner.rs"
 printf 'mod sup;\n#[test] fn a() {}\n' >"$W/pl/tests/t_mod.rs"
 printf '#[cfg(not(feature = "extra"))]\npub fn h() {}\n' >"$W/pl/tests/sup/mod.rs"
 printf '// feature = "extra" in prose only\n#[test] fn a() {}\n' >"$W/pl/tests/t_plain.rs"
+printf '#[cfg(not(feature = "a"))]\n#[test] fn a() {}\n' >"$W/pl/tests/t_off.rs"
+printf '#[cfg(all(unix, feature = "a"))]\n#[test] fn a() {}\n' >"$W/pl/tests/t_gone.rs"
+printf '#[test] fn a() { if cfg!(feature = "a") {} }\n' >"$W/pl/tests/t_macro.rs"
+printf '#[cfg(all(miri, feature = "a"))]\n#[test] fn a() {}\n' >"$W/pl/tests/t_unsure.rs"
 python3 - "$W" <<'PY'
 import json,sys
 w=sys.argv[1]+"/pl"
@@ -334,7 +338,8 @@ t=lambda k,n,src,req=None: {"kind":[k],"name":n,"test":True,"src_path":f"{w}/{sr
 json.dump({"workspace_members":["p1"],"packages":[{"id":"p1","name":"pk","manifest_path":w+"/Cargo.toml",
   "features":{"default":["a"],"a":[],"extra":[]},
   "targets":[t("lib","pk","src/lib.rs"),t("test","t_mod","tests/t_mod.rs"),t("test","t_plain","tests/t_plain.rs"),
-             t("test","t_req","tests/t_plain.rs",["extra"])]}]}, open(w+"/meta.json","w"))
+             t("test","t_req","tests/t_plain.rs",["extra"]),t("test","t_off","tests/t_off.rs"),
+             *[t("test",n,f"tests/{n}.rs") for n in ("t_gone","t_macro","t_unsure")]]}]}, open(w+"/meta.json","w"))
 PY
 printf '%s\n' 'version: 1
 feature_sets:
@@ -343,18 +348,25 @@ feature_sets:
     extra: {tiers: [small, medium], features: [extra]}
     noop: {tiers: [medium]}
     heavy: {tiers: [large], features: [extra]}
+    swap: {tiers: [medium], features: [extra], no_default_features: true}
 tests:
   - {target: "pk", tier: small}
   - {target: "pk::t_mod", tier: medium}
   - {target: "pk::t_plain", tier: medium}
-  - {target: "pk::t_req", tier: medium, feature_sets: [extra]}' >"$W/pl/reg.yml"
+  - {target: "pk::t_req", tier: medium, feature_sets: [extra]}
+  - {target: "pk::t_off", tier: medium}
+  - {target: "pk::t_gone", tier: medium}
+  - {target: "pk::t_macro", tier: medium}
+  - {target: "pk::t_unsure", tier: medium}' >"$W/pl/reg.yml"
 plan() { OUT="$(python3 "$CHECK" --metadata "$W/pl/meta.json" --registry "$W/pl/reg.yml" "$@" 2>&1)"; RC=$?; }
 plan --list-sets
-[ "$RC" -eq 0 ] && [ "$OUT" = '{"include":[{"set":"default","datasets":true},{"set":"extra","datasets":true},{"set":"noop","datasets":true}]}' ] && ok "L1 matrix lists default first, every S/M set, no large-only set" || bad "L1 rc=$RC: $OUT"
+[ "$RC" -eq 0 ] && [ "$OUT" = '{"include":[{"set":"default","datasets":true},{"set":"extra","datasets":true},{"set":"noop","datasets":true},{"set":"swap","datasets":true}]}' ] && ok "L1 matrix lists default first, every S/M set, no large-only set" || bad "L1 rc=$RC: $OUT"
 plan --plan-set default
 [ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t--workspace --exclude cqlite-py\nsmall\t--workspace --exclude cqlite-py' ] && ok "L2 default runs the whole workspace" || bad "L2 rc=$RC: $OUT"
 plan --plan-set extra
 [ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t-p pk --features extra --test t_mod --test t_req\nsmall\t-p pk --features extra --lib' ] && ok "L3 only changed targets: cfg site in src/, in a test's mod tree, or required-features; prose is not a site" || bad "L3 rc=$RC: $OUT"
+plan --plan-set swap
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t-p pk --no-default-features --features extra --test t_mod --test t_off --test t_macro --test t_unsure' ] && ok "L6 on and off: code switched in or unsure is selected, code that only disappears (t_gone) is not" || bad "L6 rc=$RC: $OUT"
 plan --plan-set noop
 [ "$RC" -eq 1 ] && grep -q 'selects no target' <<<"$OUT" && ok "L4 a set that changes nothing FAILs (never an empty green job)" || bad "L4 rc=$RC: $OUT"
 plan --plan-set heavy
