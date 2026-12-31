@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [base, split-m, split-s, noincr]
+        variant: [mold]
         sample: [1, 2]
     env:
       VARIANT: ${{ matrix.variant }}
@@ -45,7 +45,11 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal
           rustup default 1.97.1
           nproc; grep -m1 "model name" /proc/cpuinfo
-          [ "$VARIANT" != noincr ] || echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+          if [ "$VARIANT" = mold ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq mold
+            mold --version
+            echo "RUSTFLAGS=-C linker-features=-lld -C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+          fi
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
