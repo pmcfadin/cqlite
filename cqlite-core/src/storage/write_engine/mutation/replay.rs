@@ -75,10 +75,11 @@ fn readable(
 ) -> Result<Option<Mutation>> {
     let had_ranges = !mutation.range_tombstones.is_empty();
     // Nulls first: a null bound has no order to reason about.
-    if mutation.marker_mode == MarkerMode::Derive && !mutation.has_null_clustering() {
-        if !repair_prefix_delete(&mut mutation, schema) {
-            order_value_bounds(&mut mutation, schema)?;
-        }
+    if mutation.marker_mode == MarkerMode::Derive
+        && !mutation.has_null_clustering()
+        && !repair_prefix_delete(&mut mutation, schema)
+    {
+        order_value_bounds(&mut mutation, schema)?;
     }
     let before = mutation.range_tombstones.len();
     if !mutation.has_null_clustering() {
