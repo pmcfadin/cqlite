@@ -56,3 +56,10 @@ TABLES["purge"] = (cols, "PRIMARY KEY (pk, ck)", [
    f"DELETE sc FROM $T USING TIMESTAMP {P+10} WHERE pk=2",
    f"DELETE FROM $T USING TIMESTAMP {P+10} WHERE pk=3"],
 ])
+# plain columns only, rows inserted USING TTL (#4770)
+TABLES["plain"] = ("pk int, ck int, v int, w text", "PRIMARY KEY (pk, ck)", [
+  [f"INSERT INTO $T (pk,ck,v,w) VALUES (1,1,5,'a') {ttl(T, LONG)}",
+   f"INSERT INTO $T (pk,ck,v,w) VALUES (2,1,6,'b') {ttl(T, 2)}",
+   f"INSERT INTO $T (pk,ck,v) VALUES (3,1,7) {ttl(T)}"],
+  [f"INSERT INTO $T (pk,ck,v) VALUES (4,1,8) {ttl(T+10, LONG)}"],
+])

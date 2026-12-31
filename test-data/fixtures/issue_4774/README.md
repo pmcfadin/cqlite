@@ -1,10 +1,11 @@
-# Compaction cell fidelity (issues #4774, #4775, #4776)
+# Compaction cell fidelity (issues #4770, #4774, #4775, #4776)
 
 Cassandra 5.0.8 inputs and Cassandra 5.0.8's own compaction of them.
 
 | Table    | Holds |
 |----------|-------|
 | `ttl`    | collection and UDT elements sharing the row's TTL, expired and not, rows with and without liveness |
+| `plain`  | plain columns only, rows inserted `USING TTL`, expired and not |
 | `static` | static non-frozen `map`, `set`, `list` and UDT, with TTL, element deletes and overwrites |
 | `purge`  | `gc_grace_seconds=0`: a row kept by its liveness alone, and tombstone-only inputs that shadow data before the epoch |
 | `empty_value` | an empty `int`, which compaction must refuse (inputs only) |

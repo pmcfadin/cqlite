@@ -1,4 +1,4 @@
-//! Compaction keeps every cell of Cassandra-written inputs (issues #4774, #4775, #4776).
+//! Compaction keeps every cell of Cassandra-written inputs (issues #4770, #4774, #4775, #4776).
 //!
 //! Each case compacts the committed `input/` SSTables and compares CQLite's output with what
 //! Cassandra 5.0.8 (`nodetool compact`) wrote from the same inputs, cell by cell: value,
@@ -119,7 +119,7 @@ async fn assert_matches_cassandra(table: &str, origin: &str) {
 /// The decoder agrees with `sstabledump -d` on Cassandra's own output.
 #[test]
 fn decoder_reproduces_sstabledump_on_cassandra_output() {
-    for table in ["ttl", "static", "epoch", "purge"] {
+    for table in ["ttl", "plain", "static", "epoch", "purge"] {
         for origin in ["node", "writer"] {
             let case = fixtures().join(table).join(origin);
             let cql = read(&case.join("schema.cql"));
@@ -163,6 +163,8 @@ macro_rules! cases {
 cases! {
     ttl_elements_node_flush: "ttl", "node";
     ttl_elements_cql_writer: "ttl", "writer";
+    ttl_plain_columns_node_flush: "plain", "node";
+    ttl_plain_columns_cql_writer: "plain", "writer";
     static_collections_node_flush: "static", "node";
     static_collections_cql_writer: "static", "writer";
     epoch_timestamps_node_flush: "epoch", "node";

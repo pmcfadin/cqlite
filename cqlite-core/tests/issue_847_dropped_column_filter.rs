@@ -106,7 +106,7 @@ fn build_input_with(temp: &TempDir, ts: i64, marker: MarkerMode) -> (Vec<PathBuf
     let mut engine = WriteEngine::new(config).expect("engine");
     for ck in 0_i32..=2 {
         let mut row = write_row(1, ck, &format!("name-{ck}"), ck * 10, ts);
-        row.marker_mode = marker.clone();
+        row.marker_mode = marker;
         engine.write(row).expect("write row");
     }
     rt.block_on(engine.flush()).expect("flush").expect("info");
