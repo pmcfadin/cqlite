@@ -255,6 +255,7 @@ mod collection_order;
 /// R3). See [`column_cache`].
 mod column_cache;
 mod complex;
+mod complex_cell;
 // Issue #4106 (campsite #1116): the SET and MAP multicell cell writers, split
 // out of `complex.rs` — the two whose CELL PATH carries a declared-type
 // component. See that module's header.

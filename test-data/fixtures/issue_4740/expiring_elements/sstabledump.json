@@ -1,0 +1,21 @@
+[
+  {
+    "table kind" : "REGULAR",
+    "partition" : {
+      "key" : [ "1" ],
+      "position" : 18
+    },
+    "rows" : [
+      {
+        "type" : "row",
+        "position" : 18,
+        "liveness_info" : { "tstamp" : "1970-01-01T00:00:00.000100Z" },
+        "cells" : [
+          { "name" : "v", "value" : 10 },
+          { "name" : "m", "path" : [ "1" ], "value" : "a", "ttl" : 315360000, "expires_at" : "2036-12-28T09:16:00Z", "expired" : false },
+          { "name" : "m", "path" : [ "2" ], "value" : "b", "ttl" : 315360000, "expires_at" : "2036-12-28T09:16:00Z", "expired" : false }
+        ]
+      }
+    ]
+  }
+]
