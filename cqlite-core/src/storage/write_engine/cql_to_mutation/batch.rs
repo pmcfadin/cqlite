@@ -1,8 +1,8 @@
 //! `BEGIN BATCH` → one `Mutation` per member statement, each lowered exactly as it is alone (so
 //! each keeps its own primary-key liveness decision, #4740).
 
-use super::builders::{delete_to_mutation, insert_to_mutation, update_to_mutation};
-use super::row_liveness;
+use super::builders::{delete_to_mutation, update_to_mutation};
+use super::{nulls, row_liveness};
 use crate::cql::ast::{CqlBatch, CqlExpression, CqlLiteral};
 use crate::schema::TableSchema;
 use crate::storage::write_engine::mutation::Mutation;
@@ -11,9 +11,11 @@ use crate::Error;
 /// Convert a parsed `CqlBatch` into a list of mutations.
 ///
 /// If the batch has a `USING TIMESTAMP` clause and an inner statement does not
-/// have its own, the batch timestamp is applied to the inner mutation.
+/// have its own, the batch timestamp is applied to the inner mutation. `default_unset` holds the
+/// indices of the `INSERT JSON ... DEFAULT UNSET` statements.
 pub(crate) fn batch_to_mutations(
     batch: &CqlBatch,
+    default_unset: &[usize],
     schema: &TableSchema,
 ) -> Result<Vec<Mutation>, Error> {
     use crate::cql::ast::{CqlBatchStatement, CqlBatchType};
@@ -37,9 +39,11 @@ pub(crate) fn batch_to_mutations(
         });
 
     let mut mutations = Vec::with_capacity(batch.statements.len());
-    for stmt in &batch.statements {
+    for (index, stmt) in batch.statements.iter().enumerate() {
         let mut mutation = match stmt {
-            CqlBatchStatement::Insert(ins) => insert_to_mutation(ins, schema)?,
+            CqlBatchStatement::Insert(ins) => {
+                nulls::insert_with_default(ins, schema, default_unset.contains(&index))?
+            }
             CqlBatchStatement::Update(upd) => update_to_mutation(upd, schema)?,
             CqlBatchStatement::Delete(del) => delete_to_mutation(del, schema)?,
         };

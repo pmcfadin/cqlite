@@ -21,8 +21,9 @@ use cqlite_core::storage::write_engine::{WriteEngine, WriteEngineConfig};
 use cqlite_core::types::Value;
 use tempfile::TempDir;
 
-const DDL: &str =
-    "CREATE TABLE liv.t (pk int, ck int, v text, w int, m map<text, int>, s text static, \
+pub(super) const DDL: &str =
+    "CREATE TABLE liv.t (pk int, ck int, v text, w int, m map<text, int>, f frozen<list<int>>, \
+     s text static, t text static, \
      PRIMARY KEY (pk, ck))";
 
 /// Two WAL records written by the code BEFORE #4740 (no marker information):
@@ -33,13 +34,13 @@ const PRE_4740_WAL_HEX: &str = "800000000bf5011103000000000000006c69760100000000
 /// What one on-disk row holds: liveness `(timestamp, ttl)` and `(column, is_live, timestamp)`
 /// cells.
 #[derive(Debug, PartialEq, Eq)]
-struct DiskRow {
-    ck: Option<i32>,
-    marker: Option<(i64, Option<i64>)>,
-    cells: Vec<(String, bool, i64)>,
+pub(super) struct DiskRow {
+    pub(super) ck: Option<i32>,
+    pub(super) marker: Option<(i64, Option<i64>)>,
+    pub(super) cells: Vec<(String, bool, i64)>,
 }
 
-fn row(ck: i32, marker: Option<i64>, cells: &[(&str, bool, i64)]) -> DiskRow {
+pub(super) fn row(ck: i32, marker: Option<i64>, cells: &[(&str, bool, i64)]) -> DiskRow {
     DiskRow {
         ck: Some(ck),
         marker: marker.map(|ts| (ts, None)),
@@ -50,15 +51,15 @@ fn row(ck: i32, marker: Option<i64>, cells: &[(&str, bool, i64)]) -> DiskRow {
     }
 }
 
-struct Table {
-    dir: TempDir,
-    schema: TableSchema,
+pub(super) struct Table {
+    pub(super) dir: TempDir,
+    pub(super) schema: TableSchema,
     engine: Option<WriteEngine>,
-    flushed: Vec<PathBuf>,
+    pub(super) flushed: Vec<PathBuf>,
 }
 
 impl Table {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut schema = cqlite_core::schema::cql_parser::parse_cql_schema(DDL).expect("parse DDL");
         schema.keyspace = "liv".to_string();
         let mut t = Self {
@@ -80,7 +81,7 @@ impl Table {
         self.engine = Some(WriteEngine::new(config).expect("open engine"));
     }
 
-    fn exec(&mut self, statements: &[&str]) -> &mut Self {
+    pub(super) fn exec(&mut self, statements: &[&str]) -> &mut Self {
         for s in statements {
             self.engine
                 .as_mut()
@@ -91,7 +92,7 @@ impl Table {
         self
     }
 
-    async fn flush(&mut self) -> &mut Self {
+    pub(super) async fn flush(&mut self) -> &mut Self {
         let info = self
             .engine
             .as_mut()
@@ -111,7 +112,7 @@ impl Table {
         self
     }
 
-    async fn compact(&self) -> PathBuf {
+    pub(super) async fn compact(&self) -> PathBuf {
         let out = self.dir.path().join("compacted");
         std::fs::create_dir_all(&out).expect("output dir");
         let report = compact_sstables(
@@ -128,7 +129,7 @@ impl Table {
         report.output.data_path
     }
 
-    fn disk(&self, inputs: &[PathBuf]) -> Vec<DiskRow> {
+    pub(super) fn disk(&self, inputs: &[PathBuf]) -> Vec<DiskRow> {
         disk_rows(inputs, &self.schema)
     }
 }
@@ -217,7 +218,9 @@ fn cases() -> Vec<(&'static str, Vec<&'static str>, DiskRow)> {
         ),
         (
             "insert json",
-            vec![r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "v": "j"}' USING TIMESTAMP 1000"#],
+            vec![
+                r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "v": "j"}' DEFAULT UNSET USING TIMESTAMP 1000"#,
+            ],
             row(1, Some(1000), &[("v", true, 1000)]),
         ),
         (

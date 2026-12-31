@@ -27,14 +27,18 @@ mod codec;
 #[cfg(feature = "write-support")]
 mod delta_helpers;
 #[cfg(feature = "write-support")]
+mod nulls;
+#[cfg(feature = "write-support")]
 mod row_liveness;
 #[cfg(feature = "write-support")]
 mod type_cache;
 
 #[cfg(feature = "write-support")]
 pub(crate) use batch::batch_to_mutations;
+#[cfg(all(test, feature = "write-support"))]
+use builders::insert_to_mutation;
 #[cfg(feature = "write-support")]
-pub(crate) use builders::{delete_to_mutation, insert_to_mutation, update_to_mutation};
+pub(crate) use builders::{delete_to_mutation, update_to_mutation};
 // `literal_to_value` is the documented schema-aware coercion entry point. It is
 // re-exported to preserve the module's public surface even though current
 // in-crate callers reach value coercion via the higher-level builders.
@@ -65,8 +69,9 @@ pub(crate) fn convert_cql_to_mutation(
     let trimmed = statement.trim();
 
     if trimmed.len() >= 6 && trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"INSERT") {
-        let insert = crate::cql::mutation_parser::parse_insert_statement(trimmed)?;
-        insert_to_mutation(&insert, schema)
+        let (insert, default_unset) =
+            crate::cql::mutation_parser::parse_insert_with_default(trimmed)?;
+        nulls::insert_with_default(&insert, schema, default_unset)
     } else if trimmed.len() >= 6 && trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"UPDATE") {
         let update = crate::cql::mutation_parser::parse_update_statement(trimmed)?;
         update_to_mutation(&update, schema)
@@ -97,8 +102,8 @@ pub(crate) fn convert_cql_to_mutations(
     let trimmed = statement.trim();
 
     if trimmed.len() >= 5 && trimmed.as_bytes()[..5].eq_ignore_ascii_case(b"BEGIN") {
-        let batch = crate::cql::mutation_parser::parse_batch_statement(trimmed)?;
-        batch_to_mutations(&batch, schema)
+        let (batch, unset) = crate::cql::mutation_parser::parse_batch_with_defaults(trimmed)?;
+        batch_to_mutations(&batch, &unset, schema)
     } else {
         let mutation = convert_cql_to_mutation(trimmed, schema)?;
         Ok(vec![mutation])

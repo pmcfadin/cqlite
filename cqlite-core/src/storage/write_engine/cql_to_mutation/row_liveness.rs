@@ -4,10 +4,9 @@
 //! `addPrimaryKeyLivenessInfo()` only when `type.isInsert()`, and never for the static row. The
 //! lowering states that decision on the `Mutation`; the writer never infers it from the cells.
 
-use super::delta_helpers::wall_clock_local_deletion_time;
+use super::nulls;
 use crate::schema::TableSchema;
 use crate::storage::write_engine::mutation::{CellOperation, MarkerMode, Mutation, RowMarker};
-use crate::types::Value;
 
 /// `INSERT`: the row has a marker at the statement's timestamp and TTL. An insert of static
 /// columns only, with no clustering key, touches no regular row (`updatesRegularRows()`).
@@ -25,24 +24,13 @@ pub(super) fn inserted(mut mutation: Mutation, schema: &TableSchema) -> Mutation
         local_expiration_time: None,
     });
     mutation.marker_mode = MarkerMode::Explicit(marker);
+    nulls::assign(&mut mutation.operations, schema);
     mutation
 }
 
-/// `UPDATE`: no marker. `SET col = null` is a cell tombstone (`cql3/Constants.java`
-/// `Setter.execute` → `params.addTombstone`), without which a marker-less row would be empty.
-pub(super) fn updated(mut mutation: Mutation) -> Mutation {
-    for op in &mut mutation.operations {
-        if let CellOperation::Write {
-            column,
-            value: Value::Null,
-        } = op
-        {
-            *op = CellOperation::Delete {
-                column: std::mem::take(column),
-                local_deletion_time: Some(wall_clock_local_deletion_time()),
-            };
-        }
-    }
+/// `UPDATE`: no marker.
+pub(super) fn updated(mut mutation: Mutation, schema: &TableSchema) -> Mutation {
+    nulls::assign(&mut mutation.operations, schema);
     mutation.marker_mode = MarkerMode::Explicit(None);
     mutation
 }

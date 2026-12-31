@@ -45,6 +45,8 @@ mod filter;
 mod full_roundtrip;
 #[path = "write_read_roundtrip/index.rs"]
 mod index;
+#[path = "write_read_roundtrip/null_assignment.rs"]
+mod null_assignment;
 #[path = "write_read_roundtrip/row_liveness.rs"]
 mod row_liveness;
 #[path = "write_read_roundtrip/statistics.rs"]

@@ -69,8 +69,8 @@ pub(crate) fn literal_to_value(
     literal: &CqlLiteral,
     target_type: &CqlType,
 ) -> Result<Value, Error> {
-    // Unwrap Frozen – it doesn't affect value representation
-    if let CqlType::Frozen(inner) = target_type {
+    // Unwrap Frozen. A null stays bare: `Frozen(Null)` was written as a live empty value (#4746).
+    if let (CqlType::Frozen(inner), false) = (target_type, *literal == CqlLiteral::Null) {
         let inner_value = literal_to_value(literal, inner)?;
         return Ok(Value::Frozen(Box::new(inner_value)));
     }

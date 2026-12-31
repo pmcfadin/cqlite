@@ -17,6 +17,11 @@ use nom::{
     IResult,
 };
 
+mod insert;
+pub use insert::parse_insert_statement;
+pub(crate) use insert::parse_insert_with_default;
+use insert::{insert_statement_impl, refuse_default_unset};
+
 // DoS Protection Constants (Issue #402)
 const MAX_NESTING_DEPTH: usize = 32;
 const MAX_COLLECTION_SIZE: usize = 65536;
@@ -547,87 +552,6 @@ fn using_option(input: &str) -> IResult<&str, UsingOption> {
     ))(input)
 }
 
-/// Parse INSERT statement
-pub fn parse_insert_statement(input: &str) -> Result<CqlInsert> {
-    check_input_length(input)?;
-    finish_parse("INSERT", insert_statement_impl(input))
-}
-
-/// Parse the trailing clause shared by both VALUES and JSON INSERT forms:
-/// optional IF NOT EXISTS followed by optional USING clause.
-fn insert_trailer(input: &str) -> IResult<&str, (bool, Option<CqlUsing>)> {
-    let (input, _) = ws(input)?;
-    let (input, if_not_exists) = opt(tuple((
-        keyword("if"),
-        ws1,
-        keyword("not"),
-        ws1,
-        keyword("exists"),
-    )))(input)?;
-    let (input, using) = opt(using_clause)(input)?;
-    let (input, _) = ws(input)?;
-    Ok((input, (if_not_exists.is_some(), using)))
-}
-
-fn insert_statement_impl(input: &str) -> IResult<&str, CqlInsert> {
-    let (input, _) = ws(input)?;
-    let (input, _) = keyword("insert")(input)?;
-    let (input, _) = ws1(input)?;
-    let (input, _) = keyword("into")(input)?;
-    let (input, _) = ws1(input)?;
-
-    // Table name
-    let (input, table) = qualified_table_name(input)?;
-    let (input, _) = ws(input)?;
-
-    // Check for JSON syntax: INSERT INTO table JSON '...'
-    if let Ok((json_input, _)) = keyword("json")(input) {
-        let (json_input, _) = ws1(json_input)?;
-        let (json_input, json_str) = string_literal(json_input)?;
-        let (json_input, (if_not_exists, using)) = insert_trailer(json_input)?;
-
-        return Ok((
-            json_input,
-            CqlInsert {
-                table,
-                columns: vec![],
-                values: CqlInsertValues::Json(json_str),
-                if_not_exists,
-                using,
-            },
-        ));
-    }
-
-    // Column list
-    let (input, _) = char('(')(input)?;
-    let (input, _) = ws(input)?;
-    let (input, columns) = separated_list1(tuple((ws, char(','), ws)), identifier)(input)?;
-    let (input, _) = ws(input)?;
-    let (input, _) = char(')')(input)?;
-    let (input, _) = ws(input)?;
-
-    // VALUES clause
-    let (input, _) = keyword("values")(input)?;
-    let (input, _) = ws(input)?;
-    let (input, _) = char('(')(input)?;
-    let (input, _) = ws(input)?;
-    let (input, values) = separated_list1(tuple((ws, char(','), ws)), expression)(input)?;
-    let (input, _) = ws(input)?;
-    let (input, _) = char(')')(input)?;
-    let (input, (if_not_exists, using)) = insert_trailer(input)?;
-
-    Ok((
-        input,
-        CqlInsert {
-            table,
-            columns,
-            values: CqlInsertValues::Values(values),
-            if_not_exists,
-            using,
-        },
-    ))
-}
-
 /// Parse UPDATE statement
 pub fn parse_update_statement(input: &str) -> Result<CqlUpdate> {
     check_input_length(input)?;
@@ -760,11 +684,18 @@ fn delete_statement_impl(input: &str) -> IResult<&str, CqlDelete> {
 /// statement independently against the provided schema. Limited to
 /// [`MAX_BATCH_STATEMENTS`] statements for DoS protection.
 pub fn parse_batch_statement(input: &str) -> Result<CqlBatch> {
+    let (batch, unset) = parse_batch_with_defaults(input)?;
+    refuse_default_unset(!unset.is_empty())?;
+    Ok(batch)
+}
+
+/// [`parse_batch_statement`] plus the indices of the `INSERT JSON ... DEFAULT UNSET` statements.
+pub(crate) fn parse_batch_with_defaults(input: &str) -> Result<(CqlBatch, Vec<usize>)> {
     check_input_length(input)?;
     finish_parse("BATCH", batch_statement_impl(input))
 }
 
-fn batch_statement_impl(input: &str) -> IResult<&str, CqlBatch> {
+fn batch_statement_impl(input: &str) -> IResult<&str, (CqlBatch, Vec<usize>)> {
     let (input, _) = ws(input)?;
     let (input, _) = keyword("begin")(input)?;
     let (input, _) = ws1(input)?;
@@ -781,6 +712,7 @@ fn batch_statement_impl(input: &str) -> IResult<&str, CqlBatch> {
 
     // Parse inner statements (separated by semicolons, with optional trailing semicolon)
     let mut statements = Vec::new();
+    let mut unset_defaults = Vec::new();
     let mut remaining = input;
     loop {
         let trimmed = remaining.trim_start();
@@ -793,7 +725,10 @@ fn batch_statement_impl(input: &str) -> IResult<&str, CqlBatch> {
         }
 
         let (rest, stmt) = if starts_with_ascii_ci(trimmed, "insert") {
-            let (r, ins) = insert_statement_impl(trimmed)?;
+            let (r, (ins, unset)) = insert_statement_impl(trimmed)?;
+            if unset {
+                unset_defaults.push(statements.len());
+            }
             (r, CqlBatchStatement::Insert(ins))
         } else if starts_with_ascii_ci(trimmed, "update") {
             let (r, upd) = update_statement_impl(trimmed)?;
@@ -832,14 +767,12 @@ fn batch_statement_impl(input: &str) -> IResult<&str, CqlBatch> {
     let input = input.strip_prefix(';').unwrap_or(input);
     let (input, _) = ws(input)?;
 
-    Ok((
-        input,
-        CqlBatch {
-            batch_type,
-            using,
-            statements,
-        },
-    ))
+    let batch = CqlBatch {
+        batch_type,
+        using,
+        statements,
+    };
+    Ok((input, (batch, unset_defaults)))
 }
 
 fn batch_type_parser(input: &str) -> IResult<&str, CqlBatchType> {

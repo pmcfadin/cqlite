@@ -159,7 +159,7 @@ pub(crate) fn insert_to_mutation(
 /// Convert a JSON string from `INSERT INTO ... JSON` into a `Mutation`.
 ///
 /// The JSON must be a top-level object whose keys are column names (matched
-/// case-insensitively). Null values are skipped (no write operation). The
+/// case-insensitively). A null deletes the column (issue #4746). The
 /// partition key columns must be present; clustering key and regular columns are
 /// optional.
 ///
@@ -194,9 +194,6 @@ fn insert_json_to_mutation(
     // Build column-value pairs, matching JSON keys to schema columns (case-insensitive)
     let mut col_values: Vec<(String, serde_json::Value)> = Vec::new();
     for (key, val) in obj {
-        if val.is_null() {
-            continue; // Skip null values (no write operation)
-        }
         let col_name_lc = key.to_lowercase();
         let _column = schema.get_column(&col_name_lc).ok_or_else(|| {
             Error::InvalidInput(format!("Unknown column '{}' in JSON INSERT", key))
@@ -255,7 +252,10 @@ fn insert_json_to_mutation(
             .get_column(col_name_lc)
             .ok_or_else(|| Error::InvalidInput(format!("Unknown column '{}'", col_name_lc)))?;
         let cql_type = super::type_cache::cached_parse(&column.data_type)?;
-        let value = json_value_to_cql_value(json_val, &cql_type)?;
+        let value = match json_val {
+            serde_json::Value::Null => Value::Null,
+            _ => json_value_to_cql_value(json_val, &cql_type)?,
+        };
         operations.push(CellOperation::Write {
             column: column.name.clone(),
             value,
@@ -373,7 +373,7 @@ pub(crate) fn update_to_mutation(
         timestamp_micros,
         ttl_seconds,
     );
-    Ok(super::row_liveness::updated(mutation))
+    Ok(super::row_liveness::updated(mutation, schema))
 }
 
 /// Convert a parsed `CqlDelete` AST node into a `Mutation` using schema information.
