@@ -22,3 +22,6 @@ mod issue_4197_rebuild_refusal;
 mod issue_4197_rebuild_statistics_recompute;
 #[path = "medium_rebuild/issue_4197_rebuild_summary_classification.rs"]
 mod issue_4197_rebuild_summary_classification;
+#[cfg(all(feature = "write-support", not(feature = "tombstones")))]
+#[path = "medium_rebuild/issue_4745_marker_less_compaction.rs"]
+mod issue_4745_marker_less_compaction;
