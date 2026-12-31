@@ -84,7 +84,6 @@ TOOLING_TESTS_SCOPE_PATTERNS=(
   'test-data/*.yml'
   'test-data/*.env'
   'test-data/perf-corpus-*'
-  'test-data/cassandra-reads-output/*'
   'tools/*'
   'cqlite-flight/Dockerfile'
   'test-data/docker/*'
