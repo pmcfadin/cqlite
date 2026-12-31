@@ -1204,7 +1204,7 @@ mod tests {
                 operator: CqlAssignmentOperator::AddAssign,
                 value: CqlExpression::Literal(CqlLiteral::Integer(1)),
             }],
-            where_clause: make_where_pk_only(),
+            where_clause: make_where_pk_and_ck(),
             if_condition: None,
         };
 
