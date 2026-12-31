@@ -5,17 +5,18 @@ name: Medium check (prototype)
 # Q71). NOT REQUIRED: it is registered under `exempt:` in .github/ci-gating-tiers.yml and no branch-protection
 # context points at it.
 #
-#   plan      the test-tier inventory check, then the feature-set matrix (check_test_tiers.py --list-sets)
-#   features  one job per declared feature set: builds that set's test binaries and runs its tiers IN PLACE (no
-#             archive moves between jobs). `default` is the whole workspace; another set runs only the targets
-#             whose sources its features change (--plan-set), so no list of binaries is kept here.
-#   bindings  the python and node lanes, in parallel: the gate's own components (as bindings-tests-ci.yml runs them)
-#   m-check   the one aggregate context, fail-closed
+#   plan           the test-tier inventory check, then the feature-set matrix (check_test_tiers.py --list-sets)
+#   features       one job per declared feature set: builds that set's test binaries and runs its tiers IN PLACE (no
+#                  archive moves between jobs). `default` is the whole workspace; another set runs only the targets
+#                  whose sources its features change (--plan-set), so no list of binaries is kept here.
+#   gate-lanes     one job per full-gate component run as the gate runs it: python, node, write-tests (core lib in
+#                  the shipping config), minimal-build (-D warnings), smoke (every fixture table through the CLI)
+#   docs-examples  doctests and example builds (nextest runs neither)
+#   m-check        the one aggregate context, fail-closed. A new lane is one more name in its `needs`.
 #
-# NOT here: the Cassandra-reads-output job (D6, task 4.3) and the static job. Feature sets only the local full
-# gate runs: scan-offload-probe, tombstones, work-counters, parquet+vortex (and cqlite-cli vortex), dhat-heap,
-# the no-default isolation combinations (all-compression, write-support, +parquet, +vortex, +delta-scan) and
-# the --all-features check.
+# NOT here: the Cassandra-reads-output job (D6, task 4.3), the static job and tooling-tests. Feature sets only the
+# local full gate runs: scan-offload-probe, tombstones, work-counters, vortex (isolation and the Parquet/Vortex
+# differential) and the --all-features check; dhat-heap and observability are L.
 #
 # Budgets (D4) are ADVISORY: scripts/ci/budget-advisory.sh writes each lane's wall time and never fails it.
 
@@ -83,6 +84,8 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       FEATURE_SET: ${{ matrix.set }}
+      # The gate builds its non-default shapes warning-free (feature-iso-*, legacy-heuristics).
+      RUSTFLAGS: ${{ matrix.set != 'default' && '-D warnings' || '' }}
     steps:
       - name: Record job start
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
@@ -117,9 +120,28 @@ jobs:
           test -f test-data/datasets/metadata.yml
           bash test-data/scripts/check-dataset-manifest.sh test-data/datasets
 
+      # run-tier.sh runs the S tier in a network namespace with no interfaces. ubuntu-24.04 runners restrict
+      # unprivileged user namespaces, so neither `unshare -n` nor `-rn` works as shipped. A file capability on
+      # unshare allows `-n` without a user namespace: tests keep their own uid, and get no capability themselves.
+      - name: Allow the S tier its network namespace
+        run: |
+          set -euo pipefail
+          echo "before: apparmor_restrict_unprivileged_userns=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo unknown)"
+          for flag in -n -rn; do
+            if unshare "$flag" true 2>/dev/null; then echo "before: unshare $flag works"; else echo "before: unshare $flag refused"; fi
+          done
+          sudo setcap cap_sys_admin+ep "$(readlink -f "$(command -v unshare)")"
+          links=$(unshare -n -- ip -o link)
+          echo "$links"
+          [ "$(printf '%s\n' "$links" | grep -c .)" -eq 1 ] || { echo "::error::the namespace holds more than loopback"; exit 1; }
+          [ "$(unshare -n -- id -u)" = "$(id -u)" ] || { echo "::error::uid changed inside the namespace"; exit 1; }
+          echo "after: unshare -n works as uid $(id -u)"
+
       - name: Build this set's test binaries
         run: |
           set -euo pipefail
+          echo "SETUP_DONE=$(date +%s)" >> "$GITHUB_ENV"
+          echo "### ${FEATURE_SET}: restored target $(du -sm target 2>/dev/null | cut -f1 || echo 0) MiB" >> "$GITHUB_STEP_SUMMARY"
           df -h / | tail -1
           python3 scripts/ci/check_test_tiers.py --plan-set "$FEATURE_SET" > "$RUNNER_TEMP/plan.tsv"
           test -s "$RUNNER_TEMP/plan.tsv"
@@ -127,7 +149,8 @@ jobs:
             read -ra argv <<< "$args"
             cargo nextest run --no-run "${argv[@]}" < /dev/null
           done < "$RUNNER_TEMP/plan.tsv"
-          echo "### ${FEATURE_SET}: target $(du -sm target | cut -f1) MiB, build done at +$(( $(date +%s) - JOB_START ))s" >> "$GITHUB_STEP_SUMMARY"
+          echo "BUILD_DONE=$(date +%s)" >> "$GITHUB_ENV"
+          echo "### ${FEATURE_SET}: target $(du -sm target | cut -f1) MiB" >> "$GITHUB_STEP_SUMMARY"
 
       # Every planned run happens even after an earlier one failed; any failure fails the step.
       - name: Run the planned tiers
@@ -143,12 +166,13 @@ jobs:
             read -ra argv <<< "$args"
             n=$(( n + 1 ))
             start=$(date +%s)
-            # Only M demands the corpus: the S profile unsets CQLITE_DATASETS_ROOT, so requiring it there fails.
-            require=0
-            [ "$tier" = medium ] && require=1
-            CQLITE_PARITY_REQUIRE_DATASETS="$require" \
-              bash scripts/ci/run-tier.sh "$tier" "${argv[@]}" --no-fail-fast < /dev/null || rc=1
-            cp "target/nextest/${tier}/junit.xml" "$RUNNER_TEMP/junit/${tier}-${n}.xml" || rc=1
+            # M demands its fixtures, as the gate does. S runs without the corpus (run-tier unsets the root).
+            strict=()
+            [ "$tier" = medium ] && strict=(CQLITE_REQUIRE_FIXTURES=1 CQLITE_PARITY_REQUIRE_DATASETS=1)
+            runner_opts=()  # run-tier.sh runner options; budget enforcement (#4259 task 3.2) fills these
+            env ${strict[@]+"${strict[@]}"} bash scripts/ci/run-tier.sh "$tier" ${runner_opts[@]+"${runner_opts[@]}"} \
+              "${argv[@]}" --no-fail-fast < /dev/null || { code=$?; [ "$rc" -ne 0 ] || rc=$code; }
+            cp "target/nextest/${tier}/junit.xml" "$RUNNER_TEMP/junit/${tier}-${n}.xml" || { [ "$rc" -ne 0 ] || rc=1; }
             echo "### ${FEATURE_SET} run ${n} (${tier}): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/plan.tsv"
           [ "$n" -gt 0 ] || { echo "::error::the plan held no run"; exit 1; }
@@ -165,19 +189,29 @@ jobs:
 
       - name: Budget (advisory)
         if: always()
-        run: bash scripts/ci/budget-advisory.sh "M (${FEATURE_SET})" "$JOB_START" 600
+        run: bash scripts/ci/budget-advisory.sh "M (${FEATURE_SET})" "$JOB_START" 600 "${SETUP_DONE:-}" "${BUILD_DONE:-}"
 
-  bindings:
-    name: Bindings lane (${{ matrix.component }})
+  # Each lane is the full gate's own component, so its conditions come with it (node: strict leak budgets, suite
+  # reconciliation, leak affirmation; python: open-files floor). Adding a lane is one `include` entry.
+  # One difference from the FULL gate: under `--only` the node component drops CQLITE_REQUIRE_FIXTURES; the corpus
+  # manifest check (here and inside the component) is what keeps its dataset suites from running on nothing.
+  gate-lanes:
+    name: Gate component (${{ matrix.component }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        component: [python-bindings, node-bindings]
+        include:
+          - {component: python-bindings, budget: 420}
+          - {component: node-bindings, budget: 420}
+          - {component: write-tests, budget: 600}
+          - {component: minimal-build, budget: 600}
+          - {component: smoke, budget: 600}
     env:
       COMPONENT: ${{ matrix.component }}
       CARGO_INCREMENTAL: '0'
+      BUDGET_SECONDS: ${{ matrix.budget }}
     steps:
       - name: Record job start
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
@@ -203,6 +237,7 @@ jobs:
           cache-dependency-path: bindings/node/package-lock.json
 
       - name: Setup Python
+        if: matrix.component == 'python-bindings'
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -223,9 +258,14 @@ jobs:
           CQLITE_REQUIRE_FIXTURES: '1'
           CQLITE_PARITY_REQUIRE_DATASETS: '1'
           AGENT_GATE_SUMMARY_FILE: ${{ runner.temp }}/agent-gate-summary.txt
+          AGENT_GATE_KEEP_LOGS: '1'
         run: |
           set -uo pipefail
+          echo "SETUP_DONE=$(date +%s)" >> "$GITHUB_ENV"
+          echo "### ${COMPONENT}: restored target $(du -sm target 2>/dev/null | cut -f1 || echo 0) MiB" >> "$GITHUB_STEP_SUMMARY"
           df -h / | tail -1
+          # python: a clean venv, never one restored with target/.
+          rm -rf target/agent-gate-venv
           set +e
           bash scripts/agent-gate.sh --only "${COMPONENT}" < /dev/null
           rc=$?
@@ -237,6 +277,8 @@ jobs:
 
           run_id=$(sed -n 's/^run-id: //p' "$AGENT_GATE_SUMMARY_FILE" | head -1)
           [ -n "$run_id" ] || { echo "::error::the gate summary carries no run-id"; exit 1; }
+          # Where the time went (build vs test runner), from the component's own log.
+          grep -hE "Finished .* target|[0-9]+ passed.* in [0-9.]+s|^Time: |tests run:" "$run_id"/*.log 2>/dev/null | head -40 || true
           bash scripts/gate-liveness.sh "$AGENT_GATE_SUMMARY_FILE" --run-id "$run_id" ||
             { echo "::error::gate run did not complete (gate-liveness.sh)"; exit 1; }
           bash scripts/gate-component-verdict.sh "$AGENT_GATE_SUMMARY_FILE" \
@@ -254,31 +296,64 @@ jobs:
 
       - name: Budget (advisory)
         if: always()
-        run: bash scripts/ci/budget-advisory.sh "${COMPONENT}" "$JOB_START" 420
+        run: bash scripts/ci/budget-advisory.sh "${COMPONENT}" "$JOB_START" "$BUDGET_SECONDS" "${SETUP_DONE:-}"
+
+  docs-examples:
+    name: Doctests and example builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Record job start
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust-ci
+        with:
+          cache-key: medium-docs-examples
+
+      # The gate's core-tests doctest pass, with its two skips.
+      - name: Doctests (cqlite-core)
+        run: |
+          echo "SETUP_DONE=$(date +%s)" >> "$GITHUB_ENV"
+          cargo test --doc --package cqlite-core --features cli-helpers -- \
+            --skip test_legacy_format_allows_blob_fallback_with_feature --skip under_cassandra5_sstabledump
+
+      - name: Build every example
+        if: ${{ !cancelled() }}
+        run: cargo build --workspace --exclude cqlite-py --examples
+
+      - name: Budget (advisory)
+        if: always()
+        run: bash scripts/ci/budget-advisory.sh "docs-examples" "$JOB_START" 600 "${SETUP_DONE:-}"
 
   # The one context meant to become required at the D5 cutover. `always()`, not `!cancelled()`: a REQUIRED job
   # that is skipped counts as passing to branch protection, so this one must run and fail on a cancelled lane.
   # Every lane runs on every trigger of this workflow, so only `success` passes: no skip is expected.
   m-check:
     name: M check
-    needs: [plan, features, bindings]
+    needs: [plan, features, gate-lanes, docs-examples]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every lane to have succeeded
         env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          FEATURES_RESULT: ${{ needs.features.result }}
-          BINDINGS_RESULT: ${{ needs.bindings.result }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
+          results=$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$NEEDS")
+          [ -n "$results" ] || { echo "::error::M check: no lane result to read"; exit 1; }
           failed=0
-          for pair in "plan:${PLAN_RESULT}" "features:${FEATURES_RESULT}" "bindings:${BINDINGS_RESULT}"; do
-            echo "- ${pair%%:*}: ${pair#*:}" >> "$GITHUB_STEP_SUMMARY"
-            if [ "${pair#*:}" != success ]; then
-              echo "::error::M check: ${pair%%:*} concluded '${pair#*:}', not success"
+          while read -r lane result; do
+            echo "- ${lane}: ${result}" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$result" != success ]; then
+              echo "::error::M check: ${lane} concluded '${result}', not success"
               failed=1
             fi
-          done
+          done <<< "$results"
           exit "$failed"

@@ -29,17 +29,18 @@ feature_sets:
     default: {tiers: [small, medium]}
   cqlite-cli:
     default: {tiers: [small, medium]}
-    # The CLI has no smaller compilable build than its documented read-only one (bare --no-default-features does
-    # not compile); the gate's cli-tests and complexity components build the same.
-    minimal: {tiers: [small], features: [tui, cli-helpers], no_default_features: true}
+    # The documented read-only build (the gate's cli-tests third pass). Bare --no-default-features does not
+    # compile for this crate, so `minimal` is that build.
+    minimal: {tiers: [small, medium], features: [tui, cli-helpers], no_default_features: true}
     dhat-heap: {tiers: [large], features: [dhat-heap]}
     observability: {tiers: [large], features: [observability]}
   cqlite-core:
     default: {tiers: [small, medium]}
-    minimal: {tiers: [small], no_default_features: true}
+    # The non-default sets use the gate's own shapes (minimal-build, feature-iso-*): no default features.
+    minimal: {tiers: [small], features: [all-compression], no_default_features: true}
     legacy-heuristics: {tiers: [small, medium], features: [legacy-heuristics]}
-    delta-scan: {tiers: [small, medium], features: [delta-scan]}
-    parquet: {tiers: [small, medium], features: [parquet]}
+    delta-scan: {tiers: [small, medium], features: [all-compression, write-support, delta-scan], no_default_features: true}
+    parquet: {tiers: [small, medium], features: [all-compression, parquet], no_default_features: true}
     dhat-heap: {tiers: [large], features: [dhat-heap]}
     observability: {tiers: [large], features: [observability]}
   cqlite-examples:

@@ -1,12 +1,21 @@
 #!/usr/bin/env bash
 # budget-advisory.sh -- write one M-check lane's wall time against its D4 budget to the step summary (#4259).
 #
-#   scripts/ci/budget-advisory.sh <label> <job-start-epoch-seconds> <budget-seconds>
+#   scripts/ci/budget-advisory.sh <label> <job-start-epoch> <budget-seconds> [setup-done-epoch [build-done-epoch]]
+#
+# The optional epochs split the wall time into setup / build / run (an absent one means that phase never finished).
 #
 # ADVISORY: it never fails a lane over budget. Budget enforcement (tasks 3.1/3.2) replaces this one script.
 set -euo pipefail
-[ "$#" -eq 3 ] || { echo "usage: budget-advisory.sh <label> <start-epoch> <budget-seconds>" >&2; exit 2; }
-wall=$(( $(date +%s) - $2 ))
+[ "$#" -ge 3 ] && [ "$#" -le 5 ] || { echo "usage: budget-advisory.sh <label> <start-epoch> <budget-seconds> [setup-done [build-done]]" >&2; exit 2; }
+now=$(date +%s)
+wall=$(( now - $2 ))
 verdict=within
 [ "$wall" -le "$3" ] || verdict=OVER
-echo "test-budget: $1 wall ${wall}s, ${verdict} the $3 s budget (advisory, never fails)" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+phases=""
+if [ -n "${4:-}" ]; then
+  phases="setup $(( $4 - $2 ))s"
+  if [ -n "${5:-}" ]; then phases="$phases, build $(( $5 - $4 ))s, run $(( now - $5 ))s"; else phases="$phases, then $(( now - $4 ))s"; fi
+  phases=" ($phases)"
+fi
+echo "test-budget: $1 wall ${wall}s${phases}, ${verdict} the $3 s budget (advisory, never fails)" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
