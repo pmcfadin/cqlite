@@ -170,8 +170,12 @@ jobs:
             strict=()
             [ "$tier" = medium ] && strict=(CQLITE_REQUIRE_FIXTURES=1 CQLITE_PARITY_REQUIRE_DATASETS=1)
             runner_opts=()  # run-tier.sh runner options; budget enforcement (#4259 task 3.2) fills these
+            # run-tier.sh hands every argument to its `--no-run` pre-build in the S namespace path, and nextest
+            # refuses --no-fail-fast there, so S stops at its first failure until the runner drops it (#4736).
+            keep_going=()
+            [ "$tier" = medium ] && keep_going=(--no-fail-fast)
             env ${strict[@]+"${strict[@]}"} bash scripts/ci/run-tier.sh "$tier" ${runner_opts[@]+"${runner_opts[@]}"} \
-              "${argv[@]}" --no-fail-fast < /dev/null || { code=$?; [ "$rc" -ne 0 ] || rc=$code; }
+              "${argv[@]}" ${keep_going[@]+"${keep_going[@]}"} < /dev/null || { code=$?; [ "$rc" -ne 0 ] || rc=$code; }
             cp "target/nextest/${tier}/junit.xml" "$RUNNER_TEMP/junit/${tier}-${n}.xml" || { [ "$rc" -ne 0 ] || rc=1; }
             echo "### ${FEATURE_SET} run ${n} (${tier}): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/plan.tsv"
