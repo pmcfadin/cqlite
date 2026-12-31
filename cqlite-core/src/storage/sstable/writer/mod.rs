@@ -456,6 +456,9 @@ impl SSTableWriter {
         // Issue #929: resolve TOP-LEVEL bare UDT column names to their marshal
         // form on the schema copy the writer holds, so the existing complex-cell
         // path treats them as multi-cell UDTs. No registry => no rewrite.
+        // Refuse counter tables and vector keys before anything is written (#4765, #4764).
+        data_writer::refuse_unwritable_schema(schema)?;
+
         let mut schema = schema.clone();
         if let Some(registry) = registry {
             crate::storage::sstable::writer::data_writer::normalize_schema_udts(

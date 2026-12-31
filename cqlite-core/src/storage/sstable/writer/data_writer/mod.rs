@@ -243,6 +243,8 @@ pub(super) struct OrderedCols {
     /// Per-column `is_complex_column` classification, parallel to
     /// `schema.columns` (one `to_lowercase` per column at cache-build time).
     pub(super) is_complex: Vec<bool>,
+    /// Columns whose simple cell has no length prefix (fixed-width vectors, issue #4764).
+    fixed_vectors: Vec<String>,
 }
 
 // Issues #3805/#4106: the two schema-aware CELL-PATH serializers (a multicell
@@ -284,6 +286,7 @@ mod static_rows;
 /// stage 5c-iv part 3). See
 /// [`streaming_partition::StreamingPartitionSession`].
 mod streaming_partition;
+mod typed_wire;
 mod types;
 mod udt_canon;
 
@@ -317,6 +320,7 @@ pub(crate) use row_groups::{
 pub(crate) use schema_helpers::*;
 pub(crate) use static_ops::StaticOpsTracker;
 pub(crate) use streaming_partition::StreamingPartitionSession;
+pub(crate) use typed_wire::{refuse_unwritable_mutation, refuse_unwritable_schema};
 pub(crate) use types::*;
 pub(crate) use udt_canon::{canonicalize_static_value, canonicalize_udt_value};
 

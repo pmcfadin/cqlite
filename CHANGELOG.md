@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Rewriting a vector column wrote it as a list and reported success (#4764). Vectors, including
+  those frozen or nested inside other types, are now written as `VectorType` writes them.
+- Rewriting a counter table replaced each counter context with a bare total (#4765). Compaction,
+  maintenance, salvage, rebuild and the write path now refuse counter tables and write nothing.
+
 ## [v0.19.1] - 2026-11-28
 
 A patch release: v0.19.0 plus one data-loss fix and one release-workflow fix, nothing else. Page:

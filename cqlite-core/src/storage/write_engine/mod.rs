@@ -904,6 +904,10 @@ impl WriteEngine {
         }
 
         reject_counter_cells(&mutation)?;
+        crate::storage::sstable::writer::data_writer::refuse_unwritable_mutation(
+            &self.config.schema,
+            &mutation,
+        )?;
 
         // Honest hard-limit admission: gate on current size + the INCOMING
         // mutation's estimated size, and reject a lone jumbo write (issue #1625).
@@ -1033,6 +1037,10 @@ impl WriteEngine {
         }
 
         reject_counter_cells(&mutation)?;
+        crate::storage::sstable::writer::data_writer::refuse_unwritable_mutation(
+            &self.config.schema,
+            &mutation,
+        )?;
 
         // Honest hard-limit admission: gate on current size + the INCOMING
         // mutation's estimated size, and reject a lone jumbo write (issue #1625).

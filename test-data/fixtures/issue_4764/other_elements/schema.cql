@@ -1,0 +1,1 @@
+CREATE TABLE ro.other_elements (pk int, ck int, vi vector<int, 2>, vb vector<bigint, 2>, vd vector<double, 2>, vt vector<text, 2>, vv vector<varint, 2>, vu vector<uuid, 1>, vn vector<vector<float, 2>, 2>, vl vector<frozen<list<int>>, 2>, PRIMARY KEY (pk, ck));

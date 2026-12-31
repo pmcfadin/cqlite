@@ -8,6 +8,23 @@
 use super::*;
 
 impl DataWriter {
+    /// A simple cell's value with its framing. A fixed-width vector arrives here already
+    /// encoded as a `Blob` and takes no length prefix (issue #4764).
+    fn write_value_bytes(&self, buf: &mut Vec<u8>, column: &str, value: &Value) -> Result<()> {
+        match value {
+            Value::Blob(bytes)
+                if self
+                    .column_cache
+                    .get()
+                    .is_some_and(|c| c.fixed_vectors.iter().any(|name| name == column)) =>
+            {
+                buf.extend_from_slice(bytes);
+                Ok(())
+            }
+            value => write_cell_value_into(buf, column, value),
+        }
+    }
+
     /// Write a single cell
     ///
     /// Format:
@@ -60,7 +77,7 @@ impl DataWriter {
         }
 
         // Value — fixed-width scalars go straight into `buf` (issue #1672).
-        write_cell_value_into(buf, column, value)?;
+        self.write_value_bytes(buf, column, value)?;
 
         Ok(())
     }
@@ -105,7 +122,7 @@ impl DataWriter {
             return Ok(());
         }
 
-        write_cell_value_into(buf, column, value)?;
+        self.write_value_bytes(buf, column, value)?;
         Ok(())
     }
 
@@ -197,7 +214,7 @@ impl DataWriter {
         }
 
         // Value — fixed-width scalars go straight into `buf` (issue #1672).
-        write_cell_value_into(buf, column, value)?;
+        self.write_value_bytes(buf, column, value)?;
 
         Ok(())
     }
@@ -227,7 +244,7 @@ impl DataWriter {
             return Ok(());
         }
 
-        write_cell_value_into(buf, column, value)?;
+        self.write_value_bytes(buf, column, value)?;
         Ok(())
     }
 
