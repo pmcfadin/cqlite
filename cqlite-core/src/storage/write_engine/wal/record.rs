@@ -37,31 +37,46 @@ pub(super) fn append_marker(payload: &mut Vec<u8>, mode: MarkerMode) -> Result<(
     Ok(())
 }
 
-/// Split a payload into its `Mutation` and stated marker, `None` when it has no valid trailer.
-fn decode_marked(bytes: &[u8]) -> Option<Mutation> {
+/// Split a payload into its `Mutation` and stated marker, `None` when it does not end in the
+/// trailer's magic.
+///
+/// A record that does is never decoded as if it had no trailer: that would replay an `UPDATE`
+/// as `Derive` and give its row a marker.
+fn decode_marked(bytes: &[u8]) -> Option<std::result::Result<Mutation, bincode::Error>> {
+    bytes
+        .strip_suffix(MARKER_MAGIC.as_slice())
+        .map(decode_trailer)
+}
+
+/// `rest` is a marked record without its magic: `body | marker | marker length | version`.
+fn decode_trailer(rest: &[u8]) -> std::result::Result<Mutation, bincode::Error> {
     use bincode::Options;
-    let rest = bytes.strip_suffix(MARKER_MAGIC.as_slice())?;
-    let (&version, rest) = rest.split_last()?;
-    let (&len, rest) = rest.split_last()?;
+    let invalid = |what: &str| Box::new(bincode::ErrorKind::Custom(what.to_string()));
+    let (&version, rest) = rest
+        .split_last()
+        .ok_or_else(|| invalid("no trailer version"))?;
     if version != MARKER_VERSION {
-        return None;
+        return Err(invalid("unknown row marker trailer version"));
     }
-    let (body, marker) = rest.split_at_checked(rest.len().checked_sub(usize::from(len))?)?;
-    // Strict (no trailing bytes) with `bincode::serialize`'s integer encoding, so record bytes
-    // that merely happen to end like a trailer are not taken for one.
+    let (&len, rest) = rest
+        .split_last()
+        .ok_or_else(|| invalid("no trailer length"))?;
+    let (body, marker) = rest
+        .len()
+        .checked_sub(usize::from(len))
+        .and_then(|at| rest.split_at_checked(at))
+        .ok_or_else(|| invalid("row marker longer than its record"))?;
+    // Strict (no trailing bytes), with `bincode::serialize`'s integer encoding.
     let strict = || bincode::options().with_fixint_encoding();
-    let marker: Option<RowMarker> = strict().deserialize(marker).ok()?;
-    let mut mutation: Mutation = strict().deserialize(body).ok()?;
+    let marker: Option<RowMarker> = strict().deserialize(marker)?;
+    let mut mutation: Mutation = strict().deserialize(body)?;
     mutation.marker_mode = MarkerMode::Explicit(marker);
-    Some(mutation)
+    Ok(mutation)
 }
 
 /// Decode one record payload.
 pub(super) fn decode_mutation(bytes: &[u8]) -> std::result::Result<Mutation, bincode::Error> {
-    match decode_marked(bytes) {
-        Some(mutation) => Ok(mutation),
-        None => decode_layouts(bytes),
-    }
+    decode_marked(bytes).unwrap_or_else(|| decode_layouts(bytes))
 }
 
 /// Deserialize a `Mutation` from WAL bytes, tolerating records written by an
@@ -185,5 +200,21 @@ mod tests {
         // What a pre-#4740 binary does with the record: the same call its `decode_mutation` makes.
         let old: Mutation = bincode::deserialize(&record).expect("older reader decodes");
         assert_eq!(old.marker_mode, MarkerMode::Derive);
+    }
+
+    #[test]
+    fn a_record_with_a_trailer_is_never_replayed_without_it() {
+        let (plain, record) = payload(MarkerMode::Explicit(None));
+        let trailer = &record[plain.len()..];
+        // One stray byte after the body: an allow-trailing decode of the whole record succeeds.
+        let bad_body = [plain.as_slice(), &[0], trailer].concat();
+        assert!(bincode::deserialize::<Mutation>(&bad_body).is_ok());
+        let mut unknown_version = record.clone();
+        let at = unknown_version.len() - MARKER_MAGIC.len() - 1;
+        unknown_version[at] = MARKER_VERSION + 1;
+        for bytes in [bad_body, unknown_version] {
+            let decoded = decode_mutation(&bytes);
+            assert!(decoded.is_err(), "replayed as {decoded:?}");
+        }
     }
 }
