@@ -397,16 +397,6 @@ fn compact_purge_safe(args: &crate::cli_types::CompactArgs) -> bool {
 pub async fn handle_compact(args: &crate::cli_types::CompactArgs) -> Result<CompactResult> {
     let start = Instant::now();
 
-    // Parse the table schema robustly: a real CQL file commonly has CREATE TYPE
-    // (and CREATE KEYSPACE / USE) statements BEFORE the CREATE TABLE, which the
-    // single-statement `load_schema_file` cannot handle (roborev #1031).
-    let schema = load_compaction_table_schema(&args.schema)?;
-    // #929: a bare-name UDT column added after the input SSTables were written is
-    // absent from every input header; supply a registry built from the schema
-    // file's CREATE TYPE statements so the compaction output normalizes it to a
-    // UserType(...) header instead of a bare/BytesType column (roborev #1027).
-    let udt_registry = udt_registry_from_schema_file(&args.schema, &schema.keyspace);
-
     let inputs = discover_input_sstables(&args.input_dir)?;
     if inputs.is_empty() {
         return Err(anyhow::anyhow!(
@@ -414,6 +404,19 @@ pub async fn handle_compact(args: &crate::cli_types::CompactArgs) -> Result<Comp
             args.input_dir.display()
         ));
     }
+
+    // #4753: the schema of the table the inputs belong to, or a refusal before any write. A CQL
+    // file commonly has CREATE TYPE / KEYSPACE / USE before its tables (roborev #1031).
+    let schema = crate::commands::compact_schema::select_compaction_table(
+        &args.schema,
+        &args.input_dir,
+        &inputs,
+    )?;
+    // #929: a bare-name UDT column added after the input SSTables were written is
+    // absent from every input header; supply a registry built from the schema
+    // file's CREATE TYPE statements so the compaction output normalizes it to a
+    // UserType(...) header instead of a bare/BytesType column (roborev #1027).
+    let udt_registry = udt_registry_from_schema_file(&args.schema, &schema.keyspace);
 
     // Overlap-safety gate for tombstone purging (#921 finding 1): map the
     // explicit `--major` opt-in to `purge_safe`. Default (flag absent) is
@@ -440,33 +443,9 @@ pub async fn handle_compact(args: &crate::cli_types::CompactArgs) -> Result<Comp
     })
 }
 
-/// Load the table schema for compaction from a CQL or JSON schema file.
-///
-/// Unlike the single-statement `load_schema_file`, a `.cql` file is split into
-/// statements and the FIRST `CREATE TABLE` is selected, applying any file-level
-/// keyspace from `CREATE KEYSPACE` / `USE` — so a realistic file with
-/// `CREATE TYPE` (and keyspace) statements before the table parses correctly
-/// (roborev #1031). JSON files fall back to the QUIET single-statement loader
-/// (`schema_load::load_schema_file_with_status(..., show_status = false)`, whose
-/// doc records why the stdout-printing wrapper must never be used here).
-///
-/// Thin wrapper over [`load_compaction_table_schema_for_table`] with
-/// `target_table: None` (the historical "first table wins" behavior `compact`
-/// relies on) — kept as its own function so `compact`'s call site and its
-/// unit test below need no change. `compact`'s IS the only caller (roborev,
-/// issue #4196, round-13 Low finding: this was briefly `pub(crate)` with a
-/// comment claiming `commands::salvage` reused it too — salvage now calls
-/// [`load_compaction_table_schema_for_table`] directly instead, so that
-/// claim went stale; reverted to module-private since nothing outside
-/// `write.rs` needs this specific wrapper).
-#[cfg(feature = "write-support")]
-fn load_compaction_table_schema(schema_path: &Path) -> Result<cqlite_core::schema::TableSchema> {
-    load_compaction_table_schema_for_table(schema_path, None)
-}
-
-/// Like [`load_compaction_table_schema`], but SELECTS the `CREATE TABLE`
-/// statement matching `target_table` (case-insensitively) rather than always
-/// the first, when `target_table` is `Some`.
+/// Load a table schema from a CQL or JSON file, SELECTING the `CREATE TABLE`
+/// statement matching `target_table` (case-insensitively). With `None` it takes
+/// the first; `compact` does not use it (#4753, `compact_schema`).
 ///
 /// `commands::salvage` uses `Some(...)` (roborev, issue #4196, round-12 High
 /// finding: the ORIGINAL fix duplicated this whole function into
@@ -517,10 +496,6 @@ fn load_compaction_table_schema_selected(
     target_keyspace: Option<&str>,
     target_table: Option<&str>,
 ) -> Result<cqlite_core::schema::TableSchema> {
-    use cqlite_core::schema::cql_parser::{
-        classify_statement, parse_create_table, split_cql_statements, StatementType,
-    };
-
     let is_cql = matches!(
         schema_path
             .extension()
@@ -551,101 +526,25 @@ fn load_compaction_table_schema_selected(
     let content = std::fs::read_to_string(schema_path)
         .with_context(|| format!("Failed to read schema file: {}", schema_path.display()))?;
 
-    let mut file_keyspace: Option<String> = None;
     let mut matched: Option<cqlite_core::schema::TableSchema> = None;
     let mut all_tables: Vec<String> = Vec::new();
-    for stmt in split_cql_statements(&content) {
-        match classify_statement(&stmt) {
-            StatementType::Other(ref kind) if kind == "use" => {
-                let name = stmt
-                    .trim()
-                    .strip_prefix("USE")
-                    .or_else(|| stmt.trim().strip_prefix("use"))
-                    .unwrap_or("")
-                    .trim()
-                    .trim_end_matches(';')
-                    .trim()
-                    .to_string();
-                if !name.is_empty() {
-                    file_keyspace = Some(name);
-                }
+    for ts in crate::commands::compact_schema::cql_tables(&content).0 {
+        let in_keyspace = target_keyspace.is_none_or(|k| ts.keyspace.eq_ignore_ascii_case(k));
+        let Some(target) = target_table else {
+            if in_keyspace {
+                return Ok(ts); // first table wins
             }
-            StatementType::Other(ref kind) if kind == "create" => {
-                let lower = stmt.to_ascii_lowercase();
-                if lower.contains("create keyspace") {
-                    // roborev, issue #4196, round-13 Low finding:
-                    // `to_ascii_lowercase()` is BYTE-LENGTH-PRESERVING
-                    // (unlike `to_lowercase()`'s full Unicode case
-                    // mapping, e.g. `U+0130` -> 3 bytes from 2), so `pos`
-                    // computed against `lower` stays a valid byte offset
-                    // into the ORIGINAL `stmt` even when `stmt` contains
-                    // non-ASCII text before `EXISTS`/`KEYSPACE`.
-                    let after = if let Some(pos) = lower.find("exists") {
-                        &stmt[pos + 6..]
-                    } else if let Some(pos) = lower.find("keyspace") {
-                        &stmt[pos + 8..]
-                    } else {
-                        ""
-                    };
-                    let name = after
-                        .trim()
-                        .split(|c: char| c.is_whitespace() || c == '{' || c == ';')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    if !name.is_empty() {
-                        file_keyspace = Some(name);
-                    }
-                }
+            continue;
+        };
+        all_tables.push(ts.table.clone());
+        if in_keyspace && ts.table.eq_ignore_ascii_case(target) {
+            if matched.is_some() {
+                anyhow::bail!(
+                    "schema file {} declares table '{target}' more than once",
+                    schema_path.display()
+                );
             }
-            StatementType::CreateTable => {
-                if let Ok((_, mut ts)) = parse_create_table(&stmt) {
-                    let in_keyspace = target_keyspace.is_none_or(|k| {
-                        let unset = ts.keyspace.is_empty()
-                            || ts.keyspace == "unknown"
-                            || ts.keyspace == "default";
-                        let ks = if unset {
-                            file_keyspace.as_deref().unwrap_or(&ts.keyspace)
-                        } else {
-                            &ts.keyspace
-                        };
-                        ks.eq_ignore_ascii_case(k)
-                    });
-                    let selected = match target_table {
-                        Some(t) => in_keyspace && ts.table.eq_ignore_ascii_case(t),
-                        None => matched.is_none(), // first table wins
-                    };
-                    if target_table.is_some() {
-                        all_tables.push(ts.table.clone());
-                    }
-                    if selected {
-                        if ts.keyspace.is_empty()
-                            || ts.keyspace == "unknown"
-                            || ts.keyspace == "default"
-                        {
-                            if let Some(ref ks) = file_keyspace {
-                                ts.keyspace = ks.clone();
-                            }
-                        }
-                        if target_table.is_some() && matched.is_some() {
-                            anyhow::bail!(
-                                "schema file {} declares table '{}' more than once",
-                                schema_path.display(),
-                                target_table.unwrap_or_default()
-                            );
-                        }
-                        matched = Some(ts);
-                        if target_table.is_none() {
-                            // Historical "first table wins" behavior returns
-                            // immediately, matching the pre-round-13 function
-                            // exactly (never scans the rest of the file).
-                            return Ok(matched.expect("just assigned"));
-                        }
-                    }
-                }
-            }
-            _ => {}
+            matched = Some(ts);
         }
     }
     matched.ok_or_else(|| match target_table {
@@ -891,7 +790,7 @@ mod issue_929_tests {
         )
         .expect("write schema");
 
-        let schema = load_compaction_table_schema(f.path()).expect("schema parses");
+        let schema = load_compaction_table_schema_for_table(f.path(), None).expect("schema parses");
         assert_eq!(schema.keyspace, "test_ks");
         assert_eq!(schema.table, "t");
         assert!(
@@ -1057,7 +956,7 @@ mod issue_929_tests {
         )
         .expect("write schema");
 
-        let schema = load_compaction_table_schema(f.path())
+        let schema = load_compaction_table_schema_for_table(f.path(), None)
             .expect("schema parses without panicking on the non-ASCII comment");
         assert_eq!(schema.keyspace, "test_ks");
         assert_eq!(schema.table, "t");

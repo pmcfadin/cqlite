@@ -20,6 +20,8 @@ pub mod bench;
 #[cfg(feature = "write-support")]
 pub(crate) mod compact_output;
 #[cfg(feature = "write-support")]
+pub(crate) mod compact_schema;
+#[cfg(feature = "write-support")]
 pub(crate) mod explain_resolve;
 #[cfg(feature = "write-support")]
 pub(crate) mod generation_listing;

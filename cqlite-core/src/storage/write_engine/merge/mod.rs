@@ -95,6 +95,10 @@ use std::path::PathBuf;
 #[cfg(feature = "write-support")]
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "write-support")]
+mod header_columns;
+#[cfg(feature = "write-support")]
+pub(crate) use header_columns::require_header_columns;
 mod input_stats;
 pub(crate) use input_stats::InputStats;
 

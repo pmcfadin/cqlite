@@ -150,6 +150,7 @@ pub async fn compact_sstables_with_registry(
     // Each input's Statistics.db is read once through the generation module (G11, GD9.1).
     let all_inputs = InputStats::resolve(&input_paths);
     all_inputs.require_trusted()?; // #4612: damaged Statistics.db
+    header_columns::require_header_columns(schema, &all_inputs)?; // #4753
     let drop_set: Vec<PathBuf> = if purge_safe {
         fully_expired::fully_expired_sstables_in(
             &all_inputs,

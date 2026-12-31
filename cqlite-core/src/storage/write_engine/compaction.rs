@@ -122,6 +122,7 @@ impl WriteEngine {
         // Each input's Statistics.db is read once through the generation module (G11, GD9.1).
         let all_inputs = merge::InputStats::resolve(&input_paths);
         all_inputs.require_trusted()?;
+        merge::require_header_columns(&self.config.schema, &all_inputs)?; // #4753
         let drop_set = merge::fully_expired_sstables_in(
             &all_inputs,
             &merge::InputStats::resolve(&outside_paths),
