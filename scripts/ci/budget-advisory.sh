@@ -18,4 +18,6 @@ if [ -n "${4:-}" ]; then
   if [ -n "${5:-}" ]; then phases="$phases, build $(( $5 - $4 ))s, run $(( now - $5 ))s"; else phases="$phases, then $(( now - $4 ))s"; fi
   phases=" ($phases)"
 fi
-echo "test-budget: $1 wall ${wall}s${phases}, ${verdict} the $3 s budget (advisory, never fails)" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+line="test-budget: $1 wall ${wall}s${phases}, ${verdict} the $3 s budget (advisory, never fails)"
+echo "$line"
+echo "$line" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
