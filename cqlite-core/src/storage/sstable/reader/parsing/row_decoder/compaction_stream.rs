@@ -305,21 +305,6 @@ impl V5CompressedLegacyParser {
                         }
                     }
                 }
-                // Partition-boundary defense-in-depth (roborev): mirror the buffered
-                // `drive_partition_sliding` EXACTLY. If the very next bytes are a
-                // partition header (a body NOT terminated by an explicit
-                // END_OF_PARTITION 0x01 — e.g. malformed/corrupt input, or a
-                // producer that elides the marker), the current partition is
-                // complete. Feeding the next partition's header into `on_data_row`
-                // would mis-attribute/desync it. Split here (reset for the next
-                // partition) so the streaming path and the buffered path can never
-                // diverge. Only meaningful when the header is fully framed within
-                // the window; a truncated header on a non-final chunk falls through
-                // to the normal per-structure refill on the next call.
-                if next_offset < data.len() && self.peek_is_partition_header(data, next_offset) {
-                    state.reset();
-                    return Ok(PartitionStreamStep::PartitionDone(next_offset));
-                }
                 Ok(PartitionStreamStep::Consumed(next_offset))
             }
             None => {

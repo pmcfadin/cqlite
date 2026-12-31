@@ -22,9 +22,36 @@ use super::{CellData, ComplexDeletion, MergeEntry, RowData};
 use crate::error::Result;
 use crate::schema::TableSchema;
 use crate::storage::write_engine::mutation::{ClusteringKey, DecoratedKey, RangeTombstone};
-use crate::types::Value;
+use crate::types::{EmptyValueType, Value};
 
 #[cfg(feature = "write-support")]
+/// The merge's identity for a clustering key decoded from an input SSTable.
+///
+/// The reader surfaces an EMPTY fixed-width or numeric clustering value as `Null`, but a row's
+/// clustering value is never null in Cassandra, and the two order differently: empty sorts
+/// through the type, so LAST on a DESC column, where null sorts first. Carry it as the
+/// `Empty` sentinel so the rewrite keeps Cassandra's row order (#4778).
+fn clustering_key_from_input(
+    mut columns: Vec<(String, Value)>,
+    schema: &TableSchema,
+) -> ClusteringKey {
+    for (name, value) in &mut columns {
+        if !matches!(value, Value::Null) {
+            continue;
+        }
+        let empty_type = schema
+            .clustering_keys
+            .iter()
+            .find(|c| c.name == *name)
+            .and_then(|c| crate::schema::CqlType::parse(&c.data_type).ok())
+            .and_then(|ty| EmptyValueType::for_cql_type(&ty));
+        if let Some(tag) = empty_type {
+            *value = Value::Empty(tag);
+        }
+    }
+    ClusteringKey { columns }
+}
+
 impl SSTableRowIteratorAdapter {
     /// Convert one streamed `(RowKey, Value, timestamp)` source entry into a
     /// [`MergeEntry`] for run `run_index` (issue #827).
@@ -97,8 +124,8 @@ impl SSTableRowIteratorAdapter {
         } = row_data
         {
             let range = RangeTombstone {
-                start: Self::compaction_bound_to_mutation(start),
-                end: Self::compaction_bound_to_mutation(end),
+                start: Self::compaction_bound_to_mutation(start, schema),
+                end: Self::compaction_bound_to_mutation(end, schema),
                 deletion_time,
                 local_deletion_time,
             };
@@ -153,15 +180,16 @@ impl SSTableRowIteratorAdapter {
     /// [`ClusteringBound`]: crate::storage::write_engine::mutation::ClusteringBound
     fn compaction_bound_to_mutation(
         bound: crate::storage::sstable::reader::compaction_row::CompactionBound,
+        schema: &TableSchema,
     ) -> crate::storage::write_engine::mutation::ClusteringBound {
         use crate::storage::sstable::reader::compaction_row::CompactionBound;
         use crate::storage::write_engine::mutation::ClusteringBound;
         match bound {
             CompactionBound::Inclusive(cols) => {
-                ClusteringBound::Inclusive(ClusteringKey { columns: cols })
+                ClusteringBound::Inclusive(clustering_key_from_input(cols, schema))
             }
             CompactionBound::Exclusive(cols) => {
-                ClusteringBound::Exclusive(ClusteringKey { columns: cols })
+                ClusteringBound::Exclusive(clustering_key_from_input(cols, schema))
             }
             CompactionBound::Bottom => ClusteringBound::Bottom,
             CompactionBound::Top => ClusteringBound::Top,
@@ -202,9 +230,7 @@ impl SSTableRowIteratorAdapter {
                         .map(|c| (ck_col.name.clone(), c.value.clone()))?;
                     ck_columns.push(pair);
                 }
-                Some(ClusteringKey {
-                    columns: ck_columns,
-                })
+                Some(clustering_key_from_input(ck_columns, schema))
             }
             // #912: a row tombstone carries its own clustering prefix so it
             // reconciles in its own bucket instead of collapsing into `None`.
@@ -227,9 +253,7 @@ impl SSTableRowIteratorAdapter {
                         .map(|(name, v)| (name.clone(), v.clone()))?;
                     ck_columns.push(pair);
                 }
-                Some(ClusteringKey {
-                    columns: ck_columns,
-                })
+                Some(clustering_key_from_input(ck_columns, schema))
             }
             // Issue #933: a range marker is handled by `build_merge_entry` before
             // this point and routed into the `None` clustering bucket.

@@ -375,14 +375,6 @@ impl V5CompressedLegacyParser {
                         if offset >= data.len() {
                             break;
                         }
-
-                        if self.peek_is_partition_header(data, offset) {
-                            tracing::debug!(
-                                "V5CompressedLegacy delta-scan: Partition {} detected at offset {} after {} rows",
-                                partition_index + 1, offset, row_count
-                            );
-                            break;
-                        }
                     }
                     Err(e) => {
                         // Issue #3721: keep the MATCHABLE variant. Re-wrapping a

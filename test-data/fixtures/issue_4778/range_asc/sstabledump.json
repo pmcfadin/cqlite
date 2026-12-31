@@ -1,0 +1,27 @@
+[
+  {
+    "table kind" : "REGULAR",
+    "partition" : {
+      "key" : [ "1" ],
+      "position" : 18
+    },
+    "rows" : [
+      {
+        "type" : "range_tombstone_bound",
+        "start" : {
+          "type" : "inclusive",
+          "clustering" : [ 1, 1, true, 1, 1, 1.0, 1.0, 1, 1, "m", "m", "0x01", "1970-01-01", "12:00:00.000000000", "1970-01-01 00:00:00.001Z", "50554d6e-29bb-11e5-b345-feff819cdc9f", "50554d6e-29bb-11e5-b345-feff819cdc9f", "1.2.3.4", [1, "m"], [1], [1], {"a": 2} ],
+          "deletion_info" : { "marked_deleted" : "1970-01-01T00:00:00.673968Z", "local_delete_time" : "2026-12-31T14:36:03Z" }
+        }
+      },
+      {
+        "type" : "range_tombstone_bound",
+        "end" : {
+          "type" : "exclusive",
+          "clustering" : [ 1, 1, true, 1, 1, 1.0, 1.0, 1, 1, "m", "m", "0x01", "1970-01-01", "12:00:00.000000000", "1970-01-01 00:00:00.001Z", "50554d6e-29bb-11e5-b345-feff819cdc9f", "50554d6e-29bb-11e5-b345-feff819cdc9f", "1.2.3.4", [1, "m"], [1], [1], {"z": 0} ],
+          "deletion_info" : { "marked_deleted" : "1970-01-01T00:00:00.673968Z", "local_delete_time" : "2026-12-31T14:36:03Z" }
+        }
+      }
+    ]
+  }
+]
