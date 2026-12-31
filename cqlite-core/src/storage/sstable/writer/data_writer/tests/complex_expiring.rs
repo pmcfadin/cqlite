@@ -3,6 +3,9 @@
 
 use super::super::*;
 use super::support::*;
+use crate::schema::{Column, KeyColumn, TableSchema};
+use crate::storage::write_engine::mutation::{CellOperation, PartitionKey, TableId};
+use std::collections::HashMap;
 
 /// `test-data/fixtures/issue_4740/expiring_elements`: a row with non-expiring liveness at 100 and
 /// two map elements at 100 with TTL 315360000, written by Cassandra 5.0.8.
