@@ -218,6 +218,10 @@ rule: a mutation that writes a cell, or has no operations, gives the row a marke
 non-key column it does not name, unless the statement says `DEFAULT UNSET`. Setting a non-frozen
 collection or UDT to `null` writes nothing yet (#4739).
 
+**Rejected statements.** As in Cassandra, only static columns can be written without the full
+clustering key, key columns cannot be `null`, and nothing may follow a statement except `;` and
+comments. A `BATCH` has one timestamp, shared by every statement without its own.
+
 For bulk imports, put one JSON object per line in a `.jsonl` file and pass it with
 `--mutations-file path/to/mutations.jsonl`.
 

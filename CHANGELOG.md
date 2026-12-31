@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `BATCH` now has one timestamp. A batched `DELETE` under `USING TIMESTAMP` stamped its partition
+  and range tombstones with the current time, removing newer data, and an untimed batch gave each
+  statement its own time (#4752).
+- At equal timestamps the expiring row marker and the static tombstone now win, as in Cassandra.
+  Statements that write nothing no longer produce an empty partition, and an unset minimum
+  timestamp is Cassandra's epoch instead of 0.
+
 - CQL `UPDATE` wrote primary-key liveness, which Cassandra writes only for `INSERT` (#4740), so an
   `UPDATE`-created row survived the deletion of its cells. `UPDATE ... SET col = null` now writes a
   cell tombstone. `--mutation` JSON keeps its old behaviour. WAL records of CQL mutations carry a
@@ -24,6 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   clause used to be ignored together with any `USING` after it. `parse_insert_statement` and
   `parse_batch_statement` now return an error for `DEFAULT UNSET`, which their result type cannot
   record (#4746).
+
+### Changed
+
+CQL write statements that Cassandra rejects are now rejected. These were accepted before:
+
+- an operation on a regular column without the full clustering key (including a primary-key-only
+  `INSERT`), which could write a corrupt SSTable;
+- a `null` key column, including `"ck": null` in `INSERT JSON`;
+- text left after a statement, such as `USING` before `DEFAULT` or an unterminated comment
+  (comments themselves are ignored as in Cassandra);
+- `DEFAULT UNSET` through the public `parse_insert_statement` / `parse_batch_statement`, whose
+  result cannot record it. Executing the CQL text supports it.
 
 ## [v0.19.1] - 2026-11-28
 
