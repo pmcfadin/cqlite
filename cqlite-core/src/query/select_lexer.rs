@@ -279,7 +279,7 @@ impl Tokenizer {
             .iter()
             .take_while(|c| c.is_alphanumeric())
             .collect();
-        super::literal_temporal::duration(&text)?;
+        crate::literal::duration::parse(&text)?;
         while self.position < start + text.chars().count() {
             self.advance();
         }
@@ -622,7 +622,7 @@ impl Tokenizer {
 /// column gets the scale the text has.
 pub(super) fn number_value(text: &str, exact_floats: bool) -> Result<Value> {
     let invalid = || Error::cql_parse(format!("Invalid number: {text}"));
-    if let Some(duration) = super::literal_temporal::duration(text) {
+    if let Some(duration) = crate::literal::duration::parse(text) {
         return Ok(duration);
     }
     if !text.contains(['.', 'e']) {
@@ -635,7 +635,7 @@ pub(super) fn number_value(text: &str, exact_floats: bool) -> Result<Value> {
     let f: f64 = text.parse().map_err(|_| invalid())?;
     let negative_zero = f == 0.0 && f.is_sign_negative();
     if exact_floats && !negative_zero && format!("{f:?}") != text {
-        return super::literal::parse_decimal(text).ok_or_else(invalid);
+        return crate::literal::parse_decimal(text).ok_or_else(invalid);
     }
     Ok(Value::Float(f))
 }
@@ -648,7 +648,7 @@ pub(super) fn word_value(word: &str) -> Option<Value> {
     } else if word.eq_ignore_ascii_case("infinity") {
         Some(Value::Float(f64::INFINITY))
     } else if word.starts_with(['P', 'p']) {
-        super::literal_temporal::duration(&word.to_ascii_uppercase())
+        crate::literal::duration::parse(&word.to_ascii_uppercase())
     } else {
         None
     }

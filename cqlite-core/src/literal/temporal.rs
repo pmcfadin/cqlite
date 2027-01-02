@@ -1,8 +1,7 @@
-//! Cassandra's text forms of `timestamp`, `date`, `time` and `duration`.
+//! Cassandra's text forms of `timestamp`, `date` and `time`.
 //!
 //! Authority at `cassandra-5.0.8`: `serializers/TimestampSerializer.java`,
-//! `serializers/SimpleDateSerializer.java`, `serializers/TimeSerializer.java`
-//! and `cql3/Duration.java`.
+//! `serializers/SimpleDateSerializer.java` and `serializers/TimeSerializer.java`.
 //!
 //! A timestamp without a time zone takes the server's zone in Cassandra. CQLite
 //! has no server, so it reads such a timestamp as UTC, the zone it prints.
@@ -10,8 +9,6 @@
 use chrono::{Datelike, NaiveDate};
 use regex::Regex;
 use std::sync::LazyLock as Lazy;
-
-use crate::Value;
 
 const NANOS_PER_DAY: i64 = 86_400_000_000_000;
 
@@ -31,7 +28,7 @@ static TIMESTAMP: Lazy<Option<Regex>> = Lazy::new(|| {
 });
 
 /// Milliseconds since the epoch, as `dateStringToTimestamp`.
-pub(super) fn timestamp_millis(source: &str) -> Result<i64, String> {
+pub(crate) fn timestamp_millis(source: &str) -> Result<i64, String> {
     if source.eq_ignore_ascii_case("now") {
         return Ok(chrono::Utc::now().timestamp_millis());
     }
@@ -98,7 +95,7 @@ fn zone_offset_seconds(zone: Option<&str>) -> Option<i64> {
 const EPOCH_FROM_CE: i32 = 719_163;
 
 /// The integer form of a `date`: the unsigned day number with the epoch at 2^31.
-pub(super) fn date_from_raw(raw: i64) -> Result<i32, String> {
+pub(crate) fn date_from_raw(raw: i64) -> Result<i32, String> {
     if !(0..=i64::from(u32::MAX)).contains(&raw) {
         return Err("Unable to make unsigned int (for date): out of bounds".to_string());
     }
@@ -106,7 +103,7 @@ pub(super) fn date_from_raw(raw: i64) -> Result<i32, String> {
 }
 
 /// Days since the epoch, as `dateStringToDays`.
-pub(super) fn date_days(source: &str) -> Result<i32, String> {
+pub(crate) fn date_days(source: &str) -> Result<i32, String> {
     let bad = || "Unable to coerce to a formatted date".to_string();
     if is_raw_integer(source) {
         return date_from_raw(source.parse().map_err(|_| bad())?);
@@ -135,7 +132,7 @@ pub(super) fn date_days(source: &str) -> Result<i32, String> {
 }
 
 /// Nanoseconds since midnight given as an integer.
-pub(super) fn time_from_raw(nanos: i64) -> Result<i64, String> {
+pub(crate) fn time_from_raw(nanos: i64) -> Result<i64, String> {
     if (0..NANOS_PER_DAY).contains(&nanos) {
         Ok(nanos)
     } else {
@@ -144,7 +141,7 @@ pub(super) fn time_from_raw(nanos: i64) -> Result<i64, String> {
 }
 
 /// `hh:mm:ss[.fffffffff]`, as `timeStringToLong`.
-pub(super) fn time_nanos(source: &str) -> Result<i64, String> {
+pub(crate) fn time_nanos(source: &str) -> Result<i64, String> {
     let bad = || "Unable to coerce to a formatted time".to_string();
     if is_raw_integer(source) {
         return time_from_raw(source.parse().map_err(|_| bad())?);
@@ -170,101 +167,6 @@ pub(super) fn time_nanos(source: &str) -> Result<i64, String> {
     };
     let seconds = part(hour, 23)? * 3600 + part(minute, 59)? * 60 + part(second, 59)?;
     Ok(seconds * 1_000_000_000 + nanos)
-}
-
-/// Units in the order Cassandra requires them: (name, months, days, nanos).
-const UNITS: &[(&str, i64, i64, i64)] = &[
-    ("y", 12, 0, 0),
-    ("mo", 1, 0, 0),
-    ("w", 0, 7, 0),
-    ("d", 0, 1, 0),
-    ("h", 0, 0, 3_600_000_000_000),
-    ("m", 0, 0, 60_000_000_000),
-    ("s", 0, 0, 1_000_000_000),
-    ("ms", 0, 0, 1_000_000),
-    ("us", 0, 0, 1_000),
-    ("µs", 0, 0, 1_000),
-    ("ns", 0, 0, 1),
-];
-
-static STANDARD_PART: Lazy<Option<Regex>> =
-    Lazy::new(|| Regex::new(r"(?i)^(\d+)(y|mo|w|d|h|ms|us|µs|ns|m|s)").ok());
-
-static ISO: Lazy<Option<Regex>> = Lazy::new(|| {
-    Regex::new(
-        r"^P(?:(\d+)W|(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$",
-    )
-    .ok()
-});
-
-static ISO_ALTERNATIVE: Lazy<Option<Regex>> =
-    Lazy::new(|| Regex::new(r"^P(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$").ok());
-
-/// A CQL duration literal (`1h30m`, `PT1H30M`, `P0001-00-00T00:00:00`).
-pub(super) fn duration(source: &str) -> Option<Value> {
-    let (sign, body) = match source.strip_prefix('-') {
-        Some(body) => (-1i64, body),
-        None => (1, source),
-    };
-    let (months, days, nanos) = if body.starts_with('P') {
-        iso_duration(body)?
-    } else {
-        standard_duration(body)?
-    };
-    Some(Value::Duration {
-        months: i32::try_from(months.checked_mul(sign)?).ok()?,
-        days: i32::try_from(days.checked_mul(sign)?).ok()?,
-        nanos: nanos.checked_mul(sign)?,
-    })
-}
-
-fn add(total: &mut (i64, i64, i64), count: i64, unit: usize) -> Option<()> {
-    let (_, months, days, nanos) = *UNITS.get(unit)?;
-    total.0 = total.0.checked_add(count.checked_mul(months)?)?;
-    total.1 = total.1.checked_add(count.checked_mul(days)?)?;
-    total.2 = total.2.checked_add(count.checked_mul(nanos)?)?;
-    Some(())
-}
-
-fn standard_duration(mut body: &str) -> Option<(i64, i64, i64)> {
-    let mut total = (0, 0, 0);
-    let mut next_unit = 0;
-    if body.is_empty() {
-        return None;
-    }
-    while !body.is_empty() {
-        let part = STANDARD_PART.as_ref()?.captures(body)?;
-        let name = part.get(2)?.as_str().to_lowercase();
-        let unit = UNITS.iter().position(|u| u.0 == name)?;
-        if unit < next_unit {
-            return None;
-        }
-        // `us` and `µs` are one unit.
-        next_unit = if name == "us" { unit + 2 } else { unit + 1 };
-        add(&mut total, part.get(1)?.as_str().parse().ok()?, unit)?;
-        body = &body[part.get(0)?.end()..];
-    }
-    Some(total)
-}
-
-fn iso_duration(body: &str) -> Option<(i64, i64, i64)> {
-    // Positions in UNITS of the capture groups of each pattern.
-    let (captures, units): (_, &[usize]) = match ISO.as_ref()?.captures(body) {
-        Some(c) => (c, &[2, 0, 1, 3, 4, 5, 6]),
-        None => (
-            ISO_ALTERNATIVE.as_ref()?.captures(body)?,
-            &[0, 1, 3, 4, 5, 6],
-        ),
-    };
-    let mut total = (0, 0, 0);
-    let mut any = false;
-    for (group, unit) in units.iter().enumerate() {
-        if let Some(count) = captures.get(group + 1) {
-            any = true;
-            add(&mut total, count.as_str().parse().ok()?, *unit)?;
-        }
-    }
-    any.then_some(total)
 }
 
 #[cfg(test)]
@@ -297,14 +199,5 @@ mod tests {
         assert_eq!(time_nanos("8:12:54"), Ok(29_574_000_000_000));
         assert!(time_nanos("08:12").is_err());
         assert!(time_from_raw(NANOS_PER_DAY).is_err());
-    }
-
-    #[test]
-    fn duration_units_must_be_ordered() {
-        assert_eq!(duration("1h30m"), duration("PT1H30M"));
-        assert_eq!(duration("1H30M"), duration("P0000-00-00T01:30:00"));
-        assert!(duration("30m1h").is_none());
-        assert!(duration("h").is_none());
-        assert!(duration("P").is_none());
     }
 }

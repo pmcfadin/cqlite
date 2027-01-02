@@ -7,11 +7,11 @@
 //!
 //! [`residual_filter`] is the part of the tree the scan does not enforce.
 
-use super::literal;
 use super::select_ast::{
     ComparisonExpression, ComparisonOperator as Op, ComparisonRightSide, FromClause,
     SelectExpression, SelectStatement, WhereExpression,
 };
+use crate::literal;
 use crate::schema::{CqlType, SchemaManager, TableSchema};
 use crate::{Error, Result, Value};
 

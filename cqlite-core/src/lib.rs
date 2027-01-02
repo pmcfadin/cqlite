@@ -28,6 +28,9 @@ pub mod memory;
 // Observability foundation (epic #1031, issues #1032 + #1038). Always present;
 // the OpenTelemetry exporter wiring inside it is gated behind the optional
 // `observability` feature, and all helpers compile to no-ops when it is off.
+/// Literal and parameter conversion to column types (issue #4786). Outside
+/// `query` because the partition-key codec needs it without `state_machine`.
+mod literal;
 pub mod observability;
 pub mod platform;
 #[cfg(feature = "state_machine")]

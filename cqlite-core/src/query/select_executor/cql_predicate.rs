@@ -21,7 +21,7 @@ use super::super::select_optimizer::{SSTableFilterOp, SSTablePredicate};
 use super::predicate::{evaluate_leaf, LeafOutcome};
 use super::value_ops::try_compare_values;
 use super::SelectExecutor;
-use crate::query::literal;
+use crate::literal;
 use crate::query::result::QueryRow;
 use crate::schema::TableSchema;
 use crate::{Error, Result, Value};

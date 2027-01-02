@@ -11,9 +11,12 @@
 //! `db/marshal/` and `serializers/`, at `cassandra-5.0.8`. A literal Cassandra
 //! refuses is an error here, never a value that silently matches nothing.
 
+#[cfg(feature = "state_machine")]
+pub(crate) mod duration;
+pub(crate) mod temporal;
+
 use num_bigint::BigInt;
 
-use super::literal_temporal as temporal;
 use crate::schema::CqlType;
 use crate::types::EmptyValueType;
 use crate::Value;
@@ -67,6 +70,7 @@ pub(crate) fn convert(value: &Value, ty: &CqlType) -> Result<Value, String> {
     }
 }
 
+#[cfg(feature = "state_machine")]
 /// The column type a decoded value belongs to, for rows read without a schema:
 /// the decoder took the type from `Statistics.db`, so the variant is
 /// authoritative. `None` for shapes that do not name one type.

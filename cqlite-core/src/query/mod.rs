@@ -21,9 +21,6 @@ pub mod agg_stream_probe;
 pub mod engine;
 pub(crate) mod engine_stats;
 pub mod executor;
-/// Literal and parameter conversion to column types (issue #4786).
-pub(crate) mod literal;
-mod literal_temporal;
 pub mod m2_select_validator;
 pub mod parser;
 pub mod planner;

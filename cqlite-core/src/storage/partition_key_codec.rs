@@ -169,13 +169,13 @@ pub fn encode_single_component_key_typed(value: &Value, cql_type: &str) -> Resul
 }
 
 /// A literal in the representation of a column of type `data_type`, by the one
-/// conversion every read path uses (`query::literal`, issue #4786). A value the
+/// conversion every read path uses (`crate::literal`, issue #4786). A value the
 /// type cannot hold is returned unchanged, so serialization reports it and the
 /// caller reverts to a full scan.
 fn coerce_to_column(value: &Value, data_type: &str) -> Value {
     crate::schema::CqlType::parse(data_type)
         .ok()
-        .and_then(|ty| crate::query::literal::convert(value, &ty).ok())
+        .and_then(|ty| crate::literal::convert(value, &ty).ok())
         .unwrap_or_else(|| value.clone())
 }
 
