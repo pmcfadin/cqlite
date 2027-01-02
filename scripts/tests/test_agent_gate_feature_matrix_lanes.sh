@@ -64,6 +64,7 @@
 # selected fired (a partial observation, never the full AC2 evidence).
 
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/offline-baseline.bash"   # nested gates read main from this checkout (#4620)
 
 # #3637: the gate now REMOVES its per-run log dir on a terminal PASS and on ANY
 # verdict when it is nested (which it is here — this script runs inside the gate's

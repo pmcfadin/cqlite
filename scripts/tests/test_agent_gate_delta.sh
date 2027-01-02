@@ -32,6 +32,7 @@
 # Run standalone:   bash scripts/tests/test_agent_gate_delta.sh
 # Or via the gate:  scripts/agent-gate.sh runs it as part of `tooling-tests`.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/offline-baseline.bash"   # nested gates read main from this checkout (#4620)
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 GATE="$SCRIPT_DIR/../agent-gate.sh"

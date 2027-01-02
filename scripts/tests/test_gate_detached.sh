@@ -24,6 +24,7 @@
 # without one they record SKIP with a reason — never a silent pass, and never a FAIL,
 # since the absence is a property of the host and not of the change.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/offline-baseline.bash"   # nested gates read main from this checkout (#4620)
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 LAUNCHER="$REPO_ROOT/scripts/flow/gate-detached.sh"

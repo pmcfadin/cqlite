@@ -30,6 +30,7 @@
 #
 # Hermetic: temp dir only. No datasets, no network, no gh, no real cargo build.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/offline-baseline.bash"   # nested gates read main from this checkout (#4620)
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 GATE="$REPO_ROOT/scripts/agent-gate.sh"

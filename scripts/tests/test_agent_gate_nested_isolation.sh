@@ -24,6 +24,7 @@
 # Run standalone:   bash scripts/tests/test_agent_gate_nested_isolation.sh
 # Or via the gate:  scripts/agent-gate.sh runs it inside the `tooling-tests` component.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/offline-baseline.bash"   # nested gates read main from this checkout (#4620)
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 GATE="$SCRIPT_DIR/../agent-gate.sh"
@@ -412,6 +413,39 @@ if [ "$fixtures_before" = "$fixtures_after" ]; then
   ok "the concurrent lanes left the test-data/ mutated-manifest fixture set unchanged (each trap-rm'd its own)"
 else
   bad "the concurrent lanes changed the test-data/ fixture set (before='$fixtures_before' after='$fixtures_after')"
+fi
+
+# ---------------------------------------------------------------------------
+# #4620: the git shim that keeps a nested gate off GitHub. Called as the gate's pre-flight calls git (under
+# `env -i` with only PATH), and with an unreachable proxy, so a shim that stops intercepting fails, not fetches.
+ob_git() { env -i PATH="$PATH" HOME="$tmp" https_proxy=http://127.0.0.1:9 GIT_CONFIG_NOSYSTEM=1 git "$@"; }
+ob_commit() { git -C "$1" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "$2"; }
+ob_repo="$tmp/ob-repo"; ob_local="$tmp/ob-local"
+git init -q -b main "$ob_repo"
+git init -q -b main "$ob_local"
+ob_commit "$ob_local" local-main
+ob_local_sha=$(git -C "$ob_local" rev-parse HEAD)
+ob_want=$(git -C "$SCRIPT_DIR/../.." rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}') ||
+  ob_want=$(git -C "$SCRIPT_DIR/../.." rev-parse --verify 'HEAD^{commit}')
+git -C "$ob_repo" remote add csbaseline https://github.com/pmcfadin/cqlite.git
+ob_got=$(ob_git -C "$ob_repo" ls-remote csbaseline refs/heads/main 2>&1)
+if [ "$ob_got" = "$(printf '%s\trefs/heads/main' "$ob_want")" ]; then
+  ok "#4620: a baseline read of the canonical remote is answered from this checkout"
+else
+  bad "#4620: canonical baseline read was not answered from this checkout (want $ob_want, got '$ob_got')"
+fi
+ob_got=$(ob_git -C "$ob_repo" fetch csbaseline main 2>&1); ob_rc=$?
+if [ "$ob_rc" -eq 128 ] && [[ "$ob_got" == *'refusing to contact GitHub'* ]]; then
+  ok "#4620: a baseline fetch from the canonical remote is refused"
+else
+  bad "#4620: canonical baseline fetch was not refused (rc=$ob_rc, '$ob_got')"
+fi
+git -C "$ob_repo" config "url.$ob_local.insteadOf" https://github.com/pmcfadin/cqlite.git
+ob_got=$(ob_git -C "$ob_repo" ls-remote csbaseline refs/heads/main 2>&1)
+if [ "${ob_got%%[[:space:]]*}" = "$ob_local_sha" ]; then
+  ok "#4620: a rewritten (non-GitHub) baseline URL reaches the real git"
+else
+  bad "#4620: a rewritten baseline URL did not reach the real git (want $ob_local_sha, got '$ob_got')"
 fi
 
 echo "----"
