@@ -249,8 +249,11 @@ pub(super) struct OrderedCols {
 // map's key, a set's element) — the only write positions that may emit the
 // empty-buffer sentinel. See that module's header.
 mod cell_path;
+/// Multi-cell assignment, append and cell reconciliation (#4739, #4741).
+mod cell_path_clock;
 mod cells;
 mod collection_order;
+mod collection_overwrite;
 /// Schema-constant ordered column lists memoized once per writer (issue #1674,
 /// R3). See [`column_cache`].
 mod column_cache;
@@ -266,6 +269,7 @@ pub(crate) mod encoding;
 /// [`incremental_partition::IncrementalPartitionWriter`].
 mod incremental_partition;
 mod index_prefix;
+mod legacy_wal;
 /// Incremental rows+markers interleave (issue #1668, stage 5c-iii). See
 /// [`marker_merge::merge_rows_and_markers`].
 mod marker_merge;
@@ -309,9 +313,13 @@ pub(crate) use cell_path::{
 pub(crate) use collection_order::{
     compare_collection_elements, compare_collection_elements_typed, declared_element_is_timeuuid,
 };
+pub(crate) use collection_overwrite::{
+    append_element_ops, lower_collection_writes, lower_owned_collection_writes, prepend_element_ops,
+};
 pub(crate) use encoding::*;
 pub(crate) use incremental_partition::IncrementalPartitionWriter;
 pub(crate) use index_prefix::*;
+pub(crate) use legacy_wal::{expand_legacy_writes, has_legacy_writes};
 pub(crate) use partition::PartitionItem;
 pub(crate) use row_groups::{
     clustering_row_mutations, for_each_clustering_row_group, resolve_shadow_floor,

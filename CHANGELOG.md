@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading
+
+- Flush before going back to an older version. CQLite 0.19.1 and earlier open a write-ahead log written by this release without an error, and silently lose its whole-collection assignments and static collection writes. Flush first, so the log is empty.
+
 ### Fixed
 
 - A `BATCH` now has one timestamp. A batched `DELETE` under `USING TIMESTAMP` stamped its partition
@@ -33,20 +37,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timestamp in the output read back near 1970 (#4745).
 - Assigning `null` in a CQL `INSERT` or `UPDATE` now writes a cell tombstone, so an older value no
   longer stays visible; `null` for a frozen collection no longer writes an undecodable cell.
-  Deleting a non-frozen collection or UDT this way is refused until #4748 (#4746, #4739).
+  On a non-frozen collection or UDT it deletes the whole column, as `DELETE` does but one
+  microsecond before the statement, which is what Cassandra writes (#4746, #4739).
 - `INSERT JSON` follows Cassandra's defaults: under `DEFAULT NULL` (the default) every non-key
   column the document omits, static columns included, is deleted; `DEFAULT UNSET` leaves them. The
   clause used to be ignored together with any `USING` after it. `parse_insert_statement` and
   `parse_batch_statement` now return an error for `DEFAULT UNSET`, which their result type cannot
   record (#4746).
+- Assigning a whole non-frozen list, set, map or UDT now deletes the old elements, as Cassandra
+  does, so elements from an older SSTable no longer reappear (#4739). This covers CQL, BATCH,
+  `--mutation`, the bindings and WAL replay. A `Write` of such a column in a `Mutation` means
+  assignment; use `WriteComplexElement` to add one element.
+- `column += value` on such a column now adds elements instead of standing for the whole value.
+- An element write after a whole-collection write in one memtable keeps both (#4741).
+- Static non-frozen collections are written as multi-cell columns; they were written as a single
+  cell, which made the SSTable unreadable, and compaction dropped their elements.
+- New list elements get a clock TimeUUID cell path as in Cassandra, chosen when the write is
+  accepted, so assignments and appends keep their order and never share a path. A collection's
+  deletion time and its element cells' expiration are the statement's, not the flush's (#4739).
+  Row liveness written with a TTL still expires from the flush time (#4759).
+- `write` refuses a null list or set element or a null map key; it was reported by the next flush.
+  A `BEGIN BATCH` holding one applies none of its statements.
+- A WAL record written by an earlier version logs `+=` and `=` alike, so replaying it deletes
+  nothing for a write: the latest such write with elements, per row and column, is flushed as
+  before. A `NULL` or empty one may have been `+= {}`, so it neither adds nor removes anything.
+- An explicit column `DELETE` in such a log IS kept, at its own timestamp, when a later write
+  follows it. This differs from 0.19, which dropped the delete and let deleted elements come back.
+  `= null` in such a log is not kept: it was logged like `+= null`.
+- A `BEGIN BATCH` over a size limit (memtable or WAL entry) applies none of its statements; the
+  statements before the refused one were applied (#4767).
+- A collection written as a whole no longer takes a later write's timestamp when another column of
+  the row is written afterwards.
+- An empty append writes nothing, and a repeated map key keeps its last value.
 
 ### Changed
-
-Until #4748 adds the complex deletion, these are refused with nothing applied, a `BATCH` included.
-They used to succeed and leave the old elements in place:
-
-- `column = null` on a non-frozen collection or UDT, by `UPDATE`, `INSERT` or `INSERT JSON`;
-- `INSERT JSON` that omits such a column without `DEFAULT UNSET`, which means the same delete.
 
 CQL write statements that Cassandra rejects are now rejected. These were accepted before:
 
@@ -61,6 +85,10 @@ CQL write statements that Cassandra rejects are now rejected. These were accepte
   (comments themselves are ignored as in Cassandra);
 - `DEFAULT UNSET` through the public `parse_insert_statement` / `parse_batch_statement`, whose
   result cannot record it. Executing the CQL text supports it.
+
+- One write holds fewer collection elements before it is refused, because each element is logged as
+  its own operation and a WAL entry is limited to 16 MiB: 294,335 elements for a `list<int>`,
+  against 999,999 before.
 
 ## [v0.19.1] - 2026-11-28
 

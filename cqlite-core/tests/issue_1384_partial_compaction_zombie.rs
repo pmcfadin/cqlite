@@ -302,14 +302,24 @@ fn complex_deletion_tags() -> Mutation {
 
 /// A live `tags` set member so the EXCLUDED SSTable holds live collection data the
 /// complex-deletion marker would shadow.
+///
+/// A per-element add (`tags = tags + {member}`), NOT an assignment: Cassandra
+/// `cassandra-5.0.8` `cql3/Sets.java` `Setter.execute` deletes the set at
+/// `ts - 1` before adding, which would move this SSTable's minimum timestamp
+/// (the overlap bound) one microsecond down; `Adder` only adds the cell (#4739).
 fn live_tag_element(member: i32, ts: i64) -> Mutation {
     Mutation::new(
         table_id(),
         pk_key(),
         ck_key(),
-        vec![CellOperation::Write {
+        vec![CellOperation::WriteComplexElement {
             column: "tags".to_string(),
-            value: Value::Set(vec![Value::Integer(member)]),
+            cell_path: member.to_be_bytes().to_vec(),
+            value: None,
+            timestamp_micros: ts,
+            ttl_seconds: None,
+            local_deletion_time: None,
+            is_deleted: false,
         }],
         ts,
         None,

@@ -159,6 +159,10 @@ A sample schema is included in the repository at
 | Counter columns | Not yet supported |
 | Lightweight transactions (CAS) | Not applicable (offline) |
 
+## Downgrading
+
+**Flush before going back to an older version.** CQLite 0.19.1 and earlier open a write-ahead log written by this version without an error, and silently lose its whole-collection assignments and static collection writes. Flush first, so the log is empty.
+
 ## Compaction status
 
 The k-way merge compaction API (`STCSPolicy`, `maintenance_step()`) is defined and

@@ -35,6 +35,12 @@
 mod batch_timestamps;
 #[path = "write_read_roundtrip/borrowed_liveness.rs"]
 mod borrowed_liveness;
+#[cfg(feature = "state_machine")]
+#[path = "write_read_roundtrip/collection_overwrite.rs"]
+mod collection_overwrite;
+#[cfg(feature = "state_machine")]
+#[path = "write_read_roundtrip/collection_replay.rs"]
+mod collection_replay;
 #[path = "write_read_roundtrip/collection_timestamps.rs"]
 mod collection_timestamps;
 #[path = "write_read_roundtrip/compaction_timestamps.rs"]

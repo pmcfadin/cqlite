@@ -28,7 +28,8 @@ const T: i64 = 1_700_000_000_000_000;
 
 fn schema() -> TableSchema {
     let mut schema = cqlite_core::schema::cql_parser::parse_cql_schema(
-        "CREATE TABLE ts.t (pk int, ck int, v text, m map<text, int>, PRIMARY KEY (pk, ck))",
+        "CREATE TABLE ts.t (pk int, ck int, v text, m map<text, int>, s set<int>, l list<int>, \
+         PRIMARY KEY (pk, ck))",
     )
     .expect("parse DDL");
     schema.keyspace = "ts".to_string();
@@ -141,8 +142,11 @@ fn timestamps(inputs: &[PathBuf]) -> BTreeSet<(i32, String, i64)> {
                             out.insert((ck, "row deletion".into(), deletion_time));
                         }
                         RowData::Live { cells } => {
-                            for c in cells.into_iter().filter(|c| c.column == "v") {
-                                out.insert((ck, c.column, c.timestamp));
+                            for c in cells {
+                                if c.column == "v" || c.is_complex_element {
+                                    let tag = format!("{} {:?}", c.column, c.cell_path);
+                                    out.insert((ck, tag, c.timestamp));
+                                }
                             }
                         }
                     }
@@ -282,6 +286,87 @@ fn policy_compaction_keeps_every_timestamp() {
     assert_eq!(outputs.len(), 1, "{outputs:?}");
     assert_eq!(timestamps(&outputs), want);
     assert_eq!(stats(&outputs[0]).0, T + 100);
+}
+
+/// Rows without liveness that hold multi-cell operations (a set append, `= null`, `DELETE l`)
+/// next to an ordinary row. `= null` and an assignment delete one microsecond before the
+/// statement (`UpdateParameters.setComplexDeletionTimeForOverwrite`, 5.0.8), `DELETE` at it.
+#[test]
+fn compacting_marker_less_collection_rows_keeps_every_timestamp() {
+    let ordinary = format!(
+        "INSERT INTO ts.t (pk, ck, v, s, l) VALUES (1, 1, 'x', {{1}}, [1]) \
+         USING TIMESTAMP {}",
+        T + 500
+    );
+    let append = format!(
+        "UPDATE ts.t USING TIMESTAMP {} SET s += {{2}} WHERE pk = 1 AND ck = 2",
+        T + 200
+    );
+    let nulled = format!(
+        "UPDATE ts.t USING TIMESTAMP {} SET s = null, v = null WHERE pk = 1 AND ck = 3",
+        T + 300
+    );
+    let deleted = format!(
+        "DELETE l FROM ts.t USING TIMESTAMP {} WHERE pk = 1 AND ck = 4",
+        T + 400
+    );
+    // Four SSTables: the default size-tiered threshold.
+    let statements: Vec<Vec<String>> = [ordinary, append, nulled, deleted]
+        .map(|s| vec![s])
+        .to_vec();
+
+    for policy in [false, true] {
+        let dir = TempDir::new().expect("tempdir");
+        let (mut engine, inputs) = flush_inputs(dir.path(), &statements);
+        let want = timestamps(&inputs);
+        for tag in [(3, "s deletion", T + 299), (4, "l deletion", T + 400)] {
+            let tag = (tag.0, tag.1.to_string(), tag.2);
+            assert!(want.contains(&tag), "{tag:?} missing from {want:?}");
+        }
+        let min_ts = inputs.iter().map(|p| stats(p).0).min().expect("inputs");
+        assert_eq!(min_ts, T + 200, "the append is the oldest write");
+
+        let output = if policy {
+            let mut merged = Vec::new();
+            while merged.is_empty() {
+                let report = engine
+                    .maintenance_step(Duration::from_secs(30))
+                    .expect("maintenance");
+                assert!(
+                    report.pending_compaction || !report.completed_merges.is_empty(),
+                    "no compaction ran"
+                );
+                merged = report.completed_merges;
+            }
+            let outputs = data_files(&dir.path().join("data"));
+            assert_eq!(outputs.len(), 1, "{outputs:?}");
+            outputs[0].clone()
+        } else {
+            let out = dir.path().join("out");
+            std::fs::create_dir_all(&out).expect("out");
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("runtime")
+                .block_on(compact_sstables(
+                    inputs,
+                    &out,
+                    &schema(),
+                    100,
+                    None,
+                    None,
+                    false,
+                ))
+                .expect("compact")
+                .output
+                .data_path
+        };
+        assert_eq!(
+            timestamps(std::slice::from_ref(&output)),
+            want,
+            "policy={policy}"
+        );
+        assert_eq!(stats(&output).0, min_ts, "policy={policy}");
+    }
 }
 
 #[cfg(not(feature = "tombstones"))]

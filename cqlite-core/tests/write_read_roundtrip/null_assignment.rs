@@ -14,9 +14,12 @@
 #![cfg(all(feature = "write-support", feature = "state_machine"))]
 
 use cqlite_core::cql::mutation_parser::parse_insert_statement;
-use cqlite_core::storage::write_engine::{WriteEngine, WriteEngineConfig};
+use cqlite_core::schema::TableSchema;
+use cqlite_core::storage::write_engine::merge::{KWayMerger, MergeStep, RowData};
+use cqlite_core::types::Value;
 
 use super::row_liveness::{row, DiskRow, Table, DDL};
+use std::path::PathBuf;
 
 const OLD: &str = "INSERT INTO liv.t (pk, ck, v, w, f, s, t) \
      VALUES (1, 1, 'old', 5, [1], 'S', 'T') USING TIMESTAMP 100";
@@ -122,10 +125,7 @@ async fn insert_json_follows_default_null_and_default_unset() {
         )
     };
     let deleted_statics = || static_row(&[("s", false, 200), ("t", false, 200)]);
-    // Without the map: omitting a multi-cell column under DEFAULT NULL is refused until #4748.
-    let no_map = DDL.replace(" m map<text, int>,", "");
-    assert_ne!(no_map, DDL);
-    check_on(&no_map, &[
+    check(&[
         (
             "json omitted is null",
             r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "v": "new"}' USING TIMESTAMP 200"#,
@@ -165,48 +165,101 @@ async fn insert_json_follows_default_null_and_default_unset() {
     .await;
 }
 
-/// Cassandra deletes a whole multi-cell collection or UDT here. Writing that deletion is #4748,
-/// so until then the statement is refused and nothing of it, or of its batch, is applied.
-#[tokio::test]
-async fn deleting_a_multi_cell_column_by_null_is_refused_and_applies_nothing() {
-    const FIRST: &str = "INSERT INTO liv.t (pk, ck, v) VALUES (2, 2, 'first')";
-    let explicit = [
-        "INSERT INTO liv.t (pk, ck, m) VALUES (1, 1, null)".to_string(),
-        "UPDATE liv.t SET v = 'x', m = null WHERE pk = 1 AND ck = 1".to_string(),
-        r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "m": null}'"#.to_string(),
-        r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "m": null}' DEFAULT UNSET"#.to_string(),
-    ];
-    let omitted = [
-        r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1}'"#.to_string(),
-        r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1}' DEFAULT NULL"#.to_string(),
-    ];
-    let mut failures = Vec::new();
-    for (statement, hint) in explicit
-        .iter()
-        .map(|s| (s, ""))
-        .chain(omitted.iter().map(|s| (s, "DEFAULT UNSET")))
-    {
-        let batch = format!("BEGIN BATCH {FIRST}; {statement}; APPLY BATCH");
-        for statement in [statement, &batch] {
-            // The memtable and, after a crash, the WAL: a fresh table each, as a flush drains both.
-            for replayed in [false, true] {
-                let mut t = Table::new();
-                match t.engine.as_mut().expect("engine").execute(statement) {
-                    Ok(_) => failures.push(format!("accepted: {statement}")),
-                    Err(e) => {
-                        let e = e.to_string();
-                        let wanted = "deleting a non-frozen collection or UDT is not supported yet";
-                        if !e.contains(wanted) || !e.contains(hint) {
-                            failures.push(format!("{statement}: {e}"));
-                        }
+/// Live elements of `column`, and the deletions on it, in `inputs` read as one.
+fn multicell(inputs: &[PathBuf], schema: &TableSchema, column: &str) -> (usize, Vec<i64>) {
+    let mut merger = KWayMerger::new(inputs.to_vec(), schema).expect("open merger");
+    let (mut live, mut deletions) = (0, Vec::new());
+    loop {
+        match merger.step().expect("merge step") {
+            MergeStep::Complete => return (live, deletions),
+            MergeStep::Partition { rows, .. } => {
+                for e in rows {
+                    let on_column = e.complex_deletions.iter().filter(|d| d.column == column);
+                    deletions.extend(on_column.map(|d| d.marked_for_delete_at));
+                    if let RowData::Live { cells } = e.row_data {
+                        live += cells
+                            .iter()
+                            .filter(|c| c.column == column && c.is_complex_element)
+                            .filter(|c| !matches!(c.value, Value::Tombstone(_)))
+                            .count();
                     }
                 }
+            }
+        }
+    }
+}
+
+const MULTI: &str =
+    "CREATE TABLE liv.t (pk int, ck int, v text, m map<text, int>, x set<int> static, \
+     PRIMARY KEY (pk, ck))";
+
+/// `= null`, and omission under `DEFAULT NULL`, delete a multi-cell column one microsecond
+/// before the statement, alone, in a batch and on a static column.
+#[tokio::test]
+async fn null_deletes_a_multi_cell_column() {
+    const OLD_M: &str = "INSERT INTO liv.t (pk, ck, m, x) VALUES (1, 1, {'a': 1}, {1}) \
+         USING TIMESTAMP 100";
+    const FIRST: &str = "INSERT INTO liv.t (pk, ck, v) VALUES (2, 2, 'first')";
+    let cases: [(&str, &str, &[&str]); 8] = [
+        (
+            "INSERT INTO liv.t (pk, ck, m) VALUES (1, 1, null)",
+            "",
+            &["m"],
+        ),
+        (
+            "UPDATE liv.t",
+            " SET v = 'x', m = null WHERE pk = 1 AND ck = 1",
+            &["m"],
+        ),
+        (
+            r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "m": null}' DEFAULT UNSET"#,
+            "",
+            &["m"],
+        ),
+        (
+            r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1}'"#,
+            "",
+            &["m", "x"],
+        ),
+        (
+            r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1}' DEFAULT NULL"#,
+            "",
+            &["m", "x"],
+        ),
+        (
+            r#"INSERT INTO liv.t JSON '{"pk": 1, "ck": 1, "m": null}'"#,
+            "",
+            &["m", "x"],
+        ),
+        ("INSERT INTO liv.t (pk, x) VALUES (1, null)", "", &["x"]),
+        ("UPDATE liv.t", " SET x = null WHERE pk = 1", &["x"]),
+    ];
+    let mut failures = Vec::new();
+    for (head, tail, gone) in cases {
+        let alone = format!("{head} USING TIMESTAMP 200{tail}");
+        let batch = format!("BEGIN BATCH USING TIMESTAMP 200 {FIRST}; {head}{tail}; APPLY BATCH");
+        for statement in [&alone, &batch] {
+            // Flushed from the memtable, and from a memtable rebuilt from the WAL.
+            for replayed in [false, true] {
+                let mut t = Table::with_ddl(MULTI);
+                t.exec(&[OLD_M]).flush().await;
+                t.exec(&[statement]);
                 if replayed {
                     t.crash_and_replay();
                 }
-                let engine = t.engine.as_mut().expect("engine");
-                if engine.flush().await.expect("flush").is_some() {
-                    failures.push(format!("applied (replayed={replayed}): {statement}"));
+                t.flush().await;
+                let compacted = [t.compact().await];
+                for column in ["m", "x"] {
+                    let new = multicell(&t.flushed[1..], &t.schema, column);
+                    let merged = multicell(&compacted, &t.schema, column);
+                    let deleted = gone.contains(&column);
+                    let want_new = (0, if deleted { vec![199] } else { vec![] });
+                    let want_merged = if deleted { 0 } else { 1 };
+                    if new != want_new || merged.0 != want_merged {
+                        failures.push(format!(
+                            "{statement} (replayed={replayed}) {column}: {new:?}, {merged:?}"
+                        ));
+                    }
                 }
             }
         }
@@ -251,7 +304,6 @@ fn the_public_parser_refuses_default_unset_rather_than_dropping_it() {
 #[tokio::test]
 async fn an_inserted_null_hides_the_value_in_an_older_sstable() {
     use cqlite_core::ingestion::{ingest, IngestionConfig};
-    use cqlite_core::types::Value;
 
     let mut t = Table::new();
     t.exec(&[OLD]).flush().await;
@@ -293,25 +345,18 @@ async fn an_inserted_null_hides_the_value_in_an_older_sstable() {
     );
 }
 
-/// A non-frozen UDT is refused like a collection; a frozen one is still a cell tombstone.
-#[test]
-fn only_a_non_frozen_udt_is_refused() {
-    let mut schema = cqlite_core::schema::cql_parser::parse_cql_schema(
-        "CREATE TABLE liv.u (pk int PRIMARY KEY, a address, f frozen<address>)",
-    )
-    .expect("parse DDL");
-    schema.keyspace = "liv".to_string();
-    let dir = tempfile::TempDir::new().expect("tempdir");
-    let config = WriteEngineConfig::new(dir.path().join("data"), dir.path().join("wal"), schema);
-    let mut engine = WriteEngine::new(config).expect("open engine");
-    let err = engine
-        .execute("UPDATE liv.u SET a = null WHERE pk = 1")
-        .expect_err("non-frozen UDT");
-    assert!(
-        err.to_string().contains("non-frozen collection or UDT"),
-        "{err}"
-    );
-    engine
-        .execute("UPDATE liv.u SET f = null WHERE pk = 1")
-        .expect("frozen UDT");
+/// Without the UDT's definition the writer cannot write the deletion, so it is refused whole.
+#[tokio::test]
+async fn null_on_an_undefined_udt_is_refused_and_applies_nothing() {
+    let mut t = Table::with_ddl("CREATE TABLE liv.u (pk int PRIMARY KEY, a address, v int)");
+    let engine = t.engine.as_mut().expect("engine");
+    for statement in [
+        "UPDATE liv.u SET a = null, v = 1 WHERE pk = 1",
+        "BEGIN BATCH INSERT INTO liv.u (pk, v) VALUES (2, 2); \
+         UPDATE liv.u SET a = null WHERE pk = 1; APPLY BATCH",
+    ] {
+        let err = engine.execute(statement).expect_err(statement).to_string();
+        assert!(err.contains("udt_registry"), "{err}");
+    }
+    assert!(engine.flush().await.expect("flush").is_none());
 }

@@ -263,8 +263,7 @@ fn hex_nibble(b: u8) -> Result<u8, Error> {
     }
 }
 
-/// Convert a collection literal given the target CQL collection type.
-///
+/// Convert a collection literal given the target CQL collection type. `{}` is an empty map too.
 /// Expects a non-Frozen target type (Frozen is unwrapped by caller).
 #[cfg(feature = "write-support")]
 fn collection_to_value(coll: &CqlCollectionLiteral, target: &CqlType) -> Result<Value, Error> {
@@ -295,6 +294,7 @@ fn collection_to_value(coll: &CqlCollectionLiteral, target: &CqlType) -> Result<
                 .collect::<Result<Vec<_>, Error>>()?;
             Ok(Value::Map(pairs))
         }
+        (CqlCollectionLiteral::Set(i), CqlType::Map(..)) if i.is_empty() => Ok(Value::Map(vec![])),
         _ => Err(type_mismatch("collection", target)),
     }
 }

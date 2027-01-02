@@ -1,0 +1,209 @@
+//! Writes old-format WAL files with origin/main's engine, records what main
+//! itself writes from them, and measures main's single-write limit.
+use std::path::Path;
+
+use cqlite_core::schema::{ClusteringColumn, Column, KeyColumn, TableSchema};
+use cqlite_core::storage::write_engine::merge::{KWayMerger, MergeStep, RowData};
+use cqlite_core::storage::write_engine::{
+    CellOperation, Mutation, PartitionKey, TableId, WriteEngine, WriteEngineConfig,
+};
+use cqlite_core::Value;
+
+fn column(name: &str, data_type: &str, is_static: bool) -> Column {
+    Column { name: name.into(), data_type: data_type.into(), nullable: name != "pk" && name != "ck", default: None, is_static }
+}
+
+fn schema(table: &str, mut columns: Vec<Column>, ck: bool) -> TableSchema {
+    columns.insert(0, column("pk", "int", false));
+    if ck {
+        columns.insert(1, column("ck", "int", false));
+    }
+    TableSchema {
+        keyspace: "ro".into(),
+        table: table.into(),
+        partition_keys: vec![KeyColumn { name: "pk".into(), data_type: "int".into(), position: 0 }],
+        clustering_keys: if ck { vec![ClusteringColumn { name: "ck".into(), data_type: "int".into(), position: 0, order: Default::default() }] } else { vec![] },
+        columns,
+        comments: Default::default(),
+        dropped_columns: Default::default(),
+    }
+}
+
+fn coll() -> TableSchema {
+    schema("coll", vec![column("s", "set<text>", false), column("l", "list<int>", false), column("m", "map<text, int>", false), column("fs", "frozen<set<text>>", false), column("v", "text", false)], false)
+}
+
+fn stat() -> TableSchema {
+    schema("stat", vec![column("s", "set<text>", true), column("l", "list<int>", true), column("m", "map<text, int>", true), column("v", "text", false)], true)
+}
+
+fn open(dir: &Path, schema: &TableSchema) -> WriteEngine {
+    WriteEngine::new(WriteEngineConfig::new(dir.join("data"), dir.join("wal"), schema.clone())).unwrap()
+}
+
+fn data_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            data_files(&p, out);
+        } else if p.to_string_lossy().ends_with("-Data.db") {
+            out.push(p);
+        }
+    }
+}
+
+async fn generate(out: &Path, name: &str, schema: TableSchema, statements: &[&str]) {
+    let dir = out.join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut engine = open(&dir, &schema);
+    for s in statements {
+        engine.execute(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+    }
+    drop(engine);
+    for m in cqlite_core::storage::write_engine::WriteAheadLog::open_existing(&dir.join("wal/commitlog.wal")).unwrap().replay().unwrap().mutations {
+        println!("{name} LOGGED {:?} {:?}", m.partition_key.columns[0].1, m.operations.iter().map(|o| format!("{o:.30?}")).collect::<Vec<_>>());
+    }
+    std::fs::copy(dir.join("wal/commitlog.wal"), out.join(format!("{name}.wal"))).unwrap();
+    let mut engine = open(&dir, &schema);
+    match engine.flush().await {
+        Ok(_) => {}
+        Err(e) => return println!("{name}: main flush failed: {e}"),
+    }
+    let mut files = Vec::new();
+    data_files(&dir.join("data"), &mut files);
+    let mut merger = KWayMerger::new_with_gc(files, &schema, None, None).unwrap();
+    loop {
+        match merger.step() {
+            Err(e) => return println!("{name}: main cannot read its own output: {e}"),
+            Ok(MergeStep::Complete) => break,
+            Ok(MergeStep::Partition { rows, .. }) => {
+                for row in rows {
+                    println!("{name} key={:?} ck={:?} deletions={:?}", row.key.key, row.clustering_key, row.complex_deletions);
+                    if let RowData::Live { cells } = row.row_data {
+                        for c in cells {
+                            println!("    {} ts={} path={:?} value={:?} ttl={:?} deleted={}", c.column, c.timestamp, c.cell_path, c.value, c.ttl, c.is_deleted);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn limit(out: &Path) {
+    let schema = coll();
+    let fits = |n: usize| {
+        let dir = out.join("limit");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut engine = open(&dir, &schema);
+        let list = Value::List((0..n as i32).map(Value::Integer).collect());
+        let mutation = Mutation::new(TableId::new("ro", "coll"), PartitionKey::single("pk", Value::Integer(1)), None,
+            vec![CellOperation::Write { column: "l".into(), value: list }], 1, None);
+        engine.write(mutation).map_err(|e| e.to_string())
+    };
+    let (mut lo, mut hi) = (1usize, 8_000_000usize);
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        match fits(mid) {
+            Ok(()) => lo = mid,
+            Err(_) => hi = mid,
+        }
+    }
+    println!("limit: list<int> single write accepts {lo} elements, refuses {hi}: {}", fits(hi).unwrap_err());
+}
+
+fn wide() -> TableSchema {
+    schema("wide", vec![column("s", "set<text>", false), column("l", "list<int>", false), column("m", "map<text, int>", false)], true)
+}
+
+/// Explicit deletes among whole writes. Every write names all three columns.
+async fn deletes(out: &Path) {
+    let add = |pk: i32, ts: i64, v: &str, n: i32| format!("UPDATE ro.coll USING TIMESTAMP {ts} SET s += {{'{v}'}}, l += [{n}], m += {{'{v}': {n}}} WHERE pk = {pk}");
+    let set = |pk: i32, ts: i64, v: &str, n: i32| format!("UPDATE ro.coll USING TIMESTAMP {ts} SET s = {{'{v}'}}, l = [{n}], m = {{'{v}': {n}}} WHERE pk = {pk}");
+    let del = |pk: i32, ts: i64| format!("DELETE s, l, m FROM ro.coll USING TIMESTAMP {ts} WHERE pk = {pk}");
+    let part = |pk: i32, ts: i64| format!("DELETE FROM ro.coll USING TIMESTAMP {ts} WHERE pk = {pk}");
+    let statements = [
+        // 1: delete then append
+        del(1, 20), add(1, 30, "b", 2),
+        // 2: delete then assign
+        del(2, 20), set(2, 30, "b", 2),
+        // 3: append then delete
+        add(3, 10, "a", 1), del(3, 20),
+        // 4: delete between an assignment and an append
+        set(4, 10, "a", 1), del(4, 20), add(4, 30, "b", 2),
+        // 5: delete between two assignments
+        set(5, 10, "a", 1), del(5, 20), set(5, 30, "b", 2),
+        // 6 and 7: equal timestamps, in both orders
+        add(6, 40, "a", 1), del(6, 40),
+        del(7, 40), add(7, 40, "a", 1),
+        // 8: a write older than the delete that precedes it
+        del(8, 50), add(8, 45, "a", 1),
+        // 9: a partition delete, then a column delete, between appends
+        add(9, 10, "a", 1), part(9, 20), add(9, 22, "x", 3), del(9, 25), add(9, 30, "b", 2),
+        // 10: null assignment, then an append
+        "UPDATE ro.coll USING TIMESTAMP 20 SET s = null, l = null, m = null WHERE pk = 10".to_string(), add(10, 30, "b", 2),
+        // 11: delete, then an empty assignment
+        del(11, 20), "UPDATE ro.coll USING TIMESTAMP 30 SET s = {}, l = [] WHERE pk = 11".to_string(),
+    ];
+    let statements: Vec<&str> = statements.iter().map(String::as_str).collect();
+    generate(out, "deletes", coll(), &statements).await;
+    generate(out, "rows", wide(), &[
+        "UPDATE ro.wide USING TIMESTAMP 10 SET s += {'a'}, l += [1], m += {'a': 1} WHERE pk = 1 AND ck = 1",
+        "DELETE FROM ro.wide USING TIMESTAMP 20 WHERE pk = 1 AND ck = 1",
+        "UPDATE ro.wide USING TIMESTAMP 22 SET s += {'x'}, l += [3], m += {'x': 3} WHERE pk = 1 AND ck = 1",
+        "DELETE s, l, m FROM ro.wide USING TIMESTAMP 25 WHERE pk = 1 AND ck = 1",
+        "UPDATE ro.wide USING TIMESTAMP 30 SET s += {'b'}, l += [2], m += {'b': 2} WHERE pk = 1 AND ck = 1",
+    ]).await;
+}
+
+/// Empty and `NULL` whole writes, alone and after a write with elements.
+async fn empties(out: &Path) {
+    generate(out, "empties", coll(), &[
+        "UPDATE ro.coll USING TIMESTAMP 10 SET s += {'a'}, l += [1] WHERE pk = 1",
+        "UPDATE ro.coll USING TIMESTAMP 20 SET s += {}, l += [] WHERE pk = 1",
+        "UPDATE ro.coll USING TIMESTAMP 200 SET s += {}, l += [] WHERE pk = 2",
+        "UPDATE ro.coll USING TIMESTAMP 200 SET s = null, l = null, m = null WHERE pk = 3",
+        "UPDATE ro.coll USING TIMESTAMP 10 SET s = {'a'}, l = [1], m = {'k': 1} WHERE pk = 4",
+        "UPDATE ro.coll USING TIMESTAMP 20 SET s = null, l = null, m = null WHERE pk = 4",
+    ]).await;
+    generate(out, "empties_static", stat(), &[
+        "UPDATE ro.stat USING TIMESTAMP 200 SET s += {}, l += [] WHERE pk = 1",
+        "UPDATE ro.stat USING TIMESTAMP 10 SET s += {'a'}, l += [1] WHERE pk = 2",
+        "UPDATE ro.stat USING TIMESTAMP 20 SET s += {}, l += [] WHERE pk = 2",
+    ]).await;
+}
+
+#[tokio::main]
+async fn main() {
+    let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap());
+    if std::env::args().nth(2).as_deref() == Some("limit") {
+        return limit(&out);
+    }
+    if std::env::args().nth(2).as_deref() == Some("empties") {
+        return empties(&out).await;
+    }
+    if std::env::args().nth(2).as_deref() == Some("deletes") {
+        return deletes(&out).await;
+    }
+    generate(&out, "coll", coll(), &[
+        // pk 1: one assignment each
+        "INSERT INTO ro.coll (pk, s, l, m, v) VALUES (1, {'a'}, [1, 2], {'k': 1}, 'x') USING TIMESTAMP 100",
+        // pk 2: appends alone (logged by main as whole writes)
+        "UPDATE ro.coll USING TIMESTAMP 200 SET s += {'b'}, l += [3], m += {'j': 2} WHERE pk = 2",
+        // pk 3: assign, append, assign: the latest whole write wins
+        "UPDATE ro.coll USING TIMESTAMP 10 SET s = {'x'}, l = [10], m = {'x': 1} WHERE pk = 3",
+        "UPDATE ro.coll USING TIMESTAMP 20 SET s += {'y'}, l += [20], m += {'y': 2} WHERE pk = 3",
+        "UPDATE ro.coll USING TIMESTAMP 30 SET s = {'z'}, l = [30], m = {'z': 3} WHERE pk = 3",
+        // pk 4: a later column delete wins over a write
+        "UPDATE ro.coll USING TIMESTAMP 10 SET s = {'q'}, l = [4] WHERE pk = 4",
+        "DELETE s, l FROM ro.coll USING TIMESTAMP 20 WHERE pk = 4",
+        // pk 5: an expiring assignment and a frozen column
+        "UPDATE ro.coll USING TIMESTAMP 50 AND TTL 630720000 SET l = [9], fs = {'f'} WHERE pk = 5",
+    ]).await;
+    generate(&out, "stat", stat(), &[
+        "UPDATE ro.stat USING TIMESTAMP 100 SET s = {'a'}, l = [1], m = {'k': 1} WHERE pk = 1",
+        "UPDATE ro.stat USING TIMESTAMP 200 SET s += {'b'} WHERE pk = 2",
+        "INSERT INTO ro.stat (pk, ck, v) VALUES (2, 1, 'r') USING TIMESTAMP 200",
+    ]).await;
+}

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use super::builders::insert_to_mutation;
 use super::delta_helpers::wall_clock_local_deletion_time;
+use super::row_liveness::column_of;
 use crate::cql::{CqlInsert, CqlInsertValues};
 use crate::schema::{is_udt_identifier, CqlType, TableSchema};
 use crate::storage::sstable::writer::data_writer::is_complex_column;
@@ -12,18 +13,16 @@ use crate::storage::write_engine::mutation::{CellOperation, Mutation};
 use crate::types::Value;
 use crate::Error;
 
-/// Turn every `column = null` in `operations` into the cell tombstone Cassandra writes for a
-/// single-cell column (frozen collections and UDTs included).
-///
-/// A multi-cell column needs a complex deletion, which is not written yet (#4748), so the
-/// statement is refused: dropping the assignment would report a delete that never happened.
-/// `hint` ends the error message.
+/// Turn every `column = null` in `operations` into the tombstone Cassandra writes: a cell
+/// tombstone for a single-cell column (frozen collections and UDTs included), and for a
+/// multi-cell one the complex deletion its `Setter` states, one microsecond before the
+/// statement's `timestamp_micros` (`setComplexDeletionTimeForOverwrite`, #4739).
 pub(super) fn assign(
     operations: &mut [CellOperation],
     schema: &TableSchema,
-    hint: &str,
-) -> Result<(), Error> {
-    let local_deletion_time = Some(wall_clock_local_deletion_time());
+    timestamp_micros: i64,
+) {
+    let local_deletion_time = wall_clock_local_deletion_time();
     for op in operations {
         let CellOperation::Write {
             column,
@@ -32,18 +31,20 @@ pub(super) fn assign(
         else {
             continue;
         };
-        if is_multi_cell(schema, column) {
-            return Err(Error::UnsupportedFormat(format!(
-                "Column '{column}': deleting a non-frozen collection or UDT is not supported \
-                 yet, and nothing was applied{hint}"
-            )));
-        }
-        *op = CellOperation::Delete {
-            column: std::mem::take(column),
-            local_deletion_time,
+        let column = std::mem::take(column);
+        *op = if is_multi_cell(schema, &column) {
+            CellOperation::ComplexDeletion {
+                column,
+                marked_for_delete_at: timestamp_micros.saturating_sub(1),
+                local_deletion_time,
+            }
+        } else {
+            CellOperation::Delete {
+                column,
+                local_deletion_time: Some(local_deletion_time),
+            }
         };
     }
-    Ok(())
 }
 
 /// Non-frozen list, set, map or UDT.
@@ -80,16 +81,7 @@ pub(super) fn insert_with_default(
     if default_unset || !matches!(insert.values, CqlInsertValues::Json(_)) {
         return Ok(mutation);
     }
-    let named: HashSet<&str> = mutation
-        .operations
-        .iter()
-        .filter_map(|op| match op {
-            CellOperation::Write { column, .. } | CellOperation::Delete { column, .. } => {
-                Some(column.as_str())
-            }
-            _ => None,
-        })
-        .collect();
+    let named: HashSet<&str> = mutation.operations.iter().filter_map(column_of).collect();
     let mut omitted: Vec<CellOperation> = schema
         .columns
         .iter()
@@ -100,11 +92,7 @@ pub(super) fn insert_with_default(
             value: Value::Null,
         })
         .collect();
-    assign(
-        &mut omitted,
-        schema,
-        ". INSERT JSON deletes a column it omits under DEFAULT NULL; add DEFAULT UNSET to keep it",
-    )?;
+    assign(&mut omitted, schema, mutation.timestamp_micros);
     mutation.operations.append(&mut omitted);
     Ok(mutation)
 }
@@ -154,12 +142,35 @@ mod tests {
                 column: "v".to_string(),
                 value: Value::Null,
             }];
-            if assign(&mut ops, &schema, "").is_err()
-                || !matches!(ops[0], CellOperation::Delete { .. })
-            {
+            assign(&mut ops, &schema, 100);
+            if !matches!(ops[0], CellOperation::Delete { .. }) {
                 refused.push(marshal);
             }
         }
         assert!(refused.is_empty(), "{refused:#?}");
+    }
+
+    /// A non-frozen UDT is deleted as a whole like a collection; a frozen one is one cell.
+    #[test]
+    fn a_non_frozen_udt_takes_a_complex_deletion() {
+        let schema = parse_cql_schema(
+            "CREATE TABLE ks.t (pk int PRIMARY KEY, a address, f frozen<address>)",
+        )
+        .expect("parse DDL");
+        let mut ops = ["a", "f"].map(|column| CellOperation::Write {
+            column: column.to_string(),
+            value: Value::Null,
+        });
+        assign(&mut ops, &schema, 200);
+        assert!(
+            matches!(
+                &ops,
+                [
+                    CellOperation::ComplexDeletion { column: a, marked_for_delete_at: 199, .. },
+                    CellOperation::Delete { column: f, .. },
+                ] if a == "a" && f == "f"
+            ),
+            "{ops:?}"
+        );
     }
 }

@@ -18,8 +18,9 @@ pub(super) fn inserted(mut mutation: Mutation, schema: &TableSchema) -> Result<M
         && mutation.clustering_key.is_none()
         && !mutation.operations.is_empty()
         && mutation.operations.iter().all(|op| {
-            matches!(op, CellOperation::Write { column, .. }
-                if schema.get_column(column).is_some_and(|c| c.is_static))
+            column_of(op)
+                .and_then(|c| schema.get_column(c))
+                .is_some_and(|c| c.is_static)
         });
     let marker = (!static_only).then_some(RowMarker {
         timestamp_micros: mutation.timestamp_micros,
@@ -27,14 +28,23 @@ pub(super) fn inserted(mut mutation: Mutation, schema: &TableSchema) -> Result<M
         local_expiration_time: None,
     });
     mutation.marker_mode = MarkerMode::Explicit(marker);
-    nulls::assign(&mut mutation.operations, schema, "")?;
+    nulls::assign(&mut mutation.operations, schema, mutation.timestamp_micros);
     Ok(mutation)
 }
 
-/// `UPDATE`: no marker.
-pub(super) fn updated(mut mutation: Mutation, schema: &TableSchema) -> Result<Mutation, Error> {
-    require_key(&mutation, schema)?;
-    nulls::assign(&mut mutation.operations, schema, "")?;
+/// `UPDATE`: no marker. `statics_only` is whether it assigns static columns alone, which holds
+/// even when an empty append leaves no operation to say so.
+pub(super) fn updated(
+    mut mutation: Mutation,
+    schema: &TableSchema,
+    statics_only: bool,
+) -> Result<Mutation, Error> {
+    if !(statics_only && mutation.clustering_key.is_none()) {
+        require_key(&mutation, schema)?;
+    } else {
+        require_non_null_key(&mutation)?;
+    }
+    nulls::assign(&mut mutation.operations, schema, mutation.timestamp_micros);
     mutation.marker_mode = MarkerMode::Explicit(None);
     Ok(mutation)
 }
@@ -49,6 +59,18 @@ pub(super) fn require_non_null_key(mutation: &Mutation) -> Result<(), Error> {
     {
         Some((name, _)) => Err(null_key(name)),
         None => Ok(()),
+    }
+}
+
+/// The column an operation writes or deletes.
+pub(super) fn column_of(op: &CellOperation) -> Option<&str> {
+    match op {
+        CellOperation::Write { column, .. }
+        | CellOperation::WriteWithTtl { column, .. }
+        | CellOperation::Delete { column, .. }
+        | CellOperation::WriteComplexElement { column, .. }
+        | CellOperation::ComplexDeletion { column, .. } => Some(column),
+        CellOperation::DeleteRow => None,
     }
 }
 
@@ -73,8 +95,9 @@ pub(super) fn require_key(mutation: &Mutation, schema: &TableSchema) -> Result<(
     let static_only = clustering.is_none()
         && !mutation.operations.is_empty()
         && mutation.operations.iter().all(|op| {
-            matches!(op, CellOperation::Write { column, .. } | CellOperation::Delete { column, .. }
-                if schema.get_column(column).is_some_and(|c| c.is_static))
+            column_of(op)
+                .and_then(|c| schema.get_column(c))
+                .is_some_and(|c| c.is_static)
         });
     if static_only {
         return Ok(());

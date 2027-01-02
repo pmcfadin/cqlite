@@ -34,6 +34,10 @@ WAL  Memtable  (auto-flush trigger)
 4. `maintenance_step()` runs Size-Tiered Compaction (STCS) within a time budget,
    merging small SSTables into larger ones and dropping overwritten cells.
 
+### Downgrading
+
+**Flush before going back to an older version.** CQLite 0.19.1 and earlier open a write-ahead log written by this version without an error, and silently lose its whole-collection assignments and static collection writes. Flush first, so the log is empty.
+
 ---
 
 ## Rust API
