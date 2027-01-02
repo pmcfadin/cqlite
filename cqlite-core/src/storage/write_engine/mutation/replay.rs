@@ -29,8 +29,8 @@ pub(crate) struct Frame {
 
 impl Frame {
     /// A frame is its 8-byte header and its payload.
-    pub(crate) fn new(number: u64, offset: u64, payload: usize, current_layout: bool) -> Self {
-        let length = 8 + payload as u64;
+    pub(crate) fn new(number: u64, offset: u64, payload: u32, current_layout: bool) -> Self {
+        let length = 8 + u64::from(payload);
         Self {
             number,
             offset,
