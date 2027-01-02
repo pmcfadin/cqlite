@@ -12,7 +12,9 @@ use cqlite_core::parser::statistics::SSTableStatistics;
 use cqlite_core::schema::cql_parser::{
     classify_statement, parse_create_table, split_cql_statements, StatementType,
 };
-use cqlite_core::schema::{ClusteringOrder, CqlType, TableSchema};
+use cqlite_core::schema::{
+    udt_registry_from_cql, ClusteringOrder, CqlType, TableSchema, UdtRegistry,
+};
 use cqlite_core::storage::sstable::generation::{list_generations, Scope, TocPolicy};
 use cqlite_core::storage::write_engine::merge::{
     fully_expired_sstables, require_one_partition_key_layout,
@@ -24,59 +26,46 @@ use std::sync::Arc;
 mod comments;
 #[path = "compact_schema_types.rs"]
 mod types;
-use comments::without_comments;
+use comments::canonical_cql;
 use types::{
     agrees, check_udt_expansion, declared_udt, held_type, holds_udt, normalize, resolve, unnamed,
     DeclaredUdt,
 };
 
+/// The UDTs of a CQL schema file under the names [`cql_tables`] reads its tables with.
+pub(crate) fn canonical_udt_registry(schema_path: &Path, keyspace: &str) -> UdtRegistry {
+    std::fs::read_to_string(schema_path)
+        .map(|cql| udt_registry_from_cql(&canonical_cql(&cql), keyspace))
+        .unwrap_or_default()
+}
+
 /// Every `CREATE TABLE` of a CQL schema file in file order, each with the file-level keyspace
 /// (`CREATE KEYSPACE` / `USE`) in force where it is unqualified, and the names of those that did
 /// not parse, and its `CREATE TYPE`s.
-pub(crate) fn cql_tables(
-    content: &str,
-) -> (Vec<(TableSchema, String)>, Vec<String>, Vec<DeclaredUdt>) {
+pub(crate) fn cql_tables(content: &str) -> (Vec<TableSchema>, Vec<String>, Vec<DeclaredUdt>) {
     let mut file_keyspace: Option<String> = None;
     let mut tables = Vec::new();
     let mut unparsed = Vec::new();
     let mut types = Vec::new();
-    for stmt in split_cql_statements(content) {
-        let stmt = without_comments(&stmt);
+    for stmt in split_cql_statements(&canonical_cql(content)) {
         match classify_statement(&stmt) {
             StatementType::Other(ref kind) if kind == "use" => {
                 let name = stmt
-                    .trim()
-                    .strip_prefix("USE")
-                    .or_else(|| stmt.trim().strip_prefix("use"))
+                    .strip_prefix("use")
                     .unwrap_or("")
                     .trim()
                     .trim_end_matches(';')
                     .trim()
+                    .trim_matches('"')
                     .to_string();
                 if !name.is_empty() {
                     file_keyspace = Some(name);
                 }
             }
             StatementType::Other(ref kind) if kind == "create" => {
-                let lower = stmt.to_ascii_lowercase();
-                if lower.contains("create keyspace") {
-                    // `to_ascii_lowercase()` preserves byte length, so `pos` is a valid offset
-                    // into `stmt` (#4196 round 13).
-                    let after = if let Some(pos) = lower.find("exists") {
-                        &stmt[pos + 6..]
-                    } else if let Some(pos) = lower.find("keyspace") {
-                        &stmt[pos + 8..]
-                    } else {
-                        ""
-                    };
-                    let name = after
-                        .trim()
-                        .split(|c: char| c.is_whitespace() || c == '{' || c == ';')
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    if !name.is_empty() {
+                if stmt.split_whitespace().nth(1) == Some("keyspace") {
+                    let name = statement_target(&stmt).trim_matches('"').to_string();
+                    if name != "?" {
                         file_keyspace = Some(name);
                     }
                 }
@@ -89,10 +78,9 @@ pub(crate) fn cql_tables(
                     if let (true, Some(keyspace)) = (unset, &file_keyspace) {
                         table.keyspace = keyspace.clone();
                     }
-                    let name = cassandra_name(&stmt, &table.table);
-                    tables.push((table, name));
+                    tables.push(table);
                 }
-                Err(_) => unparsed.push(statement_table(&stmt)),
+                Err(_) => unparsed.push(statement_target(&stmt)),
             },
             StatementType::CreateType => {
                 types.extend(declared_udt(&stmt, file_keyspace.as_deref()))
@@ -103,34 +91,20 @@ pub(crate) fn cql_tables(
     (tables, unparsed, types)
 }
 
-/// The name Cassandra gives the table: unquoted identifiers fold to lowercase.
-fn cassandra_name(statement: &str, table: &str) -> String {
-    let spelled = statement_table(statement);
-    if spelled
-        .rsplit('.')
-        .next()
-        .is_some_and(|t| t.starts_with('"'))
-    {
-        table.to_string()
-    } else {
-        table.to_ascii_lowercase()
-    }
-}
-
-/// The table name a `CREATE TABLE` statement spells, for one that did not parse.
-fn statement_table(statement: &str) -> String {
+/// What a `CREATE TABLE` or `CREATE KEYSPACE` statement names, `?` where it names nothing.
+fn statement_target(statement: &str) -> String {
     statement
-        .split(|c: char| c.is_whitespace() || c == '(')
+        .split(|c: char| c.is_whitespace() || c == '(' || c == '{' || c == ';')
         .filter(|word| !word.is_empty())
         .skip(2)
-        .find(|word| !["if", "not", "exists"].contains(&word.to_ascii_lowercase().as_str()))
+        .find(|word| !["if", "not", "exists"].contains(word))
         .unwrap_or("?")
         .to_string()
 }
 
 /// What a `--schema` file declares.
 struct Declared {
-    tables: Vec<(TableSchema, String)>,
+    tables: Vec<TableSchema>,
     unparsed: Vec<String>,
     /// Its `CREATE TYPE` statements; a JSON schema has none.
     types: Vec<DeclaredUdt>,
@@ -161,9 +135,8 @@ fn declared_tables(schema_path: &Path) -> Result<Declared> {
             None,
             false,
         )?;
-        let name = table.table.clone();
         return Ok(Declared {
-            tables: vec![(table, name)],
+            tables: vec![table],
             unparsed: Vec::new(),
             types: Vec::new(),
             alters_types: false,
@@ -179,7 +152,7 @@ fn declared_tables(schema_path: &Path) -> Result<Declared> {
             skipped_note(&unparsed)
         );
     }
-    for (table, _) in &tables {
+    for table in &tables {
         check_udt_expansion(&types, &table.keyspace)
             .map_err(|why| anyhow::anyhow!("cannot use {}: {why}", schema_path.display()))?;
     }
@@ -187,9 +160,9 @@ fn declared_tables(schema_path: &Path) -> Result<Declared> {
         tables: deduplicated(tables)?,
         unparsed,
         types,
-        alters_types: split_cql_statements(&content)
+        alters_types: split_cql_statements(&canonical_cql(&content))
             .iter()
-            .any(|s| is_alter_type(&without_comments(s))),
+            .any(|s| is_alter_type(s)),
     })
 }
 
@@ -208,15 +181,14 @@ fn skipped_note(unparsed: &[String]) -> String {
 }
 
 /// The same table declared twice identically is one candidate.
-fn deduplicated(tables: Vec<(TableSchema, String)>) -> Result<Vec<(TableSchema, String)>> {
-    let mut seen: Vec<(serde_json::Value, String)> = Vec::new();
+fn deduplicated(tables: Vec<TableSchema>) -> Result<Vec<TableSchema>> {
+    let mut seen: Vec<serde_json::Value> = Vec::new();
     let mut out = Vec::new();
-    for (table, name) in tables {
-        let schema = serde_json::to_value(&table).context("cannot compare schema tables")?;
-        let value = (schema, name.clone());
+    for table in tables {
+        let value = serde_json::to_value(&table).context("cannot compare schema tables")?;
         if !seen.contains(&value) {
             seen.push(value);
-            out.push((table, name));
+            out.push(table);
         }
     }
     Ok(out)
@@ -548,7 +520,7 @@ pub(crate) fn select_compaction_table(
 
     let mut fitting = Vec::new();
     let mut rejected = Vec::new();
-    for (table, name) in tables {
+    for table in tables {
         let why = headers
             .iter()
             .filter(|h| !dropped.contains(&h.data_db))
@@ -558,7 +530,7 @@ pub(crate) fn select_compaction_table(
             });
         match why {
             Some(why) => rejected.push(format!("{} ({why})", label(&table))),
-            None => fitting.push((table, name)),
+            None => fitting.push(table),
         }
     }
     let skipped = skipped_note(&unparsed);
@@ -584,9 +556,9 @@ pub(crate) fn select_compaction_table(
 
     let identity = directory_identity(input_dir);
     if let Some((named, keyspace)) = &identity {
-        let fit: Vec<String> = fitting.iter().map(|(t, _)| label(t)).collect();
+        let fit: Vec<String> = fitting.iter().map(label).collect();
         // Cassandra's directory keeps the table name's case.
-        fitting.retain(|(_, name)| name == named);
+        fitting.retain(|t| &t.table == named);
         if fitting.is_empty() {
             bail!(
                 "the input directory {dir} names table '{named}', but the inputs' serialization \
@@ -606,8 +578,8 @@ pub(crate) fn select_compaction_table(
                 .as_deref()
                 .is_some_and(|k| t.keyspace.eq_ignore_ascii_case(k))
         };
-        if fitting.len() > 1 && fitting.iter().any(|(t, _)| in_keyspace(t)) {
-            fitting.retain(|(t, _)| in_keyspace(t));
+        if fitting.len() > 1 && fitting.iter().any(in_keyspace) {
+            fitting.retain(|t| in_keyspace(t));
         }
     } else if !unparsed.is_empty() {
         bail!(
@@ -616,7 +588,7 @@ pub(crate) fn select_compaction_table(
         );
     }
     if fitting.len() > 1 {
-        let names: Vec<String> = fitting.iter().map(|(t, _)| label(t)).collect();
+        let names: Vec<String> = fitting.iter().map(label).collect();
         bail!(
             "more than one table in {file} fits the inputs in {dir}: {}. Compact them from their \
              Cassandra directory (<keyspace>/<table>-<id>/) or pass a schema file that declares \
@@ -624,7 +596,7 @@ pub(crate) fn select_compaction_table(
             names.join(", ")
         );
     }
-    let (table, _) = fitting
+    let table = fitting
         .pop()
         .with_context(|| format!("no table in {file} matches the inputs in {dir}"))?;
     if let Some((_, Some(keyspace))) = &identity {
@@ -646,5 +618,30 @@ fn warn_other_keyspace(directory: &str, table: &TableSchema) {
              in keyspace '{declared}'",
             label(table)
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_keyspace_named_like_a_keyword_is_read_whole() {
+        let cql = "CREATE KEYSPACE IF NOT EXISTS coexists WITH replication = {'class': 'x'};\n\
+                   CREATE TABLE t (pk int PRIMARY KEY);";
+        assert_eq!(cql_tables(cql).0[0].keyspace, "coexists");
+    }
+
+    /// Anything the expansion check accepts resolves: both stop at the same depth.
+    #[test]
+    fn a_udt_chain_deeper_than_sixteen_resolves() {
+        let mut cql: String = (0..20)
+            .map(|i| format!("CREATE TYPE ro.t{i} (a list<frozen<t{}>>);\n", i + 1))
+            .collect();
+        cql.push_str("CREATE TYPE ro.t20 (n int);");
+        let types = cql_tables(&cql).2;
+        check_udt_expansion(&types, "ro").expect("within the limit");
+        let resolved = resolve(CqlType::Custom("t0".to_string()), "ro", &types, 0);
+        assert!(!format!("{resolved:?}").contains("Custom"), "{resolved:?}");
     }
 }

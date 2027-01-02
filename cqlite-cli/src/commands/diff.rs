@@ -192,7 +192,7 @@ async fn run_diff(
     // The SAME registry a schema-aware read builds (#2349), so a frozen UDT inside a collection
     // decodes as it does for SELECT.
     let udt_registry =
-        crate::commands::write::udt_registry_from_schema_file(schema_path, &schema.keyspace);
+        crate::commands::compact_schema::canonical_udt_registry(schema_path, &schema.keyspace);
     let options = DiffOptions {
         now_secs: now.epoch_secs,
         max_result_bytes,

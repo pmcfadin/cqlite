@@ -297,3 +297,26 @@ fn comments_are_not_read_as_names() {
         &["did not parse", "ro.broken"],
     );
 }
+
+/// The UDT registry reads the file's names the same way the table selection does.
+#[test]
+fn unquoted_udt_names_in_any_case_settle_a_renamed_key_field() {
+    let tmp = TempDir::new().expect("tmp");
+    let schema = "CREATE TYPE RO.Addr (N int, Label text);\n\
+                  CREATE TABLE RO.T (pk int, k frozen<Addr>, ck int, v text, \
+                  PRIMARY KEY ((pk, k), ck));\n";
+    let dir = two_inputs(tmp.path(), "cpk", "cpk_renamed");
+    let out = tmp.path().join("out");
+    let o = compact(&dir, &out, "upper.cql", schema);
+    assert!(o.status.success(), "{}", text(&o));
+    let written = std::fs::read_dir(out.join("ro/t"))
+        .expect("output under ro/t")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.to_string_lossy().ends_with("-Statistics.db"))
+        .expect("output Statistics.db");
+    let statistics = std::fs::read(written).expect("read Statistics.db");
+    // `label` in hex, as the output header spells it.
+    let label = b"6c6162656c:";
+    assert!(statistics.windows(label.len()).any(|w| w == label));
+}

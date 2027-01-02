@@ -391,6 +391,7 @@ fn a_table_of_another_case_is_not_the_directorys_table() {
     let unquoted = DATETYPE.replace("ro.t ", "ro.T ");
     let o = compact(&input, &out, "unquoted.cql", &unquoted);
     assert!(o.status.success(), "{}", text(&o));
+    assert!(out.join("ro/t").is_dir(), "{}", text(&o));
 }
 
 #[test]

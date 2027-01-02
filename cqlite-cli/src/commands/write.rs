@@ -417,7 +417,8 @@ pub async fn handle_compact(args: &crate::cli_types::CompactArgs) -> Result<Comp
     // absent from every input header; supply a registry built from the schema
     // file's CREATE TYPE statements so the compaction output normalizes it to a
     // UserType(...) header instead of a bare/BytesType column (roborev #1027).
-    let udt_registry = udt_registry_from_schema_file(&args.schema, &schema.keyspace);
+    let udt_registry =
+        crate::commands::compact_schema::canonical_udt_registry(&args.schema, &schema.keyspace);
 
     // Overlap-safety gate for tombstone purging (#921 finding 1): map the
     // explicit `--major` opt-in to `purge_safe`. Default (flag absent) is
@@ -529,7 +530,7 @@ fn load_compaction_table_schema_selected(
 
     let mut matched: Option<cqlite_core::schema::TableSchema> = None;
     let mut all_tables: Vec<String> = Vec::new();
-    for (ts, _) in crate::commands::compact_schema::cql_tables(&content).0 {
+    for ts in crate::commands::compact_schema::cql_tables(&content).0 {
         let in_keyspace = target_keyspace.is_none_or(|k| ts.keyspace.eq_ignore_ascii_case(k));
         let Some(target) = target_table else {
             if in_keyspace {

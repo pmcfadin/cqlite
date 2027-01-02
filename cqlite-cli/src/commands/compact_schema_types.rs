@@ -16,14 +16,9 @@ pub(crate) struct DeclaredUdt {
     fields: Vec<(String, String)>,
 }
 
-/// Unquoted identifiers fold to lowercase.
-fn folded(statement: &str, identifier: &str) -> String {
-    let bare = identifier.trim_matches('"');
-    if statement.contains(&format!("\"{bare}\"")) {
-        bare.to_string()
-    } else {
-        bare.to_lowercase()
-    }
+/// The name without its quotes; `cql_tables` has already folded an unquoted one.
+fn unquoted(identifier: &str) -> String {
+    identifier.trim_matches('"').to_string()
 }
 
 /// The type a `CREATE TYPE` statement declares; `None` when it does not parse, which leaves the
@@ -32,12 +27,12 @@ pub(super) fn declared_udt(statement: &str, file_keyspace: Option<&str>) -> Opti
     let (_, (name, keyspace, fields)) = parse_create_type(statement).ok()?;
     Some(DeclaredUdt {
         keyspace: keyspace
-            .map(|k| folded(statement, &k))
+            .map(|k| unquoted(&k))
             .or_else(|| file_keyspace.map(str::to_string)),
-        name: folded(statement, &name),
+        name: unquoted(&name),
         fields: fields
             .into_iter()
-            .map(|(field, data_type)| (folded(statement, &field), data_type))
+            .map(|(field, data_type)| (unquoted(&field), data_type))
             .collect(),
     })
 }
@@ -153,24 +148,30 @@ fn type_size(
 }
 
 /// Replace each UDT name with its definition in `keyspace`; a name with none stays a
-/// [`CqlType::Custom`], which no header UDT equals.
+/// [`CqlType::Custom`], which no header UDT equals. `depth` counts the UDTs already entered.
 pub(super) fn resolve(
     parsed: CqlType,
     keyspace: &str,
     types: &[DeclaredUdt],
     depth: usize,
 ) -> CqlType {
-    let inner = |t: CqlType| resolve(t, keyspace, types, depth + 1);
+    let inner = |t: CqlType| resolve(t, keyspace, types, depth);
     let boxed = |t: Box<CqlType>| Box::new(inner(*t));
     match parsed {
         CqlType::Custom(spelled) => {
             // Cassandra has no recursive types; the bound is against a file that claims one.
             match lookup(&spelled, keyspace, types) {
-                Some(udt) if depth < 16 => CqlType::Udt(
+                Some(udt) if depth < MAX_UDT_NESTING => CqlType::Udt(
                     udt.name.clone(),
                     udt.fields
                         .iter()
-                        .map(|(field, data_type)| (field.clone(), inner(field_type(data_type))))
+                        .map(|(field, data_type)| {
+                            let field_type = field_type(data_type);
+                            (
+                                field.clone(),
+                                resolve(field_type, keyspace, types, depth + 1),
+                            )
+                        })
                         .collect(),
                 ),
                 _ => CqlType::Custom(spelled),

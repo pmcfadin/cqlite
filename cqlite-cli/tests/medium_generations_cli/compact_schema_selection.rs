@@ -71,6 +71,17 @@ fn inputs_with(
     schema: &TableSchema,
     value: impl Fn(i32) -> Value,
 ) -> PathBuf {
+    inputs_writing(root, relative, schema, "v", value)
+}
+
+/// [`inputs_with`] whose one written column is `name`.
+fn inputs_writing(
+    root: &Path,
+    relative: &str,
+    schema: &TableSchema,
+    name: &str,
+    value: impl Fn(i32) -> Value,
+) -> PathBuf {
     let dir = root.join(relative);
     std::fs::create_dir_all(&dir).expect("mkdir inputs");
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -88,7 +99,7 @@ fn inputs_with(
                 PartitionKey::single("pk", Value::Integer(generation)),
                 Some(ClusteringKey::single("ck", Value::Integer(1))),
                 vec![CellOperation::Write {
-                    column: "v".to_string(),
+                    column: name.to_string(),
                     value: value(generation),
                 }],
                 i64::from(generation),
@@ -483,7 +494,7 @@ fn an_undeclared_type_name_does_not_fit_a_blob_column() {
 fn a_refusal_names_the_column_spelling_and_the_unparsed_table() {
     let tmp = TempDir::new().expect("tmp");
     let input = inputs(tmp.path(), "data/ro/t");
-    let upper = "CREATE TABLE ro.t (pk int, ck int, V text, PRIMARY KEY (pk, ck));";
+    let upper = "CREATE TABLE ro.t (pk int, ck int, \"V\" text, PRIMARY KEY (pk, ck));";
     let needles = ["'v'", "spells it 'V'"];
     assert_refused(tmp.path(), &input, "upper.cql", upper, &needles);
     let fixed = "CREATE TABLE ro.t (pk int, ck int, v text static, PRIMARY KEY (pk, ck));";
@@ -612,6 +623,39 @@ fn only_the_newest_of_all_expired_inputs_must_fit_a_major_compaction() {
         assert_eq!(o.status.success(), succeeds, "{name}: {}", text(&o));
         if !succeeds {
             assert!(text(&o).contains("'gone'"), "{}", text(&o));
+        }
+    }
+}
+
+/// Cassandra stores an unquoted `userId` as `userid`; a quoted name keeps its case.
+#[test]
+fn unquoted_names_fold_and_quoted_names_keep_their_case() {
+    let tmp = TempDir::new().expect("tmp");
+    for (name, stored, declared) in [
+        ("folded", "userid", "userId"),
+        ("quoted", "userId", "\"userId\""),
+    ] {
+        let root = tmp.path().join(name);
+        let mut written = writer_schema();
+        written.columns[2] = column(stored, "text");
+        let input = inputs_writing(&root, "data/ro/t", &written, stored, |generation| {
+            Value::text(format!("value-{generation}"))
+        });
+        let schema = format!(
+            "CREATE TABLE RO.T (Pk int, CK int, {declared} text, PRIMARY KEY (pK, ck)) \
+             WITH CLUSTERING ORDER BY (Ck ASC);"
+        );
+        let out = root.join("out");
+        let o = compact(&input, &out, "t.cql", &schema);
+        assert!(o.status.success(), "{name}: {}", text(&o));
+        // Published under Cassandra's names, and the column's values are there.
+        let data = out.join("ro/t/nb-1-big-Data.db");
+        let bytes = std::fs::read(&data).expect("output under ro/t");
+        for value in ["value-1", "value-2"] {
+            assert!(
+                bytes.windows(value.len()).any(|w| w == value.as_bytes()),
+                "{name}: {value} is gone"
+            );
         }
     }
 }

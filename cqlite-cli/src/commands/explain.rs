@@ -189,7 +189,7 @@ fn run_explain(
     // The SAME registry a schema-aware read builds from the schema's CREATE TYPE statements
     // (#2349), so a frozen UDT inside a collection decodes as it does for SELECT (R6).
     let udt_registry =
-        crate::commands::write::udt_registry_from_schema_file(schema_path, &schema.keyspace);
+        crate::commands::compact_schema::canonical_udt_registry(schema_path, &schema.keyspace);
     let merger = cqlite_core::storage::write_engine::merge::build_traced_merger_with_registry(
         input_paths.clone(),
         &[raw_partition_key],

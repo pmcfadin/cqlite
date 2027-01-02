@@ -1,10 +1,10 @@
-//! CQL comment removal for `compact`'s reading of a schema file (see `compact_schema`).
+//! The text `compact` reads a CQL schema file as (see `compact_schema`).
 
-/// `statement`, trimmed, with each `--` and `/* */` comment replaced by a space; quoted text is
-/// kept.
-pub(super) fn without_comments(statement: &str) -> String {
-    let mut out = String::with_capacity(statement.len());
-    let mut rest = statement;
+/// `cql` as Cassandra reads it: each `--` and `/* */` comment replaced by a space, and everything
+/// outside quotes lowercased, since keywords, type names and unquoted identifiers ignore case.
+pub(super) fn canonical_cql(cql: &str) -> String {
+    let mut out = String::with_capacity(cql.len());
+    let mut rest = cql;
     let mut quote = None;
     while let Some(c) = rest.chars().next() {
         let comment = match (quote, rest.get(..2)) {
@@ -17,13 +17,14 @@ pub(super) fn without_comments(statement: &str) -> String {
             rest = &rest[length..];
             continue;
         }
+        let quoted = quote.is_some();
         match quote {
             Some(open) if open == c => quote = None,
             None if c == '\'' || c == '"' => quote = Some(c),
             _ => {}
         }
-        out.push(c);
+        out.push(if quoted { c } else { c.to_ascii_lowercase() });
         rest = &rest[c.len_utf8()..];
     }
-    out.trim().to_string()
+    out
 }
