@@ -47,6 +47,12 @@ tests, FAIL. A malformed JUnit file always FAILs (exit 1). An empty file is zero
 It needs no cargo and no nextest.toml; only the registry (for tiers). A target registered in several tiers
 (disjoint feature sets) is judged by its STRICTEST tier. A NaN, infinite or negative `time` FAILs.
 
+PLAN MODES (task 4.1): `--list-sets` prints the M check's matrix (every set a package runs in small or medium);
+`--plan-set SET` prints its runs as
+`<tier> TAB <cargo args> TAB deny|-` (the last: build with `-D warnings`). `default` is the whole workspace; another set selects only the targets whose
+sources (or required-features) name a feature the set turns on (or, if it only turns features off, off), plus those
+where a feature it turns off switches code IN (see `switched_in`), and fails if that selects nothing.
+
 Exit: 0 PASS, 1 FAIL, 2 usage / environment. python3 + PyYAML are mandatory (no SKIP).
 """
 import argparse
@@ -137,6 +143,9 @@ def load_registry(path, problems):
             doc = yaml.safe_load(fh)
     except OSError as e:
         problems.append(f"cannot read the registry {path}: {e.strerror}")
+        return {}, []
+    except UnicodeDecodeError:
+        problems.append(f"the registry {path} is not UTF-8 text")
         return {}, []
     except yaml.YAMLError as e:
         problems.append(f"the registry {path} is not valid YAML: {str(e).splitlines()[0] if str(e) else 'parse error'}")
@@ -355,6 +364,219 @@ def verify_nextest(entries, targets, feats, sets, packages, problems):
                     problems.append(f"nextest profile `{tier}` does not list registered target {e['target']} (verified by cargo nextest)")
 
 
+# ---- M-check planning (issue #4259, task 4.1; D5 as amended by Q71) ------------------------------------
+# One CI job per declared feature set. `default` runs the whole workspace; any other set runs, per package,
+# ONLY the targets whose compiled sources its features change (Q63). Both are DERIVED here from the registry,
+# `cargo metadata` and the sources, so .github/workflows/medium.yml keeps no list of binaries.
+PLAN_TIERS = ("medium", "small")  # run order; `large` never runs in the M check
+# cqlite-py is a PyO3 extension-module cdylib: its test binary cannot link libpython under cargo, the same
+# reason agent-gate.sh never runs `cargo test -p cqlite-py`. Its tests run in the python lane (maturin + pytest).
+PLAN_WORKSPACE_ARGS = ["--workspace", "--exclude", "cqlite-py"]
+MOD_RE = re.compile(r'(?:#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*)?^[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;', re.M)
+INCLUDE_RE = re.compile(r'include!\(\s*"([^"]+\.rs)"\s*\)')
+
+
+def plan_set_names(sets):
+    """Feature-set names the M check runs: those any package runs in small or medium."""
+    names = {n for by in sets.values() for n, d in by.items() if set(d["tiers"]) & set(PLAN_TIERS)}
+    return sorted(names, key=lambda n: (n != "default", n))
+
+
+def read_code(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return "".join(line for line in fh if not line.lstrip().startswith("//"))
+    except UnicodeDecodeError:
+        raise ValueError(f"{path} is not UTF-8 text") from None
+
+
+def target_sources(src_path, kinds, manifest_dir):
+    """-> (files, complete). lib/bin: every .rs under src/. Others: the crate root plus its `mod` tree."""
+    if not set(kinds) & {"test", "example", "bench"}:
+        top = os.path.join(manifest_dir, "src")
+        if not os.path.isdir(top):
+            top = os.path.dirname(src_path)
+        return sorted(os.path.join(d, f) for d, _, fs in os.walk(top) for f in fs if f.endswith(".rs")), True
+    files, todo, complete = [], [(src_path, True)], True
+    while todo:
+        path, is_root = todo.pop()
+        if path in files:
+            continue
+        if not os.path.isfile(path):
+            complete = False
+            continue
+        files.append(path)
+        code, here = read_code(path), os.path.dirname(path)
+        stem = os.path.splitext(os.path.basename(path))[0]
+        base = here if is_root or stem == "mod" else os.path.join(here, stem)
+        for explicit, name in MOD_RE.findall(code):
+            if explicit:
+                todo.append((os.path.normpath(os.path.join(here, explicit)), True))
+                continue
+            flat, nested = os.path.join(base, name + ".rs"), os.path.join(base, name, "mod.rs")
+            todo.append((flat if os.path.isfile(flat) else nested, False))
+        todo += [(os.path.normpath(os.path.join(here, inc)), False) for inc in INCLUDE_RE.findall(code)]
+    return files, complete
+
+
+# The M check runs on ubuntu-24.04 x86_64.
+HOST_CFG = {'target_os="linux"': True, 'target_os="macos"': False, 'target_os="windows"': False,
+            'target_arch="x86_64"': True, 'target_arch="aarch64"': False, "unix": True, "windows": False, "test": True}
+def split_args(text):
+    parts, depth, cur = [], 0, ""
+    for ch in text:
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return [p for p in parts + [cur] if p.strip()]
+
+
+def evaluate(expr, enabled):
+    """-> True, False, or None when the predicate is not understood."""
+    expr = expr.strip()
+    m = re.match(r"^(all|any|not)\s*\((.*)\)$", expr, re.S)
+    if m:
+        values = [evaluate(p, enabled) for p in split_args(m[2])]
+        if m[1] == "not":
+            return None if len(values) != 1 or values[0] is None else not values[0]
+        decisive = m[1] == "any"
+        if decisive in values:
+            return decisive
+        return None if None in values else not decisive
+    m = re.match(r'^feature\s*=\s*"([^"]+)"$', expr)
+    if m:
+        return m[1] in enabled
+    return HOST_CFG.get(re.sub(r"\s", "", expr))
+
+
+def names_a_feature(files, features):
+    if not features:
+        return False
+    site = re.compile(r'feature\s*=\s*"(?:%s)"' % "|".join(re.escape(f) for f in sorted(features)))
+    return any(site.search(read_code(p)) for p in files)
+
+
+# (package, set) whose planned run compiles a shape the full gate already builds with `-D warnings`: clippy's
+# read-only CLI pass, legacy-heuristics, feature-iso-delta-scan. Any other run must not deny, or the M check could
+# go red on code the gate accepts. cqlite-core `minimal` and `parquet` are denied by the gate on the lib only; the
+# workflow covers those with the minimal-build lane and a `--lib --no-run` step.
+GATE_DENIES_WARNINGS = {("cqlite-cli", "minimal"), ("cqlite-core", "legacy-heuristics"), ("cqlite-core", "delta-scan")}
+
+
+CFG_RE = re.compile(r"\bcfg(_attr|!)?\s*\(")
+
+
+def switched_in(files, off, enabled, base):
+    """Can turning `off` features OFF make these sources compile or take anything the default build does not?
+
+    A plain `cfg(..)` counts only when it holds under the set and not under default (`not(..)`): code that only
+    disappears gives this set nothing to run. `cfg!`/`cfg_attr` choose between two behaviours, so any change counts.
+    A predicate that is not understood, or a feature named outside one, counts too."""
+    if not off:
+        return False
+    named = re.compile(r'feature\s*=\s*"(?:%s)"' % "|".join(re.escape(f) for f in sorted(off)))
+    for path in files:
+        code, spans = read_code(path), []
+        for m in CFG_RE.finditer(code):
+            i, depth = m.end(), 1
+            while depth and i < len(code):
+                depth += {"(": 1, ")": -1}.get(code[i], 0)
+                i += 1
+            pred = code[m.end():i - 1]
+            if m[1] == "_attr":
+                pred = (split_args(pred) or [""])[0]
+            spans.append((m.end(), m.end() + len(pred)))
+            if not named.search(pred):
+                continue
+            now, before = evaluate(pred, enabled), evaluate(pred, base)
+            if now is None or before is None or (now != before and (m[1] or now)):
+                return True
+        if any(not any(a <= hit.start() < b for a, b in spans) for hit in named.finditer(code)):
+            return True
+    return False
+
+
+def plan_set(meta, sets, entries, name, problems, notes):
+    """-> [(tier, [cargo selection args])] for one feature set, in run order."""
+    if name not in plan_set_names(sets):
+        problems.append(f"no package runs a feature set named `{name}` in {' or '.join(PLAN_TIERS)}")
+        return []
+    if name == "default":
+        declared = {t for by in sets.values() for t in by.get(name, {}).get("tiers", [])}
+        return [(t, list(PLAN_WORKSPACE_ARGS)) for t in PLAN_TIERS if t in declared]
+    by_target = {}
+    for e in entries:
+        if not e.get("disposition") and e["tier"] in PLAN_TIERS:
+            by_target.setdefault(e["target"], []).append(e)
+    runs = []
+    for p in sorted(meta["packages"], key=lambda p: p["name"]):
+        d = sets.get(p["name"], {}).get(name)
+        if p["id"] not in meta["workspace_members"] or d is None or not set(d["tiers"]) & set(PLAN_TIERS):
+            continue
+        feats, no_default = d.get("features") or [], bool(d.get("no_default_features"))
+        enabled = closure(p["features"], feats, no_default)
+        base = closure(p["features"], [], False)
+        # A set that turns features ON selects what names them, plus what its OFF features (no_default_features)
+        # switch in. A set that only turns features off is about what went away, so there every naming counts.
+        on, off = enabled - base - {"default"}, base - enabled - {"default"}
+        changed = on or off
+        flags = ["-p", p["name"]] + (["--no-default-features"] if no_default else []) + (["--features", ",".join(feats)] if feats else [])
+        picked = {}
+        for t in p["targets"]:
+            tid = target_id(p["name"], t) if t.get("test", False) else None
+            required = set(t.get("required-features") or [])
+            if tid not in by_target or not required <= enabled:
+                continue
+            tiers = {e["tier"] for e in by_target[tid] if name in e.get("feature_sets", [name]) and e["tier"] in d["tiers"]}
+            if not tiers:
+                continue
+            files, complete = target_sources(t["src_path"], t["kind"], os.path.dirname(p["manifest_path"]))
+            if not complete:
+                notes.append(f"{tid}: module tree not fully resolved; selected rather than assumed unchanged")
+            if complete and not (required & changed) and not names_a_feature(files, changed) \
+                    and not (on and switched_in(files, off, enabled, base)):
+                continue
+            kind, _, leaf = tid.partition("::")[2].rpartition("/")
+            selector = ["--lib"] if not leaf else [f"--{kind or 'test'}", leaf]
+            for tier in tiers:
+                picked.setdefault(tier, []).extend(selector)
+        runs += [(tier, flags + picked[tier]) for tier in PLAN_TIERS if tier in picked]
+    if not runs:
+        problems.append(f"feature set `{name}` selects no target: an M job for it would test nothing")
+    return runs
+
+
+def emit_plan(meta, sets, entries, a, problems):
+    """`--list-sets` prints the workflow matrix as JSON; `--plan-set` prints `<tier>\t<cargo args>` lines."""
+    notes, runs = [], []
+    if a.list_sets:
+        names = plan_set_names(sets)
+        if "default" not in names:
+            problems.append("the registry declares no `default` feature set")
+        include = [{"set": n, "datasets": any("medium" in by[n]["tiers"] for by in sets.values() if n in by)} for n in names]
+    else:
+        try:
+            runs = plan_set(meta, sets, entries, a.plan_set, problems, notes)
+        except (OSError, ValueError) as e:
+            problems.append(f"cannot plan `{a.plan_set}`: {e}")
+    for note in notes:
+        print(f"test-tiers: plan: {note}", file=sys.stderr)
+    if problems:
+        for p in problems:
+            print(f"test-tiers: FAIL: {p}", file=sys.stderr)
+        return 1
+    if a.list_sets:
+        print(json.dumps({"include": include}, separators=(",", ":")))
+    for tier, args in runs:
+        package = args[args.index("-p") + 1] if "-p" in args else None
+        deny = "deny" if (package, a.plan_set) in GATE_DENIES_WARNINGS else "-"
+        print(f"{tier}\t{' '.join(args)}\t{deny}")
+    return 0
+
+
 BUDGETS_REL = "scripts/ci/test-budgets.yml"
 DURATION_KEYS = ("small_test_max_seconds", "nonlarge_test_max_seconds", "nonlarge_binary_max_seconds")
 
@@ -480,10 +702,15 @@ def main():
     ap.add_argument("--verify-nextest", action="store_true",
                     help="opt-in (BUILDS test binaries): ask `cargo nextest list` whether each tier profile lists the registered targets of --verify-package")
     ap.add_argument("--verify-package", action="append", default=[], help="package to verify with --verify-nextest (repeatable)")
+    ap.add_argument("--list-sets", action="store_true", help="print the M check's feature-set matrix as JSON")
+    ap.add_argument("--plan-set", metavar="SET", help="print the `<tier>TAB<cargo args>TAB<deny|->` runs of one feature set")
     ap.add_argument("--durations", nargs="+", metavar="JUNIT_XML", help="duration mode (task 1.3): check nextest JUnit file(s); advisory unless --strict")
     ap.add_argument("--strict", action="store_true", help="with --durations: breaches (and a zero-test input) FAIL")
     ap.add_argument("--budgets", default=os.path.join(root, BUDGETS_REL), help="thresholds file for --durations")
     a = ap.parse_args()
+    if a.list_sets and a.plan_set is not None:
+        print("test-tiers: FAIL: --plan-set cannot be combined with --list-sets")
+        return 2
     if a.durations:
         return check_durations(a.durations, a.registry, a.budgets, a.strict)
     if a.strict:
@@ -519,6 +746,8 @@ def main():
     targets, feats = enumerate_targets(meta, problems)
     sets, raw = load_registry(a.registry, problems)
     entries = validate_entries(raw, problems)
+    if a.list_sets or a.plan_set is not None:
+        return emit_plan(meta, sets, entries, a, problems)
     check_expiry(entries, today, problems)
     cne_targets, covered = check(targets, feats, sets, entries, problems)
 

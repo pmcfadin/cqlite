@@ -5,6 +5,9 @@
 #   feature_sets:            per workspace package, named feature sets and the tiers that run them
 #     <pkg>:
 #       <set>: {tiers: [small|medium|large, ...], features: [...], no_default_features: true|false}
+#   The M check (.github/workflows/medium.yml) has one job per set that runs small or medium. `default` runs the
+#   whole workspace; another set runs only the targets whose sources its features change (`--plan-set <set>`),
+#   which is why the non-default sets name both tiers: the changed lib suites are registered small.
 #   tests:                   one entry per (test target, feature set); the target is a nextest binary id:
 #                            lib = <pkg>, integration test = <pkg>::<name>, bin = <pkg>::bin/<name>
 #     - {target: "<id>", tier: small|medium|large,
@@ -26,15 +29,19 @@ feature_sets:
     default: {tiers: [small, medium]}
   cqlite-cli:
     default: {tiers: [small, medium]}
-    minimal: {tiers: [small], no_default_features: true}
+    # The documented read-only build (the gate's cli-tests third pass). Bare --no-default-features does not
+    # compile for this crate, so `minimal` is that build.
+    minimal: {tiers: [small, medium], features: [tui, cli-helpers], no_default_features: true}
     dhat-heap: {tiers: [large], features: [dhat-heap]}
     observability: {tiers: [large], features: [observability]}
   cqlite-core:
     default: {tiers: [small, medium]}
-    minimal: {tiers: [small], no_default_features: true}
-    legacy-heuristics: {tiers: [medium], features: [legacy-heuristics]}
-    delta-scan: {tiers: [medium], features: [delta-scan]}
-    parquet: {tiers: [medium], features: [parquet]}
+    # The non-default sets use the gate's own shapes: minimal-build and feature-iso-* build without default
+    # features; legacy-heuristics keeps them, as the gate's component of that name does.
+    minimal: {tiers: [small], features: [all-compression], no_default_features: true}
+    legacy-heuristics: {tiers: [small, medium], features: [legacy-heuristics]}
+    delta-scan: {tiers: [small, medium], features: [all-compression, write-support, delta-scan], no_default_features: true}
+    parquet: {tiers: [small, medium], features: [all-compression, parquet], no_default_features: true}
     dhat-heap: {tiers: [large], features: [dhat-heap]}
     observability: {tiers: [large], features: [observability]}
   cqlite-examples:
@@ -49,7 +56,7 @@ feature_sets:
   cqlite-integration-tests:
     default: {tiers: [small, medium]}
     minimal: {tiers: [small], no_default_features: true}
-    legacy-heuristics: {tiers: [medium], features: [legacy-heuristics]}
+    legacy-heuristics: {tiers: [small, medium], features: [legacy-heuristics]}
   cqlite-node:
     default: {tiers: [small, medium]}
     minimal: {tiers: [small], no_default_features: true}

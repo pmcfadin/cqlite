@@ -17292,7 +17292,10 @@ run_node_bindings() {
   local -a leak_strict_env=(-u CQLITE_LEAK_BUDGET_RELAX)
   local require_fixtures=0 fixture_note
   local -a fixture_env=()
-  if _gate_is_strict && [ "${AGENT_GATE_ALLOW_MISSING_FIXTURES:-0}" != 1 ]; then
+  # AGENT_GATE_REQUIRE_FIXTURES=1 lets a caller of --only demand strict fixtures (the M check's node lane,
+  # #4259). It can only make the run stricter; a bare exported CQLITE_REQUIRE_FIXTURES is still stripped.
+  if { _gate_is_strict || [ "${AGENT_GATE_REQUIRE_FIXTURES:-0}" = 1 ]; } &&
+    [ "${AGENT_GATE_ALLOW_MISSING_FIXTURES:-0}" != 1 ]; then
     require_fixtures=1
     fixture_note="CQLITE_REQUIRE_FIXTURES=1 — an absent corpus fails ONCE, by name, in setup.js instead of as 14 separate beforeAll throws, and parity.test.js's test.skip placeholder (the one corpus-conditional path that would pass silently) cannot fire"
   elif [ "${AGENT_GATE_ALLOW_MISSING_FIXTURES:-0}" = 1 ]; then
@@ -24344,6 +24347,9 @@ run_tooling_tests() {
   # run-tier.sh self-test (#4259, task 1.4): hermetic (fake cargo/unshare shims on PATH). The tier runner
   # itself is not called by the gate until phase 4; only its self-test runs here.
   _tt_add P 'run-tier.sh self-test #4259' 'bash "$REPO_ROOT/scripts/tests/test_run_tier.sh"'
+
+  # budget-advisory.sh self-test (#4259): hermetic (a fake `date`).
+  _tt_add P 'budget-advisory.sh self-test #4259' 'bash "$REPO_ROOT/scripts/tests/test_budget_advisory.sh"'
 
   # nested/concurrent-gate isolation regression self-test (#2874): the concurrency
   # phase is python3-SKIP-aware internally; the nested-clobber, explicit-wins, and

@@ -320,10 +320,199 @@ grep -q '^\[profile.small.junit\]' "$ROOT/.config/nextest.toml" && grep -q '^pat
 # the committed thresholds file parses (the real budgets, the real registry)
 dur --budgets "$ROOT/scripts/ci/test-budgets.yml" --registry "$ROOT/test-data/test-tiers.yml" --durations "$W/ok.xml"; [ "$RC" -eq 0 ] && ok "D9 committed test-budgets.yml parses" || bad "D9 rc=$RC: $OUT"
 
+# ---- plan modes (task 4.1): the M check's matrix and per-set target selection ----
+mkdir -p "$W/pl/src" "$W/pl/tests/sup"
+printf 'pub fn f() {}\n' >"$W/pl/src/lib.rs"
+printf '#[cfg(feature = "extra")]\npub fn g() {}\n' >"$W/pl/src/inner.rs"
+printf 'mod sup;\n#[test] fn a() {}\n' >"$W/pl/tests/t_mod.rs"
+printf '#[cfg(not(feature = "extra"))]\npub fn h() {}\n' >"$W/pl/tests/sup/mod.rs"
+printf '// feature = "extra" in prose only\n#[test] fn a() {}\n' >"$W/pl/tests/t_plain.rs"
+printf '#[cfg(not(feature = "a"))]\n#[test] fn a() {}\n' >"$W/pl/tests/t_off.rs"
+printf '#[cfg(all(unix, feature = "a"))]\n#[test] fn a() {}\n' >"$W/pl/tests/t_gone.rs"
+printf '#[test] fn a() { if cfg!(feature = "a") {} }\n' >"$W/pl/tests/t_macro.rs"
+printf '#[cfg(all(miri, feature = "a"))]\n#[test] fn a() {}\n' >"$W/pl/tests/t_unsure.rs"
+python3 - "$W" <<'PY'
+import json,sys
+w=sys.argv[1]+"/pl"
+t=lambda k,n,src,req=None: {"kind":[k],"name":n,"test":True,"src_path":f"{w}/{src}",**({"required-features":req} if req else {})}
+json.dump({"workspace_members":["p1"],"packages":[{"id":"p1","name":"pk","manifest_path":w+"/Cargo.toml",
+  "features":{"default":["a"],"a":[],"extra":[]},
+  "targets":[t("lib","pk","src/lib.rs"),t("test","t_mod","tests/t_mod.rs"),t("test","t_plain","tests/t_plain.rs"),
+             t("test","t_req","tests/t_plain.rs",["extra"]),t("test","t_off","tests/t_off.rs"),
+             *[t("test",n,f"tests/{n}.rs") for n in ("t_gone","t_macro","t_unsure")]]}]}, open(w+"/meta.json","w"))
+PY
+printf '%s\n' 'version: 1
+feature_sets:
+  pk:
+    default: {tiers: [small, medium]}
+    extra: {tiers: [small, medium], features: [extra]}
+    noop: {tiers: [medium]}
+    heavy: {tiers: [large], features: [extra]}
+    swap: {tiers: [medium], features: [extra], no_default_features: true}
+tests:
+  - {target: "pk", tier: small}
+  - {target: "pk::t_mod", tier: medium}
+  - {target: "pk::t_plain", tier: medium}
+  - {target: "pk::t_req", tier: medium, feature_sets: [extra]}
+  - {target: "pk::t_off", tier: medium}
+  - {target: "pk::t_gone", tier: medium}
+  - {target: "pk::t_macro", tier: medium}
+  - {target: "pk::t_unsure", tier: medium}' >"$W/pl/reg.yml"
+plan() { OUT="$(python3 "$CHECK" --metadata "$W/pl/meta.json" --registry "$W/pl/reg.yml" "$@" 2>&1)"; RC=$?; }
+plan --list-sets
+[ "$RC" -eq 0 ] && [ "$OUT" = '{"include":[{"set":"default","datasets":true},{"set":"extra","datasets":true},{"set":"noop","datasets":true},{"set":"swap","datasets":true}]}' ] && ok "L1 matrix lists default first, every S/M set, no large-only set" || bad "L1 rc=$RC: $OUT"
+plan --plan-set default
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t--workspace --exclude cqlite-py\t-\nsmall\t--workspace --exclude cqlite-py\t-' ] && ok "L2 default runs the whole workspace" || bad "L2 rc=$RC: $OUT"
+plan --plan-set extra
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t-p pk --features extra --test t_mod --test t_req\t-\nsmall\t-p pk --features extra --lib\t-' ] && ok "L3 only changed targets: cfg site in src/, in a test's mod tree, or required-features; prose is not a site" || bad "L3 rc=$RC: $OUT"
+plan --plan-set swap
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t-p pk --no-default-features --features extra --test t_mod --test t_off --test t_macro --test t_unsure\t-' ] && ok "L6 on and off: code switched in or unsure is selected, code that only disappears (t_gone) is not" || bad "L6 rc=$RC: $OUT"
+plan --plan-set noop
+[ "$RC" -eq 1 ] && grep -q 'selects no target' <<<"$OUT" && ok "L4 a set that changes nothing FAILs (never an empty green job)" || bad "L4 rc=$RC: $OUT"
+plan --list-sets --plan-set extra
+[ "$RC" -eq 2 ] && [ "$OUT" = 'test-tiers: FAIL: --plan-set cannot be combined with --list-sets' ] && ok "L7 --list-sets with --plan-set is refused, neither is run" || bad "L7 rc=$RC: $OUT"
+plan --plan-set ''
+[ "$RC" -eq 1 ] && grep -q 'no package runs a feature set named ``' <<<"$OUT" && ok "L8 an empty set name is refused by name, not run as the inventory check" || bad "L8 rc=$RC: $OUT"
+plan --plan-set heavy
+[ "$RC" -eq 1 ] && grep -q 'no package runs a feature set named' <<<"$OUT" && ok "L5 a large-only set is refused" || bad "L5 rc=$RC: $OUT"
+
+# the default set runs the tiers it declares, no others
+sed 's/default: {tiers: \[small, medium\]}/default: {tiers: [medium]}/' "$W/pl/reg.yml" >"$W/pl/reg-m.yml"
+OUT="$(python3 "$CHECK" --metadata "$W/pl/meta.json" --registry "$W/pl/reg-m.yml" --plan-set default 2>&1)"; RC=$?
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t--workspace --exclude cqlite-py\t-' ] && ok "L9 default honours its declared tiers" || bad "L9 rc=$RC: $OUT"
+printf '\377\n' >"$W/pl/tests/sup/mod.rs"
+plan --plan-set extra
+[ "$RC" -eq 1 ] && grep -q 'FAIL: cannot plan `extra`: .*sup/mod.rs is not UTF-8' <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "L10 a non-UTF-8 source is a named FAIL" || bad "L10 rc=$RC: $OUT"
+
 # real tree
 if command -v cargo >/dev/null 2>&1; then
   ROUT="$(cd "$ROOT" && python3 "$CHECK" 2>&1)"; RRC=$?
+  # which real runs deny warnings: exactly the shapes the gate denies them on
+  DENY="$(cd "$ROOT" && for s in default delta-scan legacy-heuristics minimal parquet; do python3 "$CHECK" --plan-set "$s" 2>/dev/null |
+    awk -F'\t' -v s="$s" '$3 == "deny" { split($2, a, " "); print s " " a[2] }'; done | sort -u)"
+  [ "$DENY" = $'delta-scan cqlite-core\nlegacy-heuristics cqlite-core\nminimal cqlite-cli' ] && ok "R2 real tree denies warnings only on gate-denied shapes" || bad "R2 deny set: $DENY"
   if [ "$RRC" -eq 0 ] && grep -qE 'RECOGNISED' <<<"$ROUT"; then ok "R1 real tree PASSes ($(tail -1 <<<"$ROUT" | sed 's/.*enumerated from cargo metadata; //'))"; else bad "R1 real tree rc=$RRC: $(grep FAIL <<<"$ROUT" | head -3)"; fi
 fi
+# Z1-Z5 check_tier_ran.py: a registered target that executed no test fails unless a reason is DERIVED.
+RAN="$ROOT/scripts/ci/check_tier_ran.py"
+mkdir -p "$W/r/src" "$W/r/tests" "$W/r/junit/junit-default" "$W/r/junit/junit-with-opt"
+printf '#[test]\nfn a() {}\n' >"$W/r/src/lib.rs"
+printf '#![cfg(all(\n    feature = "nobody",\n    unix\n))]\n#[test]\nfn a() {}\n' >"$W/r/tests/t_one.rs"
+printf '#[test]\nfn a() {}\n' >"$W/r/tests/t_opt.rs"
+python3 - "$W" <<'PY'
+import json, sys
+w = sys.argv[1]
+meta = json.load(open(w + "/meta.json"))
+pkg = meta["packages"][0]
+pkg["manifest_path"] = w + "/r/Cargo.toml"
+for t, src in zip(pkg["targets"], ["src/lib.rs", "tests/t_one.rs", "tests/t_opt.rs", "src/lib.rs"]):
+    t["src_path"] = w + "/r/" + src
+meta["resolve"] = {"nodes": [{"id": "p1", "features": ["a", "default"]}]}
+json.dump(meta, open(w + "/r/meta.json", "w"))
+PY
+printf '%s\n' "$BASE_SETS$GOOD_TESTS" >"$W/r/reg.yml"
+report() { # <file> <suite>...
+  local out=$1; shift
+  { echo '<testsuites>'; for s in "$@"; do echo "<testsuite name=\"$s\"><testcase name=\"c\"/></testsuite>"; done; echo '</testsuites>'; } >"$out"
+}
+ran() { OUT="$(python3 "$RAN" --junit "$W/r/junit" --metadata "$W/r/meta.json" --registry "$W/r/reg.yml" 2>&1)"; RC=$?; }
+report "$W/r/junit/junit-default/medium-1.xml" pk
+report "$W/r/junit/junit-with-opt/medium-1.xml" pk::t_opt
+ran; expect_pass "Z1 a crate-root multi-line cfg no set enables is a derived reason"
+grep -q 'gated: 1' <<<"$OUT" && ok "Z1 the empty target is printed by reason" || bad "Z1 report: $OUT"
+report "$W/r/junit/junit-with-opt/medium-1.xml" pk
+ran; expect_fail Z2 "pk::t_opt" 'pk::t_opt executed no test and nothing explains it'
+report "$W/r/junit/junit-with-opt/medium-1.xml" pk::t_opt
+: >"$W/r/tests/t_one.rs"
+ran; expect_fail Z3 "an empty integration test" 'pk::t_one executed no test .*an integration test with no test attribute'
+printf '#[test]\n#[ignore]\nfn a() {}\n' >"$W/r/tests/t_one.rs"
+ran; expect_pass "Z4 every test ignored is a derived reason"
+rm "$W/r/junit/junit-with-opt/medium-1.xml"
+ran; expect_fail Z5 "a missing set report" 'no JUnit report for feature set `with-opt`'
+report "$W/r/junit/junit-with-opt/medium-1.xml" pk::t_opt
+
+# a named FAIL, never a traceback and never a pass
+named_fail() { # name regex
+  if [ "$RC" -eq 1 ] && grep -qE "$2" <<<"$OUT" && ! grep -q Traceback <<<"$OUT"; then ok "$1"; else bad "$1 rc=$RC: $OUT"; fi
+}
+cp "$W/r/reg.yml" "$W/r/reg.good"
+n=0
+for broken in \
+  'feature_sets: {}' \
+  $'version: 1\nfeature_set: {}\ntests: []' \
+  $'version: 1\nfeature_sets: {pk: {default: {tiers: [small]}}}\ntests: {pk: small}' \
+  $'version: 1\nfeature_sets: {pk: {default: {tiers: [small]}}}\ntests: [{tier: small}]' \
+  $'version: 1\nfeature_sets: {pk: {default: {features: [a]}}}\ntests: [{target: pk, tier: small}]' \
+  $'version: 1\nfeature_sets: {pk: {default: {tiers: [small], 1: x, y: z}}}\ntests: []' \
+  '[' ''; do
+  n=$(( n + 1 ))
+  printf '%s\n' "$broken" >"$W/r/reg.yml"
+  ran; named_fail "Z6.$n a malformed registry is a named FAIL" 'tier-ran: FAIL: '
+done
+printf '\377\376\n' >"$W/r/reg.yml"
+ran; named_fail "Z6 a non-UTF-8 registry is a named FAIL" 'tier-ran: FAIL: .*not UTF-8'
+rm "$W/r/reg.yml"
+ran; named_fail "Z6 a missing registry is a named FAIL" 'tier-ran: FAIL: cannot read the registry'
+cp "$W/r/reg.good" "$W/r/reg.yml"
+
+mv "$W/r/tests/t_one.rs" "$W/r/t_one.keep"
+report "$W/r/junit/junit-default/medium-1.xml" pk
+ran; named_fail "Z7 a missing source file is a named FAIL" 'pk::t_one executed no test .*source file not found'
+mv "$W/r/t_one.keep" "$W/r/tests/t_one.rs"
+
+# no-tests: excused for a lib without a test attribute, refused once a module of that lib holds one
+report "$W/r/junit/junit-default/medium-1.xml" pk::t_one
+printf 'pub fn f() {}\n' >"$W/r/src/lib.rs"
+ran; expect_pass "Z8 a lib with no test attribute is a derived reason"
+grep -q 'no-tests: 1' <<<"$OUT" && ok "Z8 the lib is printed as no-tests" || bad "Z8 report: $OUT"
+printf 'mod m;\n' >"$W/r/src/lib.rs"
+printf '#[test]\nfn a() {}\n' >"$W/r/src/m.rs"
+ran; expect_fail Z9 "no-tests claimed over a test in a module" '^tier-ran: FAIL: pk executed no test'
+printf '#[test]\nfn a() {}\n' >"$W/r/src/lib.rs"
+
+# unrunnable: cqlite-py's extension-module lib only
+mkdir -p "$W/u/junit/junit-default" "$W/u/src" "$W/u/tests"
+printf '#[test]\nfn a() {}\n' >"$W/u/src/lib.rs"
+printf '#[test]\nfn a() {}\n' >"$W/u/tests/t.rs"
+py_fixture() { # <package> <registry test entries>
+  python3 - "$W/u" "$1" <<'PY'
+import json, sys
+w, name = sys.argv[1:]
+json.dump({"workspace_members": ["p"], "resolve": {"nodes": [{"id": "p", "features": []}]}, "packages": [
+    {"id": "p", "name": name, "manifest_path": w + "/Cargo.toml", "features": {}, "targets": [
+        {"kind": ["cdylib"], "name": "cqlite", "test": True, "src_path": w + "/src/lib.rs"},
+        {"kind": ["test"], "name": "t", "test": True, "src_path": w + "/tests/t.rs"}]}]}, open(w + "/meta.json", "w"))
+PY
+  printf 'version: 1\nfeature_sets:\n  %s:\n    default: {tiers: [small]}\ntests:\n%s\n' "$1" "$2" >"$W/u/reg.yml"
+}
+pyran() { OUT="$(python3 "$RAN" --junit "$W/u/junit" --metadata "$W/u/meta.json" --registry "$W/u/reg.yml" 2>&1)"; RC=$?; }
+report "$W/u/junit/junit-default/small-1.xml" other
+py_fixture cqlite-py '  - {target: "cqlite-py", tier: small}'
+pyran; expect_pass "Z10 cqlite-py's extension-module lib is a derived reason"
+grep -q 'unrunnable: 1' <<<"$OUT" && ok "Z10 the lib is printed as unrunnable" || bad "Z10 report: $OUT"
+py_fixture cqlite-py '  - {target: "cqlite-py::t", tier: small}'
+pyran; expect_fail Z11 "unrunnable claimed for an integration test" 'cqlite-py::t executed no test'
+py_fixture cqlite-pyx '  - {target: "cqlite-pyx", tier: small}'
+pyran; expect_fail Z12 "unrunnable claimed by another package" 'cqlite-pyx executed no test'
+
+# P-cases: check_tier_ran.py --plan, every planned run executed a test
+mkdir -p "$W/p/junit"
+printf 'medium\t-p pk --features x --test t\t-\nsmall\t-p pk --features x --lib\tdeny\nsmall\t-p qk --features x --lib\t-\n' >"$W/p/plan.tsv"
+xml() { printf '<testsuites><testsuite name="s">%s</testsuite></testsuites>\n' "$2" >"$W/p/junit/$1.xml"; }
+planned() { OUT="$(python3 "$RAN" --plan "$W/p/plan.tsv" --junit "$W/p/junit" --set x 2>&1)"; RC=$?; }
+allran() { xml medium-1 '<testcase name="a"/>'; xml small-2 '<testcase name="a"/><testcase name="b"><skipped/></testcase>'; xml small-3 '<testcase name="a"><failure/></testcase>'; }
+allran; planned; expect_pass "P1 every planned run executed a test"
+grep -q 'small run 2 (pk): 1' <<<"$OUT" && ok "P1 skipped testcases are not counted" || bad "P1 report: $OUT"
+printf '<testsuites></testsuites>\n' >"$W/p/junit/small-3.xml"
+planned; named_fail "P2 an empty report fails its run, though the tier's other run executed tests" 'FAIL: feature set `x`, tier small, run 3 \(qk\): executed no test'
+: >"$W/p/junit/small-3.xml"
+planned; named_fail "P3 a zero-byte report is a named FAIL" 'run 3 \(qk\): cannot read its JUnit report'
+allran; rm "$W/p/junit/medium-1.xml"
+planned; named_fail "P4 a missing report fails" 'tier medium, run 1 \(pk\): no JUnit report'
+allran; xml small-2 '<testcase name="a"><skipped/></testcase>'
+planned; named_fail "P5 a report of only skipped tests fails" 'tier small, run 2 \(pk\): executed no test'
+: >"$W/p/plan.tsv"
+planned; named_fail "P6 an empty plan fails" 'feature set `x`: the plan holds no run'
+
 echo "test-tiers self-test: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]
