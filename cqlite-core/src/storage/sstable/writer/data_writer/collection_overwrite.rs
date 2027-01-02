@@ -141,6 +141,57 @@ pub(super) fn element_ops(
     Ok(ops)
 }
 
+/// The complex deletion at `timestamp_micros - 1` and the cells of `value`, with
+/// list cell paths taken from the clock now.
+fn overwrite_ops(
+    column: &Column,
+    value: &Value,
+    timestamp_micros: i64,
+    ttl_seconds: Option<u32>,
+    expires: Option<i32>,
+    deleted_at: i32,
+) -> Result<Vec<CellOperation>> {
+    let ttl = ttl_seconds.filter(|t| *t != 0);
+    let expires =
+        ttl.map(|t| expires.unwrap_or_else(|| wall_clock_seconds().saturating_add(t as i32)));
+    let mut operations = vec![CellOperation::ComplexDeletion {
+        column: column.name.clone(),
+        marked_for_delete_at: timestamp_micros.saturating_sub(1),
+        local_deletion_time: deleted_at,
+    }];
+    operations.extend(element_ops(
+        column,
+        value,
+        timestamp_micros,
+        ttl,
+        expires,
+        |_| cell_path_clock::append_path(),
+    )?);
+    Ok(operations)
+}
+
+/// An ASSIGNMENT as a statement states it, expanded while the statements are
+/// still in order, so a batch's list paths follow its statements. `None` when
+/// `column` is not multi-cell or `value` is `NULL` (the caller keeps its write).
+pub(crate) fn assignment_ops(
+    column: &Column,
+    value: &Value,
+    timestamp_micros: i64,
+    ttl_seconds: Option<u32>,
+) -> Option<Result<Vec<CellOperation>>> {
+    if !is_complex_column(&column.data_type) || matches!(value, Value::Null) {
+        return None;
+    }
+    Some(overwrite_ops(
+        column,
+        value,
+        timestamp_micros,
+        ttl_seconds,
+        None,
+        wall_clock_seconds(),
+    ))
+}
+
 /// The cells an APPEND (`column += value`) adds: no deletion, and list cell
 /// paths taken from the clock, as Cassandra's `nextTimeUUIDAsBytes` does, so a
 /// later append sorts after an earlier one. `None` when `column` is not
@@ -270,16 +321,10 @@ fn lower(mutation: &Mutation, schema: &TableSchema) -> Result<Mutation> {
                 continue;
             }
         };
-        operations.push(CellOperation::ComplexDeletion {
-            column: column.name.clone(),
-            marked_for_delete_at: timestamp.saturating_sub(1),
-            local_deletion_time: mutation.local_deletion_time.unwrap_or(now),
-        });
-        let ttl = ttl.filter(|t| *t != 0);
-        let expires = ttl.map(|t| expires.unwrap_or_else(|| now.saturating_add(t as i32)));
-        operations.extend(element_ops(column, value, timestamp, ttl, expires, |_| {
-            cell_path_clock::append_path()
-        })?);
+        let deleted_at = mutation.local_deletion_time.unwrap_or(now);
+        operations.extend(overwrite_ops(
+            column, value, timestamp, ttl, expires, deleted_at,
+        )?);
         // The statement still writes the row's liveness, also when the new
         // value has no cells. A NULL write carries that and emits nothing.
         operations.push(CellOperation::Write {

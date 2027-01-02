@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrading
 
 - Flush before going back to an older version. CQLite 0.19.1 and earlier open a write-ahead log written by this release without an error, and silently lose its whole-collection assignments and static collection writes. Flush first, so the log is empty.
+- Files with static non-frozen collections that 0.19.1 flushed are unreadable for `sstabledump` and cannot be compacted. Files written by this version are fine.
 
 ### Fixed
 
@@ -60,10 +61,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A `BEGIN BATCH` holding one applies none of its statements.
 - A WAL record written by an earlier version logs `+=` and `=` alike, so replaying it deletes
   nothing for a write: the latest such write with elements, per row and column, is flushed as
-  before. A `NULL` or empty one may have been `+= {}`, so it neither adds nor removes anything.
+  before. An empty one may have been `+= {}`, so it neither adds nor removes anything. A `NULL`
+  one supersedes the earlier unflushed whole writes of its column, as the writing version would
+  have, and deletes nothing flushed before. This differs from Cassandra, where `= null` deletes
+  the whole column and `+= null` does nothing; the log records both alike.
 - An explicit column `DELETE` in such a log IS kept, at its own timestamp, when a later write
   follows it. This differs from 0.19, which dropped the delete and let deleted elements come back.
-  `= null` in such a log is not kept: it was logged like `+= null`.
+  A column `= null` in such a log is not such a delete: it was logged as a `NULL` write.
 - A `BEGIN BATCH` over a size limit (memtable or WAL entry) applies none of its statements; the
   statements before the refused one were applied (#4767).
 - A collection written as a whole no longer takes a later write's timestamp when another column of
@@ -86,6 +90,8 @@ CQL write statements that Cassandra rejects are now rejected. These were accepte
 - `DEFAULT UNSET` through the public `parse_insert_statement` / `parse_batch_statement`, whose
   result cannot record it. Executing the CQL text supports it.
 
+- `column = null` on a non-frozen UDT whose definition the engine lacks
+  (`WriteEngineConfig::udt_registry`) is refused with nothing applied.
 - One write holds fewer collection elements before it is refused, because each element is logged as
   its own operation and a WAL entry is limited to 16 MiB: 294,335 elements for a `list<int>`,
   against 999,999 before.

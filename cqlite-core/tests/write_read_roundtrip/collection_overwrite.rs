@@ -1021,3 +1021,47 @@ async fn json_null_on_a_bare_named_udt_deletes_it() {
         .collect();
     assert_eq!(deletions, [("u".to_string(), T - 1)]);
 }
+
+/// Every list element gets its cell path as its statement is processed
+/// (`cql3/Lists.java` `Setter.execute` and `Appender.doAppend`), so a batch,
+/// where all statements share one timestamp, keeps statement order.
+#[tokio::test]
+async fn list_elements_keep_statement_order() {
+    let set = |assignment: &str| format!("UPDATE ro.coll SET {assignment} WHERE pk = 1");
+    let batch = |assignments: &[&str]| {
+        let statements: String = assignments.iter().map(|a| set(a) + "; ").collect();
+        format!("BEGIN BATCH USING TIMESTAMP {T} {statements}APPLY BATCH")
+    };
+    for (assignments, expected) in [
+        (&["l = [2]", "l += [3]"][..], &["2", "3"][..]),
+        (&["l += [3]", "l = [2]"], &["3", "2"]),
+        // One microsecond older than the batch, an assignment's deletion covers
+        // nothing written in it.
+        (
+            &["l = [2]", "l += [3]", "l = [4, 5]"],
+            &["2", "3", "4", "5"],
+        ),
+    ] {
+        check(&[batch(assignments)], "l", expected).await;
+    }
+    // Without a batch, in one memtable and across flushes.
+    let alone = [
+        update("l = [2]", T),
+        update("l += [3]", T),
+        update("l += [1]", T),
+    ];
+    check(&alone, "l", &["2", "3", "1"]).await;
+}
+
+#[tokio::test]
+async fn static_list_elements_keep_statement_order() {
+    let batch = format!(
+        "BEGIN BATCH USING TIMESTAMP {T} UPDATE ro.stat SET l = [2] WHERE pk = 1; \
+         UPDATE ro.stat SET l += [3] WHERE pk = 1; APPLY BATCH"
+    );
+    let row = format!("INSERT INTO ro.stat (pk, ck, v) VALUES (1, 1, 'x') USING TIMESTAMP {T}");
+    for layout in LAYOUTS {
+        let table = apply(static_schema(), &[row.clone(), batch.clone()], layout).await;
+        assert_eq!(elements(&table.read("l").await), ["2", "3"], "{layout:?}");
+    }
+}

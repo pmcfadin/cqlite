@@ -14,3 +14,5 @@ writes. `generator.rs.txt` writes them with the argument `deletes`.
 
 `empties.wal` and `empties_static.wal` hold empty and `NULL` whole writes (`+= {}`, `= null`),
 written with the argument `empties`.
+An empty write adds and removes nothing on replay; a `NULL` one supersedes the earlier unflushed
+whole writes. `+= x` then `= null` and `+= x` then `+= null` are logged like pk 4.

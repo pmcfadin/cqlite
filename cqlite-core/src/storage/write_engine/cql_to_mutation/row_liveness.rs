@@ -6,6 +6,7 @@
 
 use super::nulls;
 use crate::schema::TableSchema;
+use crate::storage::sstable::writer::data_writer::assignment_ops;
 use crate::storage::write_engine::mutation::{CellOperation, MarkerMode, Mutation, RowMarker};
 use crate::types::Value;
 use crate::Error;
@@ -29,7 +30,28 @@ pub(super) fn inserted(mut mutation: Mutation, schema: &TableSchema) -> Result<M
     });
     mutation.marker_mode = MarkerMode::Explicit(marker);
     nulls::assign(&mut mutation.operations, schema, mutation.timestamp_micros);
+    expand_assignments(&mut mutation, schema)?;
     Ok(mutation)
+}
+
+/// An `INSERT` assigns; its multi-cell values become cells here, in statement
+/// order, as [`assignment_ops`] does for each `UPDATE` assignment.
+fn expand_assignments(mutation: &mut Mutation, schema: &TableSchema) -> Result<(), Error> {
+    let mut operations = Vec::with_capacity(mutation.operations.len());
+    for op in mutation.operations.drain(..) {
+        let cells = match &op {
+            CellOperation::Write { column, value } => schema.get_column(column).and_then(|c| {
+                assignment_ops(c, value, mutation.timestamp_micros, mutation.ttl_seconds)
+            }),
+            _ => None,
+        };
+        match cells {
+            Some(cells) => operations.extend(cells?),
+            None => operations.push(op),
+        }
+    }
+    mutation.operations = operations;
+    Ok(())
 }
 
 /// `UPDATE`: no marker. `statics_only` is whether it assigns static columns alone, which holds

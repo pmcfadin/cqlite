@@ -616,12 +616,13 @@ fn limit_memtable(table: &mut Table, flush_threshold: usize, hard_limit: usize) 
 const EMPTIES_WAL: &[u8] = include_bytes!("../fixtures/issue_4739_wal/empties.wal");
 const EMPTIES_STATIC_WAL: &[u8] = include_bytes!("../fixtures/issue_4739_wal/empties_static.wal");
 
-/// An empty or `NULL` whole write in an old WAL may have been `+= {}`, which
-/// adds nothing (`cql3/Sets.java` `Adder.doAdd`), so it neither removes what an
-/// earlier record wrote nor stands for the column against a later one, however
-/// old that later write's timestamp.
+/// An empty whole write in an old WAL may have been `+= {}`, which adds nothing
+/// (`cql3/Sets.java` `Adder.doAdd`), so it neither removes what an earlier record
+/// wrote nor stands for the column against a later one, however old that later
+/// write's timestamp. A `NULL` one supersedes the earlier unflushed whole writes,
+/// as the version that logged it would have flushed, and deletes nothing.
 #[tokio::test]
-async fn an_empty_write_in_an_old_wal_adds_and_removes_nothing() {
+async fn old_wal_empty_writes_add_nothing_and_null_supersedes() {
     for replays in [1, 2] {
         let mut table = Table::new(coll_schema());
         install(&mut table, EMPTIES_WAL);
@@ -637,7 +638,9 @@ async fn an_empty_write_in_an_old_wal_adds_and_removes_nothing() {
         assert_eq!(written(&table, 1), ["l@10", "s@10"], "{replays}");
         assert_eq!(written(&table, 2), ["l@100", "s@100"], "{replays}");
         assert_eq!(written(&table, 3), ["l@100", "s@100"], "{replays}");
-        assert_eq!(written(&table, 4), ["l@10", "m@10", "s@10"], "{replays}");
+        // `= {..}` at 10 then `= null` at 20; `+= x` then `= null` or `+= null`
+        // are logged the same way.
+        assert_eq!(written(&table, 4), Vec::<String>::new(), "{replays}");
         assert_eq!(deletions(&table), Vec::new());
     }
 }

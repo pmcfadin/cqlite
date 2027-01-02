@@ -20,7 +20,9 @@ use crate::cql::ast::{
 #[cfg(feature = "write-support")]
 use crate::schema::TableSchema;
 #[cfg(feature = "write-support")]
-use crate::storage::sstable::writer::data_writer::{append_element_ops, prepend_element_ops};
+use crate::storage::sstable::writer::data_writer::{
+    append_element_ops, assignment_ops, prepend_element_ops,
+};
 #[cfg(feature = "write-support")]
 use crate::storage::write_engine::mutation::{
     CellOperation, ClusteringKey, Mutation, PartitionKey, PartitionTombstone, TableId,
@@ -314,10 +316,15 @@ pub(crate) fn update_to_mutation(
                     .ok_or_else(|| Error::InvalidInput(format!("Unknown column '{}'", col_name)))?;
                 let cql_type = super::type_cache::cached_parse(&column.data_type)?;
                 let value = expression_to_value(&assignment.value, &cql_type)?;
-                operations.push(CellOperation::Write {
-                    column: column.name.clone(),
-                    value,
-                });
+                // Expanded here, not at acceptance: a batch's list cell paths
+                // must follow its statements (#4739).
+                match assignment_ops(column, &value, timestamp_micros, ttl_seconds) {
+                    Some(cells) => operations.extend(cells?),
+                    None => operations.push(CellOperation::Write {
+                        column: column.name.clone(),
+                        value,
+                    }),
+                }
             }
             operator @ (CqlAssignmentOperator::AddAssign
             | CqlAssignmentOperator::ListAppend
@@ -755,6 +762,23 @@ mod tests {
 
     // ── insert_to_mutation tests ──────────────────────────────────────────────
 
+    /// The element values of an assignment to a multi-cell list, after its deletion.
+    fn assigned_list(mutation: &Mutation, name: &str) -> Vec<Value> {
+        let mut ops = mutation.operations.iter().filter(|op| {
+            matches!(op, CellOperation::ComplexDeletion { column, .. }
+                | CellOperation::WriteComplexElement { column, .. } if column == name)
+        });
+        assert!(matches!(
+            ops.next(),
+            Some(CellOperation::ComplexDeletion { .. })
+        ));
+        ops.map(|op| match op {
+            CellOperation::WriteComplexElement { value: Some(v), .. } => v.clone(),
+            other => panic!("expected an element cell, got {other:?}"),
+        })
+        .collect()
+    }
+
     #[test]
     fn test_insert_to_mutation() {
         let schema = test_schema();
@@ -1036,20 +1060,10 @@ mod tests {
             using: None,
         };
         let mutation = insert_to_mutation(&insert, &schema).unwrap();
-        let list_op = mutation.operations.iter().find_map(|op| {
-            if let CellOperation::Write { column, value } = op {
-                if column == "tags" {
-                    return Some(value.clone());
-                }
-            }
-            None
-        });
+        // `cql3/Lists.java` `Setter.execute`: the deletion, then one cell per element.
         assert_eq!(
-            list_op,
-            Some(Value::List(vec![
-                Value::text("alpha".to_string()),
-                Value::text("beta".to_string()),
-            ]))
+            assigned_list(&mutation, "tags"),
+            ["alpha", "beta"].map(|v| Value::text(v.to_string()))
         );
     }
 
@@ -1330,16 +1344,10 @@ mod tests {
         let sql = "UPDATE test_ks.test_table SET list_col = ['a', 'b'] WHERE id = 1";
         let result = convert_cql_to_mutation(sql, &schema);
         assert!(result.is_ok(), "Failed: {:?}", result.err());
-        match &result.unwrap().operations[0] {
-            CellOperation::Write { column, value } => {
-                assert_eq!(column, "list_col");
-                assert_eq!(
-                    *value,
-                    Value::List(vec![Value::Text("a".into()), Value::Text("b".into())])
-                );
-            }
-            _ => panic!("expected Write operation"),
-        }
+        assert_eq!(
+            assigned_list(&result.unwrap(), "list_col"),
+            [Value::Text("a".into()), Value::Text("b".into())]
+        );
     }
 
     // ── delete_to_mutation tests ──────────────────────────────────────────────

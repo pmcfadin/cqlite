@@ -7,9 +7,12 @@
 //! it, and its elements get `(timestamp, index)` list paths (so replaying twice
 //! doubles nothing).
 //!
-//! A `NULL` or empty value may likewise be `+= {}` or `= {}`, so it adds
-//! nothing either: it takes no part in choosing the winner and becomes the
-//! marker-only write the writer drops once a column has element cells.
+//! An empty value may be `+= {}` or `= {}`, so it takes no part in choosing the
+//! winner and becomes the marker-only write the writer drops once a column has
+//! element cells. A `NULL` does take part: it supersedes the earlier unflushed
+//! whole writes, so the replay gives what that version would have flushed, and
+//! still deletes nothing flushed before. Cassandra differs: its `= null` deletes
+//! everything and its `+= null` does nothing; the record cannot say which.
 //!
 //! A column `DELETE` is logged as a `Delete`, which nothing else produces, so
 //! it is no guess: it deletes at its own timestamp, whatever was written after
@@ -82,6 +85,19 @@ fn expansion(
     .ok()
 }
 
+fn is_null_write(op: &CellOperation) -> bool {
+    matches!(
+        op,
+        CellOperation::Write {
+            value: Value::Null,
+            ..
+        } | CellOperation::WriteWithTtl {
+            value: Value::Null,
+            ..
+        }
+    )
+}
+
 /// Rewrite one partition's replayed mutations, given in log order.
 pub(crate) fn expand_legacy_writes(mutations: &mut [Mutation], schema: &TableSchema) {
     let now_seconds = wall_clock_seconds();
@@ -109,7 +125,11 @@ pub(crate) fn expand_legacy_writes(mutations: &mut [Mutation], schema: &TableSch
             if matches!(op, CellOperation::Delete { .. }) {
                 continue;
             }
-            if expansion(m, op, column, now_seconds).is_some_and(|cells| cells.is_empty()) {
+            // An empty value may be `+= {}` and takes no part. A `NULL` competes
+            // like any write, so it supersedes what that version would not flush.
+            if !is_null_write(op)
+                && expansion(m, op, column, now_seconds).is_some_and(|cells| cells.is_empty())
+            {
                 empty.insert((mi, oi));
                 continue;
             }

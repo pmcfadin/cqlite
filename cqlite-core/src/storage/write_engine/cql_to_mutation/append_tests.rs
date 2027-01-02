@@ -6,10 +6,11 @@
 //! call `setComplexDeletionTimeForOverwrite`. A whole `Write` means assignment,
 //! so it must not stand for any of them.
 
-use super::{convert_cql_to_mutation, update_to_mutation};
+use super::{batch_to_mutations, convert_cql_to_mutation, update_to_mutation};
 use crate::cql::ast::{
-    CqlAssignment, CqlAssignmentOperator, CqlBinaryOperator, CqlCollectionLiteral, CqlExpression,
-    CqlIdentifier, CqlLiteral, CqlTable, CqlUpdate,
+    CqlAssignment, CqlAssignmentOperator, CqlBatch, CqlBatchStatement, CqlBatchType,
+    CqlBinaryOperator, CqlCollectionLiteral, CqlExpression, CqlIdentifier, CqlLiteral, CqlTable,
+    CqlUpdate,
 };
 use crate::schema::{Column, KeyColumn, TableSchema};
 use crate::storage::write_engine::mutation::{CellOperation, Mutation};
@@ -129,4 +130,75 @@ fn update_to_null_is_a_complex_deletion() {
             mutation.operations
         );
     }
+}
+
+/// `UPDATE test_ks.test_table SET list_col <operator> [value] WHERE id = <id>`.
+fn list_update(id: i64, operator: CqlAssignmentOperator, value: i64) -> CqlBatchStatement {
+    CqlBatchStatement::Update(CqlUpdate {
+        table: CqlTable::with_keyspace("test_ks", "test_table"),
+        using: None,
+        assignments: vec![CqlAssignment {
+            column: CqlIdentifier::new("list_col"),
+            operator,
+            value: CqlExpression::Literal(CqlLiteral::Collection(CqlCollectionLiteral::List(
+                vec![CqlLiteral::String(value.to_string())],
+            ))),
+        }],
+        where_clause: CqlExpression::Binary {
+            left: Box::new(CqlExpression::Column(CqlIdentifier::new("id"))),
+            operator: CqlBinaryOperator::Eq,
+            right: Box::new(CqlExpression::Literal(CqlLiteral::Integer(id))),
+        },
+        if_condition: None,
+    })
+}
+
+/// The 60-bit time of a version 1 UUID, which is what orders list cells.
+fn uuid_time(path: &[u8]) -> u64 {
+    let field = |range: std::ops::Range<usize>| {
+        path[range]
+            .iter()
+            .fold(0u64, |n, b| (n << 8) | u64::from(*b))
+    };
+    ((field(6..8) & 0x0fff) << 48) | (field(4..6) << 32) | field(0..4)
+}
+
+/// Assignment and append paths rise, and prepend paths fall, in statement
+/// order, however many are made within one millisecond.
+#[test]
+fn list_paths_are_made_in_statement_order() {
+    use CqlAssignmentOperator::{Assign, ListAppend, ListPrepend};
+    let statements: Vec<_> = (0..3_000)
+        .map(|i| {
+            let operator = match i % 3 {
+                0 => Assign,
+                1 => ListAppend,
+                _ => ListPrepend,
+            };
+            list_update(i64::from(i % 2 == 0), operator, i)
+        })
+        .collect();
+    let batch = CqlBatch {
+        batch_type: CqlBatchType::Logged,
+        using: None,
+        statements,
+    };
+    let mutations = batch_to_mutations(&batch, &[], &schema());
+    assert!(mutations.is_ok(), "{:?}", mutations.err());
+    let times: Vec<u64> = mutations
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|m| &m.operations)
+        .filter_map(|op| match op {
+            CellOperation::WriteComplexElement { cell_path, .. } => Some(uuid_time(cell_path)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(times.len(), 3_000);
+    let (prepended, appended): (Vec<_>, Vec<_>) =
+        times.iter().enumerate().partition(|(i, _)| i % 3 == 2);
+    assert!(appended.windows(2).all(|w| w[0].1 < w[1].1));
+    assert!(prepended.windows(2).all(|w| w[0].1 > w[1].1));
+    let newest_prepend = prepended.iter().map(|(_, t)| **t).max();
+    assert!(newest_prepend < appended.first().map(|(_, t)| **t));
 }

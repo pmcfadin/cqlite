@@ -314,7 +314,8 @@ pub(crate) use collection_order::{
     compare_collection_elements, compare_collection_elements_typed, declared_element_is_timeuuid,
 };
 pub(crate) use collection_overwrite::{
-    append_element_ops, lower_collection_writes, lower_owned_collection_writes, prepend_element_ops,
+    append_element_ops, assignment_ops, lower_collection_writes, lower_owned_collection_writes,
+    prepend_element_ops,
 };
 pub(crate) use encoding::*;
 pub(crate) use incremental_partition::IncrementalPartitionWriter;
