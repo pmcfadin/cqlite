@@ -41,6 +41,7 @@
 //! The same holds for a failed rename or directory fsync once publication has STARTED: the stage is
 //! retained (never removed by `Drop`) so the final-named partial set is identifiable.
 
+use super::super::fsync_file::{remove_link, sync_existing_file};
 use crate::error::{Error, Result};
 use std::path::{Path, PathBuf};
 
@@ -77,6 +78,8 @@ pub fn find_leftover(root: &Path) -> Option<PathBuf> {
     dirs.iter().find_map(|d| find_leftover(d))
 }
 
+#[cfg(test)]
+mod read_only_tests;
 mod retarget;
 pub use retarget::LeftoverPolicy;
 
@@ -206,9 +209,7 @@ impl StagedPublish {
             }
         }
         for (file, _) in &staged {
-            // Opened read-only on purpose: fsync(2) (and F_FULLFSYNC on macOS) is valid on an
-            // O_RDONLY descriptor, so a staged file that is read-only (mode 0o444) still publishes.
-            std::fs::File::open(file)?.sync_all().map_err(|e| {
+            sync_existing_file(file).map_err(|e| {
                 Error::Storage(format!("failed to fsync staged {}: {e}", file.display()))
             })?;
         }
@@ -246,7 +247,7 @@ impl StagedPublish {
         sync_all_dirs(&stage_durable, obs)?;
         // Link each staged file to its final name WITHOUT replacing anything (#4623): a lost race for
         // the name rolls back only the names this run linked.
-        let mut linked: Vec<PathBuf> = Vec::new();
+        let mut linked: Vec<(&Path, PathBuf)> = Vec::new(); // (staged file, final name)
         for (renamed, (file, rel)) in staged.iter().enumerate() {
             if renamed == split {
                 // Barrier: every non-Data.db link is durable before Data.db can appear.
@@ -257,8 +258,12 @@ impl StagedPublish {
             obs(&Op::Rename(dest.clone()))?;
             if let Err(e) = super::no_clobber::link_no_clobber(file, &dest) {
                 if super::no_clobber::is_collision(&e) {
-                    for done in &linked {
-                        let _ = std::fs::remove_file(done);
+                    for (from, done) in &linked {
+                        // Best-effort, but not silent: a failure here can also mean the
+                        // readonly flag was not restored on the staged file.
+                        if let Err(e) = remove_link(done, from) {
+                            tracing::warn!("publish rollback of {}: {e}", done.display());
+                        }
                     }
                     self.publication_started = false;
                     self.collided = Some(dest.clone());
@@ -273,12 +278,12 @@ impl StagedPublish {
                     dest.display()
                 )));
             }
-            linked.push(dest);
+            linked.push((file, dest));
         }
         test_abort_before_rename(staged.len());
         sync_all_dirs(&sync_dirs, obs)?;
-        for (file, _) in &staged {
-            std::fs::remove_file(file)?; // the stage's copy; the final name is a second link
+        for (file, dest) in &linked {
+            remove_link(file, dest)?; // the stage's copy; the final name is a second link
         }
         remove_stage_tree(&self.stage)?;
         self.published = true;
@@ -451,6 +456,7 @@ mod tests {
         assert!(find_leftover(tmp.path()).is_none(), "staging dir removed");
     }
 
+    // Kept as #4726 requires: it pins the exact unix mode, which `read_only_tests` cannot.
     #[cfg(unix)]
     #[test]
     fn read_only_staged_files_publish_and_stay_read_only() {

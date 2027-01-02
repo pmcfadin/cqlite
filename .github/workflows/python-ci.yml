@@ -623,6 +623,33 @@ jobs:
         run: |
           pytest bindings/python/tests/ -v --tb=short -m "not slow"
 
+      # Issue #4726: the staged publish behind every flush is platform-sensitive (Windows cannot
+      # flush a read-only handle or delete a readonly file), and no other lane runs cqlite-core's
+      # Rust tests on Windows. `--target-dir` reuses the cached bindings target directory. The
+      # loop over test names makes a lost or renamed test fail instead of passing unnoticed.
+      # `unused_variables` and friends are already `deny` in the workspace lints.
+      # This job's tier means the step runs on push to main, nightly, dispatch or a
+      # `ci:bindings-full` PR, NOT on an unlabelled PR. The cold test build took about 3 minutes of
+      # this job's 30 (the whole job about 17, run 52909657307).
+      - name: Rust publish-path tests (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          cargo test -p cqlite-core --lib --target-dir bindings/python/target \
+            -- staged_publish fsync_file 2>&1 | tee rust-publish-tests.log
+          for t in \
+            read_only_tests::read_only_staged_files_publish_on_every_platform \
+            read_only_tests::a_lost_race_rolls_back_read_only_links_and_republishes \
+            read_only_tests::a_refused_publish_of_read_only_files_leaves_no_stage \
+            fsync_file::tests::a_writable_and_a_read_only_file_sync_unchanged \
+            fsync_file::tests::syncing_a_missing_file_is_an_error \
+            fsync_file::tests::removing_one_link_of_a_read_only_file_leaves_the_other_read_only \
+            fsync_file::tests::the_read_only_flag_is_restored_when_the_operation_fails \
+            fsync_file::tests::a_failed_restore_is_reported
+          do
+            grep -q "$t ... ok" rust-publish-tests.log || { echo "did not pass: $t"; exit 1; }
+          done
+
       - name: Upload test results on failure
         if: failure()
         uses: actions/upload-artifact@v6

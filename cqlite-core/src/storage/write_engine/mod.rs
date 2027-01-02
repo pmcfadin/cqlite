@@ -101,6 +101,8 @@ mod compaction_publish;
 #[cfg(feature = "write-support")]
 pub(crate) mod durability;
 #[cfg(feature = "write-support")]
+mod fsync_file;
+#[cfg(feature = "write-support")]
 mod maintenance;
 #[cfg(feature = "write-support")]
 mod next_generation;
@@ -804,20 +806,12 @@ impl WriteEngine {
         // WAL already trimmed while the preserved copy is missing/incomplete —
         // destroying the very evidence we set aside. Order: copy → fsync copy →
         // fsync parent dir → (caller) reset live WAL.
-        {
-            let copy_file = std::fs::File::open(&preserved).map_err(|e| {
-                Error::Storage(format!(
-                    "Failed to open preserved corrupt WAL {:?} for fsync: {}",
-                    preserved, e
-                ))
-            })?;
-            copy_file.sync_all().map_err(|e| {
-                Error::Storage(format!(
-                    "Failed to fsync preserved corrupt WAL {:?}: {}",
-                    preserved, e
-                ))
-            })?;
-        }
+        fsync_file::sync_existing_file(&preserved).map_err(|e| {
+            Error::Storage(format!(
+                "Failed to fsync preserved corrupt WAL {:?}: {}",
+                preserved, e
+            ))
+        })?;
         if let Some(parent) = preserved.parent() {
             wal::sync_directory(parent)?;
         }
