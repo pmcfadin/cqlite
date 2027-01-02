@@ -143,6 +143,9 @@ def load_registry(path, problems):
     except OSError as e:
         problems.append(f"cannot read the registry {path}: {e.strerror}")
         return {}, []
+    except UnicodeDecodeError:
+        problems.append(f"the registry {path} is not UTF-8 text")
+        return {}, []
     except yaml.YAMLError as e:
         problems.append(f"the registry {path} is not valid YAML: {str(e).splitlines()[0] if str(e) else 'parse error'}")
         return {}, []
@@ -688,6 +691,9 @@ def main():
     ap.add_argument("--strict", action="store_true", help="with --durations: breaches (and a zero-test input) FAIL")
     ap.add_argument("--budgets", default=os.path.join(root, BUDGETS_REL), help="thresholds file for --durations")
     a = ap.parse_args()
+    if a.list_sets and a.plan_set is not None:
+        print("test-tiers: FAIL: --plan-set cannot be combined with --list-sets")
+        return 2
     if a.durations:
         return check_durations(a.durations, a.registry, a.budgets, a.strict)
     if a.strict:

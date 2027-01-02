@@ -24348,6 +24348,9 @@ run_tooling_tests() {
   # itself is not called by the gate until phase 4; only its self-test runs here.
   _tt_add P 'run-tier.sh self-test #4259' 'bash "$REPO_ROOT/scripts/tests/test_run_tier.sh"'
 
+  # budget-advisory.sh self-test (#4259): hermetic (a fake `date`).
+  _tt_add P 'budget-advisory.sh self-test #4259' 'bash "$REPO_ROOT/scripts/tests/test_budget_advisory.sh"'
+
   # nested/concurrent-gate isolation regression self-test (#2874): the concurrency
   # phase is python3-SKIP-aware internally; the nested-clobber, explicit-wins, and
   # mid-run summary-integrity phases need no python3 and always run. Proves a nested

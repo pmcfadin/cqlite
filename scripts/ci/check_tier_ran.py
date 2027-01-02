@@ -8,7 +8,7 @@ script can DERIVE (there is no hand-kept list); it is printed, and anything else
   gated        its required-features, or its crate-root `#![cfg]`, is false under every set the M check builds
   no-tests     a lib/bin/example whose sources hold no test attribute (an empty integration test is NOT excused)
   all-ignored  every test attribute in its sources is `#[ignore]`d
-  unrunnable   cqlite-py: its extension-module lib cannot be linked as a test binary (see binding-rust-tests)
+  unrunnable   cqlite-py: its extension-module lib (not an integration test) cannot be linked as a test binary (see binding-rust-tests)
 Unknown cfg predicates, unresolved module trees and item-level gates are not excused.
 """
 import argparse
@@ -23,7 +23,6 @@ import xml.etree.ElementTree as ET
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_test_tiers as tiers  # noqa: E402
-import yaml  # noqa: E402
 
 UNRUNNABLE = {"cqlite-py"}
 TEST_ATTR = re.compile(r"#\[\s*(?:\w+\s*::\s*)*(?:test|rstest|test_case)\b")
@@ -43,7 +42,9 @@ def root_cfgs(code):
 
 def excuse(pkg, target, enabled_sets):
     """-> (reason or None, detail) for a target that ran nothing."""
-    if pkg["name"] in UNRUNNABLE:
+    if not os.path.isfile(target["src_path"]):
+        return None, f"source file not found: {target['src_path']}"
+    if pkg["name"] in UNRUNNABLE and "test" not in target["kind"]:
         return "unrunnable", ""
     required = set(target.get("required-features") or [])
     cfgs = root_cfgs(tiers.read_code(target["src_path"]))
@@ -82,6 +83,16 @@ def executed(junit_dir, names, problems):
     return ran
 
 
+def read_registry(path, problems):
+    """-> (feature sets, entries), validated as check_test_tiers.py does; any defect is a named problem."""
+    try:
+        sets, raw = tiers.load_registry(path, problems)
+        return sets, tiers.validate_entries(raw, problems)
+    except Exception as e:  # a shape the validator does not model is still a named FAIL, never a traceback
+        problems.append(f"the registry {path} is malformed ({type(e).__name__}: {e})")
+        return {}, []
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--junit", required=True)
@@ -98,11 +109,13 @@ def main(argv):
         except (OSError, subprocess.CalledProcessError, ValueError) as e:
             print(f"tier-ran: FAIL: `cargo metadata --locked` failed: {e}", file=sys.stderr)
             return 1
-    with open(a.registry) as fh:
-        reg = yaml.safe_load(fh)
-    sets = reg["feature_sets"]
-    wanted = {e["target"] for e in reg["tests"] if e["tier"] in tiers.PLAN_TIERS and not e.get("disposition")}
     problems = []
+    sets, entries = read_registry(a.registry, problems)
+    if problems:
+        for p in problems:
+            print(f"tier-ran: FAIL: {p}", file=sys.stderr)
+        return 1
+    wanted = {e["target"] for e in entries if e["tier"] in tiers.PLAN_TIERS and not e.get("disposition")}
     ran = executed(a.junit, tiers.plan_set_names(sets), problems)
     unified = {n["id"]: set(n["features"]) for n in meta["resolve"]["nodes"]}
     excused, seen = {}, set()
@@ -120,7 +133,10 @@ def main(argv):
             seen.add(tid)
             if tid in ran:
                 continue
-            reason, detail = excuse(pkg, target, enabled_sets)
+            try:
+                reason, detail = excuse(pkg, target, enabled_sets)
+            except (OSError, ValueError) as e:
+                reason, detail = None, f"cannot read its sources: {e}"
             if reason is None:
                 problems.append(f"{tid} executed no test and nothing explains it ({detail})")
             else:

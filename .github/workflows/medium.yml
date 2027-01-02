@@ -74,7 +74,11 @@ jobs:
           persist-credentials: false
 
       - name: PyYAML for the tier scripts
-        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet 'pyyaml==6.0.2'
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null && exit 0
+          { sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml && python3 -c 'import yaml'; } ||
+            { echo "::error::PyYAML is not in the runner image and installing python3-yaml did not provide it"; exit 1; }
 
       - name: Test-tier inventory (a drifted profile would silently run fewer tests)
         run: python3 scripts/ci/check_test_tiers.py
@@ -402,7 +406,11 @@ jobs:
 
       - name: PyYAML for the tier scripts
         if: '!cancelled()'
-        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet 'pyyaml==6.0.2'
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null && exit 0
+          { sudo apt-get update -qq && sudo apt-get install -y -qq python3-yaml && python3 -c 'import yaml'; } ||
+            { echo "::error::PyYAML is not in the runner image and installing python3-yaml did not provide it"; exit 1; }
 
       - name: Require every registered small/medium target to have executed a test
         if: '!cancelled()'

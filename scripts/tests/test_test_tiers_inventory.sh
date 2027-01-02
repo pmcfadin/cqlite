@@ -369,6 +369,8 @@ plan --plan-set swap
 [ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t-p pk --no-default-features --features extra --test t_mod --test t_off --test t_macro --test t_unsure' ] && ok "L6 on and off: code switched in or unsure is selected, code that only disappears (t_gone) is not" || bad "L6 rc=$RC: $OUT"
 plan --plan-set noop
 [ "$RC" -eq 1 ] && grep -q 'selects no target' <<<"$OUT" && ok "L4 a set that changes nothing FAILs (never an empty green job)" || bad "L4 rc=$RC: $OUT"
+plan --list-sets --plan-set extra
+[ "$RC" -eq 2 ] && [ "$OUT" = 'test-tiers: FAIL: --plan-set cannot be combined with --list-sets' ] && ok "L7 --list-sets with --plan-set is refused, neither is run" || bad "L7 rc=$RC: $OUT"
 plan --plan-set heavy
 [ "$RC" -eq 1 ] && grep -q 'no package runs a feature set named' <<<"$OUT" && ok "L5 a large-only set is refused" || bad "L5 rc=$RC: $OUT"
 
@@ -413,6 +415,71 @@ printf '#[test]\n#[ignore]\nfn a() {}\n' >"$W/r/tests/t_one.rs"
 ran; expect_pass "Z4 every test ignored is a derived reason"
 rm "$W/r/junit/junit-with-opt/medium-1.xml"
 ran; expect_fail Z5 "a missing set report" 'no JUnit report for feature set `with-opt`'
+report "$W/r/junit/junit-with-opt/medium-1.xml" pk::t_opt
+
+# a named FAIL, never a traceback and never a pass
+named_fail() { # name regex
+  if [ "$RC" -eq 1 ] && grep -qE "$2" <<<"$OUT" && ! grep -q Traceback <<<"$OUT"; then ok "$1"; else bad "$1 rc=$RC: $OUT"; fi
+}
+cp "$W/r/reg.yml" "$W/r/reg.good"
+n=0
+for broken in \
+  'feature_sets: {}' \
+  $'version: 1\nfeature_set: {}\ntests: []' \
+  $'version: 1\nfeature_sets: {pk: {default: {tiers: [small]}}}\ntests: {pk: small}' \
+  $'version: 1\nfeature_sets: {pk: {default: {tiers: [small]}}}\ntests: [{tier: small}]' \
+  $'version: 1\nfeature_sets: {pk: {default: {features: [a]}}}\ntests: [{target: pk, tier: small}]' \
+  $'version: 1\nfeature_sets: {pk: {default: {tiers: [small], 1: x, y: z}}}\ntests: []' \
+  '[' ''; do
+  n=$(( n + 1 ))
+  printf '%s\n' "$broken" >"$W/r/reg.yml"
+  ran; named_fail "Z6.$n a malformed registry is a named FAIL" 'tier-ran: FAIL: '
+done
+printf '\377\376\n' >"$W/r/reg.yml"
+ran; named_fail "Z6 a non-UTF-8 registry is a named FAIL" 'tier-ran: FAIL: .*not UTF-8'
+rm "$W/r/reg.yml"
+ran; named_fail "Z6 a missing registry is a named FAIL" 'tier-ran: FAIL: cannot read the registry'
+cp "$W/r/reg.good" "$W/r/reg.yml"
+
+mv "$W/r/tests/t_one.rs" "$W/r/t_one.keep"
+report "$W/r/junit/junit-default/medium-1.xml" pk
+ran; named_fail "Z7 a missing source file is a named FAIL" 'pk::t_one executed no test .*source file not found'
+mv "$W/r/t_one.keep" "$W/r/tests/t_one.rs"
+
+# no-tests: excused for a lib without a test attribute, refused once a module of that lib holds one
+report "$W/r/junit/junit-default/medium-1.xml" pk::t_one
+printf 'pub fn f() {}\n' >"$W/r/src/lib.rs"
+ran; expect_pass "Z8 a lib with no test attribute is a derived reason"
+grep -q 'no-tests: 1' <<<"$OUT" && ok "Z8 the lib is printed as no-tests" || bad "Z8 report: $OUT"
+printf 'mod m;\n' >"$W/r/src/lib.rs"
+printf '#[test]\nfn a() {}\n' >"$W/r/src/m.rs"
+ran; expect_fail Z9 "no-tests claimed over a test in a module" '^tier-ran: FAIL: pk executed no test'
+printf '#[test]\nfn a() {}\n' >"$W/r/src/lib.rs"
+
+# unrunnable: cqlite-py's extension-module lib only
+mkdir -p "$W/u/junit/junit-default" "$W/u/src" "$W/u/tests"
+printf '#[test]\nfn a() {}\n' >"$W/u/src/lib.rs"
+printf '#[test]\nfn a() {}\n' >"$W/u/tests/t.rs"
+py_fixture() { # <package> <registry test entries>
+  python3 - "$W/u" "$1" <<'PY'
+import json, sys
+w, name = sys.argv[1:]
+json.dump({"workspace_members": ["p"], "resolve": {"nodes": [{"id": "p", "features": []}]}, "packages": [
+    {"id": "p", "name": name, "manifest_path": w + "/Cargo.toml", "features": {}, "targets": [
+        {"kind": ["cdylib"], "name": "cqlite", "test": True, "src_path": w + "/src/lib.rs"},
+        {"kind": ["test"], "name": "t", "test": True, "src_path": w + "/tests/t.rs"}]}]}, open(w + "/meta.json", "w"))
+PY
+  printf 'version: 1\nfeature_sets:\n  %s:\n    default: {tiers: [small]}\ntests:\n%s\n' "$1" "$2" >"$W/u/reg.yml"
+}
+pyran() { OUT="$(python3 "$RAN" --junit "$W/u/junit" --metadata "$W/u/meta.json" --registry "$W/u/reg.yml" 2>&1)"; RC=$?; }
+report "$W/u/junit/junit-default/small-1.xml" other
+py_fixture cqlite-py '  - {target: "cqlite-py", tier: small}'
+pyran; expect_pass "Z10 cqlite-py's extension-module lib is a derived reason"
+grep -q 'unrunnable: 1' <<<"$OUT" && ok "Z10 the lib is printed as unrunnable" || bad "Z10 report: $OUT"
+py_fixture cqlite-py '  - {target: "cqlite-py::t", tier: small}'
+pyran; expect_fail Z11 "unrunnable claimed for an integration test" 'cqlite-py::t executed no test'
+py_fixture cqlite-pyx '  - {target: "cqlite-pyx", tier: small}'
+pyran; expect_fail Z12 "unrunnable claimed by another package" 'cqlite-pyx executed no test'
 
 echo "test-tiers self-test: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]
