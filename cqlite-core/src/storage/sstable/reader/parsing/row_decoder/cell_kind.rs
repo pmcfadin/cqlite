@@ -20,6 +20,7 @@
 //! type string (supplied schema type, or the on-disk SerializationHeader marshal
 //! type for a dropped column) — never from value byte patterns.
 
+use crate::schema::cql_type_parser::{lowercase_type_name, TypeNameBuf};
 use std::sync::Arc;
 
 /// A column's precomputed value-decode dispatch, resolved once per block.
@@ -69,8 +70,9 @@ impl CellKind {
     /// name directly. Pure; never inspects value bytes (no-heuristics, issue #28).
     #[must_use]
     pub(super) fn from_type(data_type: &str) -> CellKind {
-        let lowered = data_type.to_lowercase();
-        match lowered.as_str() {
+        let mut buf: TypeNameBuf = [0; 64];
+        let lowered = lowercase_type_name(data_type, &mut buf);
+        match &*lowered {
             "boolean" => CellKind::Boolean,
             "int" => CellKind::Int,
             "text" | "varchar" | "ascii" => CellKind::Text,
@@ -91,7 +93,7 @@ impl CellKind {
             // frozen<…>, tuple<…>, list/set/map<…>, marshal forms, varint, and any
             // unrecognized type: decoded by the retained string ladder. Store the
             // lowercased string so the ladder needs no per-cell `to_lowercase`.
-            _ => CellKind::Complex(Arc::from(lowered.as_str())),
+            _ => CellKind::Complex(Arc::from(&*lowered)),
         }
     }
 }

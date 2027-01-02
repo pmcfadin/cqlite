@@ -50,6 +50,10 @@ mod nested_fixed_width_length_tests;
 #[cfg(test)]
 mod dropped_element_tests;
 
+// The type-string dispatch: letter case, unknown names, and no allocation per match.
+#[cfg(test)]
+mod type_name_dispatch_tests;
+
 impl V5CompressedLegacyParser {
     /// Map a PRIMITIVE Cassandra marshal type (e.g.
     /// `org.apache.cassandra.db.marshal.Int32Type`) to the canonical CQL short
