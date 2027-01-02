@@ -632,17 +632,14 @@ impl WriteEngine {
         // below. The streaming memory win is unaffected — no whole-log Vec.
         let mut apply_error: Option<Error> = None;
         let acceptor = accept::Acceptor::new(&config);
-        let wal_recovery = wal.replay_each(|mutation| {
+        let wal_recovery = wal.replay_framed(|frame, mutation| {
             if apply_error.is_some() {
                 // An earlier mutation already failed; keep scanning to reach any
                 // later corruption but skip further application.
                 return Ok(());
             }
-            match mutation.decorated_key(&config.schema) {
-                Ok(decorated_key) => match memtable.insert_with_key(decorated_key, mutation) {
-                    Ok(()) => recovered += 1,
-                    Err(e) => apply_error = Some(e),
-                },
+            match memtable.insert_replayed(frame, mutation, &config.schema) {
+                Ok(()) => recovered += 1,
                 Err(e) => apply_error = Some(e),
             }
             Ok(())
@@ -923,6 +920,7 @@ impl WriteEngine {
         }
 
         reject_counter_cells(&mutation)?;
+        mutation.check_new_write(&self.config.schema)?;
 
         self.acceptor.accept(mutation)
     }

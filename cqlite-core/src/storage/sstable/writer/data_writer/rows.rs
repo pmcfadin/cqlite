@@ -769,10 +769,8 @@ impl DataWriter {
         // Write row flags
         self.buffer.push(flags);
 
-        // Write clustering prefix if present (before row_size)
-        if let Some(clustering_key) = row.clustering_key {
-            self.write_clustering_prefix(clustering_key, schema)?;
-        }
+        // Write the clustering (before row_size)
+        self.write_row_clustering(row.clustering_key, schema)?;
 
         // Build the row body into the reusable `row_scratch` (issue #1673, R2).
         let cells_written = self.build_merged_row_body(row, schema, flags)?;

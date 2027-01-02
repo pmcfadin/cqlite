@@ -6,6 +6,7 @@
 //! rule) — pure relocation, no behavior change.
 
 use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 
 use super::super::trace::TraceSink;
 use super::super::{DecoratedKey, KWayMerger};
@@ -91,17 +92,21 @@ impl<S: TraceSink> KWayMerger<S> {
 
     /// Coalesce the range tombstones of a SINGLE partition into a disjoint,
     /// clustering-sorted sequence (helper for [`Self::coalesce_range_tombstones`]).
-    pub(in super::super) fn coalesce_partition_range_tombstones(
+    pub(crate) fn coalesce_partition_range_tombstones(
         ranges: Vec<RangeTombstone>,
         schema: &TableSchema,
     ) -> Vec<RangeTombstone> {
+        // An empty slice is never written (Cassandra `Slice.isEmpty`,
+        // `RangeTombstoneList.insertFrom`): its markers would not pair (#4754).
+        let mut ranges = ranges;
+        ranges.retain(|rt| !Self::range_is_empty(rt, schema));
         if ranges.len() <= 1 {
             return ranges;
         }
 
         // Model each range as a closed interval [start_cut, end_cut] with its
         // (mfda, ldt).
-        let items: Vec<(RangeCut, RangeCut, i64, i32)> = ranges
+        let mut items: Vec<(RangeCut, RangeCut, i64, i32)> = ranges
             .iter()
             .map(|rt| {
                 (
@@ -112,6 +117,7 @@ impl<S: TraceSink> KWayMerger<S> {
                 )
             })
             .collect();
+        items.sort_by(|a, b| Self::cut_cmp(&a.0, &b.0, schema));
 
         // Distinct, sorted cut positions (the candidate segment boundaries).
         let mut cuts: Vec<RangeCut> = Vec::with_capacity(items.len() * 2);
@@ -122,26 +128,28 @@ impl<S: TraceSink> KWayMerger<S> {
         cuts.sort_by(|a, b| Self::cut_cmp(a, b, schema));
         cuts.dedup_by(|a, b| Self::cut_cmp(a, b, schema) == Ordering::Equal);
 
-        // For each elementary gap (cuts[i], cuts[i+1]), the winning deletion is
-        // the max `markedForDeleteAt` among ranges whose closed interval fully
-        // contains the gap (start <= lo AND hi <= end).
+        // Sweep the elementary gaps (cuts[i], cuts[i+1]) in order (#4754: linear in the
+        // ranges, not ranges x gaps). `open` holds the ranges already started, newest
+        // deletion on top; one that ended before this gap is dropped when it surfaces.
+        let mut open: BinaryHeap<(i64, i32, usize)> = BinaryHeap::new();
+        let mut next = 0;
         let mut segs: Vec<(RangeCut, RangeCut, i64, i32)> = Vec::new();
         for window in cuts.windows(2) {
             let (lo, hi) = (&window[0], &window[1]);
-            let mut best: Option<(i64, i32)> = None;
-            for (s, e, mfda, ldt) in &items {
-                let covers = Self::cut_cmp(s, lo, schema) != Ordering::Greater
-                    && Self::cut_cmp(hi, e, schema) != Ordering::Greater;
-                if !covers {
-                    continue;
+            while let Some((start, _, mfda, ldt)) = items.get(next) {
+                if Self::cut_cmp(start, lo, schema) == Ordering::Greater {
+                    break;
                 }
-                best = Some(match best {
-                    Some((bm, bl)) if bm > *mfda || (bm == *mfda && bl >= *ldt) => (bm, bl),
-                    _ => (*mfda, *ldt),
-                });
+                open.push((*mfda, *ldt, next));
+                next += 1;
             }
-            if let Some((mfda, ldt)) = best {
-                segs.push((lo.clone(), hi.clone(), mfda, ldt));
+            while let Some(&(mfda, ldt, index)) = open.peek() {
+                if Self::cut_cmp(&items[index].1, hi, schema) == Ordering::Less {
+                    open.pop();
+                } else {
+                    segs.push((lo.clone(), hi.clone(), mfda, ldt));
+                    break;
+                }
             }
         }
 
@@ -176,6 +184,8 @@ impl<S: TraceSink> KWayMerger<S> {
     /// honoring per-column ASC/DESC and Cassandra's kind-weighted prefix
     /// ordering). See [`RangeCut`].
     pub(in super::super) fn cut_cmp(a: &RangeCut, b: &RangeCut, schema: &TableSchema) -> Ordering {
+        #[cfg(test)]
+        CUT_COMPARISONS.with(|n| n.set(n.get() + 1));
         match (a, b) {
             (RangeCut::Bottom, RangeCut::Bottom) => Ordering::Equal,
             (RangeCut::Bottom, _) => Ordering::Less,
@@ -219,6 +229,13 @@ impl<S: TraceSink> KWayMerger<S> {
                 }
             }
         }
+    }
+
+    /// Whether the range's slice contains no clustering: its start is not before its end.
+    pub(crate) fn range_is_empty(rt: &RangeTombstone, schema: &TableSchema) -> bool {
+        let start = Self::range_start_cut(&rt.start);
+        let end = Self::range_end_cut(&rt.end);
+        Self::cut_cmp(&start, &end, schema) != Ordering::Less
     }
 
     /// Left edge (cut) of a range's start bound.
@@ -390,5 +407,53 @@ impl<S: TraceSink> KWayMerger<S> {
             ClusteringBound::Top => false,
             ClusteringBound::Bottom => true,
         }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Cut comparisons made on this thread, for the scaling test.
+    static CUT_COMPARISONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, feature = "write-support"))]
+mod tests {
+    use super::*;
+    use crate::storage::write_engine::mutation::ClusteringBound;
+    use crate::types::Value;
+
+    /// The comparisons it takes to coalesce `count` disjoint ranges of one partition.
+    fn comparisons(count: i32) -> u64 {
+        let schema = crate::schema::cql_parser::parse_cql_schema(
+            "CREATE TABLE ro.t (pk int, a int, v text, PRIMARY KEY (pk, a))",
+        )
+        .expect("DDL");
+        let bound = |v: i32| {
+            let key = ClusteringKey::new(vec![("a".to_string(), Value::Integer(v))]);
+            ClusteringBound::Inclusive(key)
+        };
+        let ranges: Vec<_> = (0..count)
+            .map(|i| RangeTombstone {
+                start: bound(i * 3),
+                end: bound(i * 3 + 1),
+                deletion_time: 200,
+                local_deletion_time: 1,
+            })
+            .collect();
+        CUT_COMPARISONS.with(|n| n.set(0));
+        let out = <KWayMerger>::coalesce_partition_range_tombstones(ranges, &schema);
+        assert_eq!(out.len(), count as usize);
+        CUT_COMPARISONS.with(|n| n.get())
+    }
+
+    /// Flush coalesces every range of a partition: the work must grow as n log n (#4754).
+    #[test]
+    fn coalescing_work_does_not_grow_with_the_square_of_the_ranges() {
+        let (small, large) = (comparisons(500), comparisons(4000));
+        // 8x the ranges: n log n is about 11x, the former scan about 64x.
+        assert!(
+            large < small * 16,
+            "{small} comparisons for 500, {large} for 4000"
+        );
     }
 }

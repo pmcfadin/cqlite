@@ -85,6 +85,29 @@ fn bound_kind_ordinal(bound: &ClusteringBound, is_open: bool) -> u8 {
     }
 }
 
+/// Order two (clustering, weight) positions. A bound over a prefix sits before or after EVERY
+/// key extending it, by the sign of its weight (Cassandra `ClusteringComparator`, #4754).
+fn position_cmp(
+    (a, weight_a): (&ClusteringKey, i8),
+    (b, weight_b): (&ClusteringKey, i8),
+    schema: &TableSchema,
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let shared = a.columns.len().min(b.columns.len());
+    let head = |k: &ClusteringKey| ClusteringKey {
+        columns: k.columns.iter().take(shared).cloned().collect(),
+    };
+    let sign = |weight: i8| weight.cmp(&0);
+    let (ha, hb) = (head(a), head(b));
+    ha.compare(&hb, schema)
+        .unwrap_or_else(|_| ha.cmp(&hb))
+        .then_with(|| match a.columns.len().cmp(&b.columns.len()) {
+            Ordering::Equal => weight_a.cmp(&weight_b),
+            Ordering::Less => sign(weight_a),
+            Ordering::Greater => sign(weight_b).reverse(),
+        })
+}
+
 /// Total order over [`PartitionItem`]s (rows + bound markers), schema-aware.
 /// Moved VERBATIM out of `sort_partition_items`'s prior inline closure
 /// (issue #1668, stage 5c-iii) so the full-sort and merge paths share ONE
@@ -99,10 +122,9 @@ pub(super) fn partition_item_cmp(
     class_a
         .cmp(&class_b)
         .then_with(|| match (ck_a, ck_b) {
-            (Some(x), Some(y)) => x.compare(y, schema).unwrap_or_else(|_| x.cmp(y)),
-            _ => std::cmp::Ordering::Equal,
+            (Some(x), Some(y)) => position_cmp((x, weight_a), (y, weight_b), schema),
+            _ => weight_a.cmp(&weight_b),
         })
-        .then(weight_a.cmp(&weight_b))
         .then(kind_a.cmp(&kind_b))
 }
 

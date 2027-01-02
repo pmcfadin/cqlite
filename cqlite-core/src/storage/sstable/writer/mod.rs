@@ -114,6 +114,7 @@ use crate::error::{Error, Result};
 use crate::schema::TableSchema;
 #[cfg(feature = "write-support")]
 use crate::schema::UdtRegistry;
+use crate::storage::write_engine::mutation::clustering_shape::partition_range_tombstones;
 use crate::storage::write_engine::mutation::{DecoratedKey, Mutation};
 use std::path::PathBuf;
 
@@ -672,11 +673,7 @@ impl SSTableWriter {
             .max_by_key(|pt| (pt.deletion_time, pt.local_deletion_time as u32));
 
         // Collect all range tombstones from mutations
-        let range_tombstones: Vec<_> = mutations
-            .iter()
-            .flat_map(|m| m.range_tombstones.iter())
-            .cloned()
-            .collect();
+        let range_tombstones = partition_range_tombstones(&mutations, &self.schema)?;
 
         // Fold the tombstone MARKERS themselves unconditionally (issue
         // #4246): a partition/range tombstone is never itself row-shadowed —
