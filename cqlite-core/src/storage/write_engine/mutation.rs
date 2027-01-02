@@ -518,7 +518,6 @@ impl PartitionKey {
         value: &Value,
         key_column: &crate::schema::KeyColumn,
     ) -> Result<Vec<u8>> {
-        // Get comparator type from schema
         let comparator =
             crate::storage::partition_key_codec::key_comparator(&key_column.data_type)?;
 

@@ -3,7 +3,7 @@
 
 use cqlite_core::schema::cql_parser::parse_create_type;
 use cqlite_core::schema::CqlType;
-use cqlite_core::storage::sstable::parse_header_marshal_type;
+use cqlite_core::storage::write_engine::merge::parse_header_marshal_type;
 
 const MARSHAL: &str = "org.apache.cassandra.db.marshal.";
 

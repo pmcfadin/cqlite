@@ -60,6 +60,12 @@ pub(crate) fn require_header_columns(
     )))
 }
 
+/// A `SerializationHeader` marshal type string as a [`crate::schema::CqlType`], a `UserType(..)`
+/// with its name and fields. For the CLI's compaction schema check (#4753).
+#[doc(hidden)]
+pub fn parse_header_marshal_type(marshal: &str) -> crate::Result<crate::schema::CqlType> {
+    crate::storage::sstable::reader::parsing::row_decoder::V5CompressedLegacyParser::parse_cassandra_type(marshal)
+}
 /// Give each partition-key column holding a UDT the exact `UserType(..)` marshal of the inputs'
 /// header, as the regular UDT columns get (#929): the output header is rendered from the schema,
 /// and a UDT name alone does not render to the type the key bytes are (#4753).

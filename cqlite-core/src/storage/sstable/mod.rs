@@ -2,12 +2,6 @@
 pub mod bloom;
 pub mod bti;
 pub mod bulletproof_reader;
-/// A `SerializationHeader` marshal type string as a [`crate::schema::CqlType`], a `UserType(..)`
-/// with its name and fields. For the CLI's compaction schema check (#4753).
-#[doc(hidden)]
-pub fn parse_header_marshal_type(marshal: &str) -> crate::Result<crate::schema::CqlType> {
-    reader::parsing::row_decoder::V5CompressedLegacyParser::parse_cassandra_type(marshal)
-}
 pub(crate) mod cell_path_component; // The ONE shared cell-path resolver (#4106)
 pub mod chunk_decompressor;
 pub mod chunk_reader;
