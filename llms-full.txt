@@ -21706,6 +21706,16 @@ A sample schema is included in the repository at `test-data/schemas/write-test.c
 | Counter columns                         | Not yet supported        |
 | Lightweight transactions (CAS)          | Not applicable (offline) |
 
+## Downgrading
+
+[Section titled “Downgrading”](#downgrading)
+
+**Flush before going back to an older version.** CQLite 0.19.1 and earlier open a write-ahead log written by this version without an error, and silently lose its whole-collection assignments and static collection writes. Flush first, so the log is empty.
+
+**Replaying an older log.** Versions up to 0.19.1 log `+=` and `=` alike, so this version deletes nothing flushed for a logged write, and flushes what the writing version would have: after `s += {'b'}` or `s = {'b'}` followed by `s = null`, a flushed `{'a'}` stays `{'a'}`. Cassandra differs: its `= null` deletes the whole column, and its `+= null` keeps `'b'`.
+
+**Static collections from 0.19.1.** Files with static non-frozen collections that 0.19.1 flushed are unreadable for `sstabledump` and cannot be compacted. Files written by this version are fine.
+
 ## Compaction status
 
 [Section titled “Compaction status”](#compaction-status)
