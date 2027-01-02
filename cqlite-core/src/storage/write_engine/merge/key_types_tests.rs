@@ -86,6 +86,7 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 }
 
 #[tokio::test]
+#[serial_test::serial(work_counters)]
 async fn inputs_typing_the_key_differently_are_refused_in_either_order() {
     for other in ["cpk_retyped", "cpk_extra"] {
         for order in [["cpk", other], [other, "cpk"]] {
@@ -113,6 +114,7 @@ async fn inputs_typing_the_key_differently_are_refused_in_either_order() {
 }
 
 #[tokio::test]
+#[serial_test::serial(work_counters)]
 async fn a_renamed_field_takes_the_declared_name_in_either_order() {
     // `n` and `s`, `n` and `label`, in hex.
     let label = "6c6162656c:org.apache.cassandra.db.marshal.UTF8Type";
@@ -134,6 +136,34 @@ async fn a_renamed_field_takes_the_declared_name_in_either_order() {
             .expect_err("no declared type");
         assert!(err.to_string().contains("field names differ"), "{err}");
     }
+}
+
+/// A library caller's schema with another number of key columns would write a header that does
+/// not describe the key bytes.
+#[tokio::test]
+#[serial_test::serial(work_counters)]
+async fn a_schema_with_another_number_of_key_columns_is_refused() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let files = inputs(tmp.path(), &["cpk"]);
+    let out = tmp.path().join("out");
+    let mut narrower = schema();
+    narrower.partition_keys.truncate(1);
+    let registry = udt_registry_from_cql(FIELDS, "ro");
+    let message = super::super::compact_sstables_with_registry(
+        files,
+        &out,
+        &narrower,
+        9,
+        None,
+        None,
+        false,
+        Some(&registry),
+    )
+    .await
+    .expect_err("two key columns, schema has one")
+    .to_string();
+    assert!(message.contains("2 partition key column(s)"), "{message}");
+    assert!(!out.exists(), "nothing may be written");
 }
 
 #[test]

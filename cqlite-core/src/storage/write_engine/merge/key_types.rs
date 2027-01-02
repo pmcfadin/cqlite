@@ -173,7 +173,8 @@ pub(super) fn with_declared_names(marshal: &str, registry: &UdtRegistry) -> Stri
 /// Give each partition-key column holding a UDT the exact `UserType(..)` marshal of the inputs'
 /// headers, as the regular UDT columns get (#929): the output header is rendered from the schema,
 /// and a UDT name alone does not render to the type the key bytes are. Refuses inputs that type
-/// the key differently, or that differ in field names with no declared type to settle them.
+/// the key differently, that differ in field names with no declared type to settle them, or
+/// whose key has another number of columns than the schema's.
 pub(crate) fn apply_udt_key_marshals(
     schema: &mut TableSchema,
     inputs: &InputStats,
@@ -201,8 +202,14 @@ pub(crate) fn apply_udt_key_marshals(
             ));
         }
     }
-    if marshals.len() != schema.partition_keys.len() {
-        return Ok(());
+    // No recorded key type leaves nothing to compare.
+    if !marshals.is_empty() && marshals.len() != schema.partition_keys.len() {
+        return Err(Error::schema(format!(
+            "refused: {} has {} partition key column(s), the schema {}",
+            first.data_db.display(),
+            marshals.len(),
+            schema.partition_keys.len()
+        )));
     }
     for key in &mut schema.partition_keys {
         let Some(marshal) = marshals.get(key.position).filter(|m| m.contains(USER_TYPE)) else {
