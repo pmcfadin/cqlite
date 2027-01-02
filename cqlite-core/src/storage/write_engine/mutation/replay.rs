@@ -51,7 +51,7 @@ impl Memtable {
         let record = describe(frame, &mutation);
         let refuse = |reason: Error| {
             Error::Storage(format!(
-                "Cannot replay the WAL: {record}: {reason}. The WAL is unchanged; see \
+                "Cannot replay the WAL: {record}: {reason}. The record stays in the WAL; see \
                  docs/write-support.md to remove that one record after backing it up"
             ))
         };

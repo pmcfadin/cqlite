@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrading
 
-- Flush before going back to an older version. CQLite 0.19.1 and earlier open a write-ahead log written by this release without an error, and silently lose its whole-collection assignments and static collection writes. Flush first, so the log is empty.
+- Flush before going back to an older version. CQLite 0.19.1 and earlier open a write-ahead log written by this release without an error, and silently lose its whole-collection assignments and static collection writes. Flush first, so the log is empty. A development build with #4740 but without #4754 also reports a new record holding a delete as corrupt and leaves it out.
 - Files with static non-frozen collections (set, list, map or UDT) that 0.19.1 or earlier flushed are unreadable for `sstabledump` and cannot be compacted. `cqlite salvage` recovers the partitions of such a file that hold no static collection, and loses each partition that holds one as a whole, its rows and other columns included. Files written by this version are fine.
 
 ### Fixed
@@ -26,9 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bound, or a row deletion on a static table without clustering. Ranges are coalesced in one
   sweep, so flushing many range deletes of one partition is no longer quadratic. When a WAL
   written by an older build cannot be replayed, the error names the record; see
-  "Recovering from a WAL record that cannot be replayed" in `docs/write-support.md`.
-  WAL records holding a range or a delete now carry a version 2 trailer; a build without it
-  rejects them instead of replaying them. Compaction refuses, and salvage reports as a loss, an
+  "Recovering from a WAL record that cannot be replayed" in `docs/write-support.md`, which also
+  covers an old record with a clustering key, ranges and no operation (refused).
+  WAL records holding a range or a delete now carry a version 2 trailer (see "Flush before
+  going back to an older version" above). Compaction refuses, and salvage reports as a loss, an
   input with a null range bound.
 - Compacting `test_deltas.range_tombstones` dropped three live rows; it now keeps them.
 - A `BATCH` now has one timestamp. A batched `DELETE` under `USING TIMESTAMP` stamped its partition

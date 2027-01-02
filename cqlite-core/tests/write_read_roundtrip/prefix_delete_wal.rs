@@ -352,3 +352,52 @@ async fn the_documented_recovery_removes_two_bad_records_and_keeps_the_original(
     want.push((2, 1, 1));
     assert_eq!(replayed(&dir, &schema).await, want);
 }
+
+/// A refused record fails the open only after a corrupt tail is preserved aside (#4748).
+#[test]
+fn a_corrupt_tail_is_preserved_before_a_record_is_refused() {
+    let dir = wal_dir(&[ROWS, B_ONLY, KEEP]);
+    let mut log = std::fs::read(wal_path(dir.path())).expect("wal");
+    *log.last_mut().expect("a byte") ^= 1;
+    std::fs::write(wal_path(dir.path()), &log).expect("wal");
+
+    let schema = ddl("ASC", "ASC");
+    let error = open(dir.path(), &schema).map(drop).expect_err("refused");
+    assert!(
+        error.to_string().contains("Cannot replay the WAL"),
+        "{error}"
+    );
+
+    let preserved: Vec<_> = std::fs::read_dir(dir.path().join("wal"))
+        .expect("wal dir")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.to_string_lossy().contains(".corrupt."))
+        .collect();
+    assert_eq!(preserved.len(), 1, "{preserved:?}");
+    assert_eq!(std::fs::read(&preserved[0]).expect("copy"), log);
+    let kept = std::fs::read(wal_path(dir.path())).expect("wal");
+    assert_eq!(kept, log[..(ROWS.len() + B_ONLY.len()) / 2]);
+}
+
+/// A log written by a11e9073 (#4748), with collection writes and deletes, flushes to the bytes
+/// a11e9073 itself flushes from it. `tests/fixtures/issue_4754_wal/make.sh` writes both files.
+#[tokio::test]
+async fn a_log_of_a11e9073_flushes_to_the_same_bytes() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/issue_4754_wal");
+    let read = |name: &str| {
+        std::fs::read(fixture.join(name))
+            .unwrap_or_else(|e| panic!("{name}: {e}; run {}/make.sh", fixture.display()))
+    };
+    let dir = TempDir::new().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("wal")).expect("wal dir");
+    std::fs::write(wal_path(dir.path()), read("commitlog.wal")).expect("wal");
+    let ddl = String::from_utf8(read("schema.cql")).expect("utf-8");
+
+    let mut engine = open(dir.path(), ddl.trim().trim_end_matches(';')).expect("replay");
+    assert!(engine.wal_recovery().is_clean());
+    let flushed = engine.flush().await.expect("flush").expect("an SSTable");
+    assert_eq!(
+        std::fs::read(flushed.data_path).expect("Data.db"),
+        read("a11e9073-Data.db")
+    );
+}

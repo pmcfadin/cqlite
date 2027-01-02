@@ -38,6 +38,12 @@ WAL  Memtable  (auto-flush trigger)
 
 **Flush before going back to an older version.** CQLite 0.19.1 and earlier open a write-ahead log written by this version without an error, and silently lose its whole-collection assignments and static collection writes. Flush first, so the log is empty.
 
+Records holding a delete or a range also carry a newer trailer (#4754). A development build between #4740 and #4754 cannot read such a record: it reports it as corrupt, skips it and copies the log to `commitlog.wal.corrupt.<n>`, so a later flush leaves that delete out. The same flush before downgrading avoids this:
+
+```bash
+cqlite --writable --write-dir <write-dir> --schema <schema.cql> --flush
+```
+
 **Replaying an older log.** Versions up to 0.19.1 log `+=` and `=` alike, so this version deletes nothing flushed for a logged write, and flushes what the writing version would have: after `s += {'b'}` or `s = {'b'}` followed by `s = null`, a flushed `{'a'}` stays `{'a'}`. Cassandra differs: its `= null` deletes the whole column, and its `+= null` keeps `'b'`.
 
 **Static collections from 0.19.1.** Files with static non-frozen collections that 0.19.1 flushed are unreadable for `sstabledump` and cannot be compacted. Files written by this version are fine.
@@ -242,7 +248,7 @@ For bulk imports, put one JSON object per line in a `.jsonl` file and pass it wi
 Opening a write directory replays its WAL. A record that no current write could produce (an
 incomplete clustering such as `WHERE pk = 1 AND b = 1`, a partial-key `INSERT`, a null clustering
 value, or a one-sided range on a `DESC` column written before #4754) fails the open with an error
-like this, and leaves the log unchanged:
+like this, and leaves that record in the log:
 
 ```text
 Cannot replay the WAL: record 7 at byte 930 (118 bytes), table ro.two, partition pk=1: ...
@@ -268,6 +274,13 @@ Refusing a range on a `DESC` column is not always about a broken statement. A `-
 written in clustering order by an older build, with one bound or with two, has the same shape as a
 CQL slice whose bounds were stored in value order, including a contradictory one such as
 `a > 3 AND a < 1`. The log does not say which it was, so neither is guessed.
+
+A record that names a clustering key and ranges but no operation is refused too ("a range delete
+combined with an equality it cannot keep"), when its ranges do not extend that key in the way an
+old prefix `DELETE` did. It could mean either, so neither is applied. Remove the frame as above,
+open, and then issue the deletes you meant: the range as
+`DELETE ... WHERE <partition key> AND <clustering prefix> AND <range>`, and, if the row named by
+the key was also meant to go, a second `DELETE` of that row.
 
 ## Cassandra Export Workflow
 
