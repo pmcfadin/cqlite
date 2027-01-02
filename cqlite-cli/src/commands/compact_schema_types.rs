@@ -178,10 +178,11 @@ pub(super) fn unnamed(t: CqlType) -> CqlType {
 }
 
 /// `held` is `declared`, or, with `widen`, differs only by `ascii` read as `text` inside
-/// collections (`UTF8Type.isCompatibleWith`). A header UDT may have fewer trailing fields than the
-/// declared one: `ALTER TYPE .. ADD` after the input was written.
+/// collections (`UTF8Type.isCompatibleWith`). A UDT's fields are matched by position and type:
+/// `ALTER TYPE .. RENAME` changes their names and no byte. A header UDT may have fewer trailing
+/// fields than the declared one: `ALTER TYPE .. ADD` after the input was written.
 pub(super) fn agrees(held: &CqlType, declared: &CqlType, widen: bool) -> bool {
-    use CqlType::{Ascii, Frozen, List, Map, Set, Text, Udt};
+    use CqlType::{Ascii, Frozen, List, Map, Set, Text, Tuple, Udt, Vector};
     match (held, declared) {
         (Ascii, Text) => widen,
         (List(h), List(d)) | (Set(h), Set(d)) | (Frozen(h), Frozen(d)) => agrees(h, d, widen),
@@ -192,8 +193,12 @@ pub(super) fn agrees(held: &CqlType, declared: &CqlType, widen: bool) -> bool {
                 && hf
                     .iter()
                     .zip(df)
-                    .all(|((hn, h), (dn, d))| hn == dn && agrees(h, d, false))
+                    .all(|((_, h), (_, d))| agrees(h, d, false))
         }
+        (Tuple(h), Tuple(d)) => {
+            h.len() == d.len() && h.iter().zip(d).all(|(h, d)| agrees(h, d, false))
+        }
+        (Vector(h, hn), Vector(d, dn)) => hn == dn && agrees(h, d, false),
         _ => held == declared,
     }
 }
