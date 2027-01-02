@@ -23279,6 +23279,10 @@ run_tooling_tests() {
   # digest, bare image, audit release, 0 RECOGNISED) each shown to FAIL, plus the real tree.
   _tt_add P 'cassandra image digest pin' 'bash "$REPO_ROOT/scripts/tests/test_check_cassandra_image_pin.sh"'
 
+  # Cassandra-reads-output checker (#4259 D6): each way the leg could pass while wrong or having
+  # checked nothing is shown to FAIL. Synthetic tool outputs; no Cassandra, docker or cargo.
+  _tt_add P 'cassandra-reads-output checker' 'bash "$REPO_ROOT/scripts/tests/test_cassandra_reads_output.sh"'
+
   # auto-loaded-skill flag-table drift guard (#3054): no python3/Docker/cargo
   # needed, always runs. Pins the row/extended/cell flag tables in
   # .claude/skills/sstable-parsing/{SKILL.md,cassandra5-format-reference.md} to the
