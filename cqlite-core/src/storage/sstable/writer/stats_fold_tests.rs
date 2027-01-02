@@ -110,7 +110,7 @@ fn production_fold(
     if is_partition_only || is_range_only {
         fold_marker_stats(stats, mutation);
     } else if mutation.clustering_key.is_none() && schema_has_static {
-        fold_static_carrier_stats(stats, mutation);
+        fold_static_carrier_stats(stats, mutation, schema);
     } else {
         fold_single_mutation_row_group(stats, mutation, schema, schema_has_static, None);
     }
@@ -403,7 +403,7 @@ fn split_and_merge_matches_direct_fold_for_every_mutation_kind() {
         })
         .expect("fixture must contain a static carrier owning a DeleteRow");
     let mut via_static_arm = StatisticsMetadata::new();
-    fold_static_carrier_stats(&mut via_static_arm, static_carrier_with_deletion);
+    fold_static_carrier_stats(&mut via_static_arm, static_carrier_with_deletion, &schema);
     let mut via_clustering_arm = StatisticsMetadata::new();
     fold_single_mutation_row_group(
         &mut via_clustering_arm,
@@ -464,7 +464,7 @@ fn static_carrier_row_deletion_is_never_folded() {
         ),
     ] {
         let mut stats = StatisticsMetadata::new();
-        fold_static_carrier_stats(&mut stats, &carrier);
+        fold_static_carrier_stats(&mut stats, &carrier, &fold_schema());
         assert_eq!(
             stats.tombstone_histogram.total_observations(),
             0,
@@ -558,6 +558,7 @@ fn merging_an_empty_sub_fold_is_a_no_op() {
             100,
             Some(60),
         ),
+        &fold_schema(),
     );
     let before = FoldSnapshot::from(&into);
 
@@ -653,7 +654,7 @@ mod shadow_gating {
     #[test]
     fn fold_row_content_stats_below_boundary_folds_nothing() {
         let mut stats = StatisticsMetadata::new();
-        fold_row_content_stats(&mut stats, &insert(1, 5), Some(10));
+        fold_row_content_stats(&mut stats, &insert(1, 5), &schema(), Some(10));
         assert_eq!(
             stats.min_timestamp,
             i64::MAX,
@@ -665,7 +666,7 @@ mod shadow_gating {
     #[test]
     fn fold_row_content_stats_above_boundary_folds_everything() {
         let mut stats = StatisticsMetadata::new();
-        fold_row_content_stats(&mut stats, &insert(1, 15), Some(10));
+        fold_row_content_stats(&mut stats, &insert(1, 15), &schema(), Some(10));
         assert_eq!(stats.min_timestamp, 15);
     }
 
@@ -687,7 +688,7 @@ mod shadow_gating {
             None,
         );
         let mut stats = StatisticsMetadata::new();
-        fold_row_content_stats(&mut stats, &mutation, Some(10));
+        fold_row_content_stats(&mut stats, &mutation, &schema(), Some(10));
         assert_eq!(
             stats.min_timestamp, 20,
             "the marker's own mfda=20 exceeds dts=10, so it must survive \
@@ -727,7 +728,7 @@ mod shadow_gating {
 
         let mut stats = StatisticsMetadata::new();
         for m in &group {
-            fold_row_content_stats(&mut stats, m, deletion_ts);
+            fold_row_content_stats(&mut stats, m, &schema(), deletion_ts);
         }
         assert_eq!(
             stats.min_timestamp,
@@ -793,7 +794,7 @@ mod shadow_gating {
         // out-of-scope mechanism — see the `carries_static` call sites'
         // own doc comments).
         fold_row_deletion_marker(&mut stats, row_deletion);
-        fold_row_content_stats(&mut stats, &mutation, None);
+        fold_row_content_stats(&mut stats, &mutation, &schema(), None);
 
         assert_eq!(
             stats.tombstone_histogram.total_observations(),
@@ -866,7 +867,7 @@ mod shadow_gating {
             Some(std::collections::HashMap::from([("v".to_string(), 5)]));
 
         let mut stats = StatisticsMetadata::new();
-        fold_row_content_stats(&mut stats, &mutation, Some(50));
+        fold_row_content_stats(&mut stats, &mutation, &schema(), Some(50));
         assert_eq!(
             stats.min_timestamp, 100,
             "the row's own base timestamp (100, which survives dts=50) is \
@@ -886,7 +887,7 @@ mod shadow_gating {
             Some(std::collections::HashMap::from([("v".to_string(), 60)]));
 
         let mut stats = StatisticsMetadata::new();
-        fold_row_content_stats(&mut stats, &mutation, Some(50));
+        fold_row_content_stats(&mut stats, &mutation, &schema(), Some(50));
         assert_eq!(
             stats.min_timestamp, 60,
             "a per-cell override (60) that survives shadow_boundary=50 must \

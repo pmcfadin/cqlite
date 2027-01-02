@@ -367,6 +367,7 @@ impl KWayMerger {
                             crate::storage::sstable::writer::stats_fold::fold_static_carrier_stats(
                                 &mut partition_stats,
                                 &mutation,
+                                &write_schema,
                             );
                             static_tracker.feed(&mutation, &write_schema, None);
                             saw_carrier_or_static = true;

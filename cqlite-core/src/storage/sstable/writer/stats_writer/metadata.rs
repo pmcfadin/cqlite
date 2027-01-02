@@ -146,6 +146,11 @@ pub struct StatisticsMetadata {
     pub min_ttl: i32,
     /// Maximum TTL value (seconds, 0 if no TTL)
     pub max_ttl: i32,
+    /// Whether a cell or liveness without a TTL was written. Cassandra's STATS records those
+    /// as TTL 0 (`MetadataCollector.update` calls `updateTTL` unconditionally); the header's
+    /// `EncodingStats.minTTL` does not, so it is kept apart from [`Self::min_ttl`] until
+    /// [`Self::finalize`].
+    pub has_zero_ttl: bool,
     /// Total number of partitions in the SSTable
     pub partition_count: u64,
     /// Total number of rows (live + tombstones)
@@ -279,6 +284,7 @@ impl Default for StatisticsMetadata {
             max_local_deletion_time: i32::MIN,
             min_ttl: i32::MAX,
             max_ttl: 0,
+            has_zero_ttl: false,
             partition_count: 0,
             row_count: 0,
             column_count: 0,
@@ -405,6 +411,13 @@ impl StatisticsMetadata {
         // always strictly smaller). Written directly to avoid the no-op
         // `.max(i32::MAX)` clippy::unnecessary_min_or_max lint.
         self.max_local_deletion_time = i32::MAX;
+        // The same cells and liveness carry no TTL.
+        self.note_zero_ttl();
+    }
+
+    /// Record a written cell or liveness that has no TTL: a tombstone, or live data.
+    pub fn note_zero_ttl(&mut self) {
+        self.has_zero_ttl = true;
     }
 
     /// True when `timestamp` is a LIVE / `NO_DELETION` marker rather than a real
@@ -527,8 +540,8 @@ impl StatisticsMetadata {
             self.max_local_deletion_time = 0;
         }
 
-        // If no TTLs were recorded, set min_ttl to 0
-        if self.min_ttl == i32::MAX {
+        // STATS only: the serialization header is built from the unfinalized values.
+        if self.min_ttl == i32::MAX || self.has_zero_ttl {
             self.min_ttl = 0;
         }
     }

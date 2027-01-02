@@ -775,7 +775,7 @@ impl SSTableWriter {
                         // comment) — pass `None` so per-op shadow gating
                         // never applies to it, exactly the prior
                         // unconditional-fold behavior.
-                        stats_fold::fold_row_content_stats(stats, mutation, None);
+                        stats_fold::fold_row_content_stats(stats, mutation, schema, None);
                     } else if survives {
                         // `fold_row_content_stats` itself gates per-mutation
                         // (simple content) and per-op
@@ -784,7 +784,7 @@ impl SSTableWriter {
                         // its doc comment (issue #4246 roborev finding). It
                         // no longer folds a row's own deletion marker
                         // (handled once above).
-                        stats_fold::fold_row_content_stats(stats, mutation, deletion_ts);
+                        stats_fold::fold_row_content_stats(stats, mutation, schema, deletion_ts);
                     }
                 }
             },
@@ -806,7 +806,7 @@ impl SSTableWriter {
                 // authority and emitter trace:
                 // `stats_fold::fold_static_carrier_stats`'s doc comment
                 // (issue #4246 roborev rounds 8 and 10).
-                stats_fold::fold_static_carrier_stats(&mut self.stats, mutation);
+                stats_fold::fold_static_carrier_stats(&mut self.stats, mutation, &self.schema);
             }
         }
 

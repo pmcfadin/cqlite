@@ -826,15 +826,14 @@ impl WriteEngine {
                             // `row_tombstone` is excluded here, and
                             // deliberately so — the emitter never writes a
                             // static-row deletion, so folding one would be a
-                            // PHANTOM marker (issue #4246 roborev round 8,
-                            // overturning 6/7). The flush path's #729
-                            // pre-seed baseline re-derives the SAME exclusion
-                            // independently (`fold_one_mutation_baseline`,
-                            // round 10; #4320 tracks unifying them). See
+                            // PHANTOM marker (#4246). The #729 pre-seed
+                            // baseline re-derives the same exclusion
+                            // (`fold_one_mutation_baseline`; #4320). See
                             // `fold_static_carrier_stats`'s doc comment.
                             stats_fold::fold_static_carrier_stats(
                                 stream_state.partition_stats_mut(),
                                 &mutation,
+                                &write_schema,
                             );
                             stream_state
                                 .static_tracker
@@ -886,6 +885,7 @@ impl WriteEngine {
                             stats_fold::fold_row_content_stats(
                                 stream_state.partition_stats_mut(),
                                 &mutation,
+                                &write_schema,
                                 None,
                             );
                             // INVARIANT: a row's own deletion marker reaches
