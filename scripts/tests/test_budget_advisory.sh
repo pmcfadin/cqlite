@@ -25,10 +25,16 @@ run L 900 600 930 "";   is "B6 empty build epoch"         0 "test-budget: L wall
 n=0
 for start in "" abc 09 -5 2000; do
   n=$(( n + 1 ))
-  run L "$start" 600 930; is "B7.$n unusable start '$start' is not measured" 0 "test-budget: L wall not measured (no usable start time), 600 s budget $T"
+  run L "$start" 600 930; is "B7.$n unusable start '$start' is not measured" 0 "test-budget: L wall not measured (no usable start time), the 600 s budget $T"
 done
 run L 900 600 abc;      is "B8 unusable setup epoch"      0 "test-budget: L wall 100s (phases not measured), within the 600 s budget $T"
 run L 900 600 930 abc;  is "B9 unusable build epoch"      0 "test-budget: L wall 100s (setup 30s, build and run not measured), within the 600 s budget $T"
+n=0
+for budget in "" abc 09 -5 1.5; do
+  n=$(( n + 1 ))
+  run L 900 "$budget"; is "B11.$n unusable budget '$budget' gives no verdict" 0 "test-budget: L wall 100s, no usable budget $T"
+done
+run L "" abc;           is "B12 neither start nor budget"  0 "test-budget: L wall not measured (no usable start time), no usable budget $T"
 run L 900
 [ "$RC" -eq 2 ] && grep -q '^usage:' <<<"$OUT" && ok "B10 too few arguments is a usage error" || bad "B10 rc=$RC: $OUT"
 

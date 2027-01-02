@@ -371,6 +371,8 @@ plan --plan-set noop
 [ "$RC" -eq 1 ] && grep -q 'selects no target' <<<"$OUT" && ok "L4 a set that changes nothing FAILs (never an empty green job)" || bad "L4 rc=$RC: $OUT"
 plan --list-sets --plan-set extra
 [ "$RC" -eq 2 ] && [ "$OUT" = 'test-tiers: FAIL: --plan-set cannot be combined with --list-sets' ] && ok "L7 --list-sets with --plan-set is refused, neither is run" || bad "L7 rc=$RC: $OUT"
+plan --plan-set ''
+[ "$RC" -eq 1 ] && grep -q 'no package runs a feature set named ``' <<<"$OUT" && ok "L8 an empty set name is refused by name, not run as the inventory check" || bad "L8 rc=$RC: $OUT"
 plan --plan-set heavy
 [ "$RC" -eq 1 ] && grep -q 'no package runs a feature set named' <<<"$OUT" && ok "L5 a large-only set is refused" || bad "L5 rc=$RC: $OUT"
 

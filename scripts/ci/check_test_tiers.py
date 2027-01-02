@@ -729,7 +729,7 @@ def main():
     targets, feats = enumerate_targets(meta, problems)
     sets, raw = load_registry(a.registry, problems)
     entries = validate_entries(raw, problems)
-    if a.list_sets or a.plan_set:
+    if a.list_sets or a.plan_set is not None:
         return emit_plan(meta, sets, entries, a, problems)
     check_expiry(entries, today, problems)
     cne_targets, covered = check(targets, feats, sets, entries, problems)

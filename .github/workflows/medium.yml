@@ -14,6 +14,10 @@ name: Medium check (prototype)
 #   docs-examples  doctests and example builds (nextest runs neither)
 #   m-check        the one aggregate context, fail-closed. A new lane is one more name in its `needs`.
 #
+# OVERLAP: the gate-lanes components also run in gating tiers (write-tests: component-tests-ci.yml; python-bindings and
+# node-bindings: bindings-tests-ci.yml; minimal-build and smoke: gate-lanes-ci.yml). The D5 cutover (#4717) retires
+# or narrows those; until then a PR that matches both runs them twice.
+#
 # NOT here: the Cassandra-reads-output job (D6, task 4.3), the static job and tooling-tests. Feature sets only the
 # local full gate runs: scan-offload-probe, tombstones, work-counters, vortex (isolation and the Parquet/Vortex
 # differential) and the --all-features check; dhat-heap and observability are L.
@@ -72,6 +76,13 @@ jobs:
         uses: actions/checkout@v5
         with:
           persist-credentials: false
+
+      # Both scripts below call `cargo metadata`.
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust-ci
+        with:
+          cache-key: medium-plan
+          cache-targets: 'false'
 
       - name: PyYAML for the tier scripts
         run: |
@@ -180,6 +191,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/junit"
           rc=0
           n=0
+          # target/ is cached across commits: no earlier report may stand in for a run that never reached nextest.
+          rm -rf target/nextest
           while IFS=$'\t' read -r tier args; do
             read -ra argv <<< "$args"
             n=$(( n + 1 ))
@@ -191,6 +204,7 @@ jobs:
             # run-tier.sh hands every argument to its `--no-run` pre-build in the S namespace path, and nextest
             # refuses --no-fail-fast there, so S stops at its first failure until the runner drops it (#4736).
             keep_going=()
+            rm -f "target/nextest/${tier}/junit.xml"
             [ "$tier" = medium ] && keep_going=(--no-fail-fast)
             env ${strict[@]+"${strict[@]}"} bash scripts/ci/run-tier.sh "$tier" ${runner_opts[@]+"${runner_opts[@]}"} \
               "${argv[@]}" ${keep_going[@]+"${keep_going[@]}"} < /dev/null || { code=$?; [ "$rc" -ne 0 ] || rc=$code; }
@@ -232,6 +246,8 @@ jobs:
           - {component: smoke, budget: 600}
     env:
       COMPONENT: ${{ matrix.component }}
+      # The build posture of the other --only workflows (component-tests-ci.yml).
+      CARGO_BUILD_JOBS: '2'
       CARGO_INCREMENTAL: '0'
       BUDGET_SECONDS: ${{ matrix.budget }}
     steps:
@@ -244,6 +260,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Free disk space (issue #722)
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust-ci
