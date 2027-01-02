@@ -73,6 +73,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A collection written as a whole no longer takes a later write's timestamp when another column of
   the row is written afterwards.
 - An empty append writes nothing, and a repeated map key keeps its last value.
+- `cqlite compact` took the first table of the `--schema` file, whatever the inputs were, and dropped
+  every column that table lacked (#4753). It now uses the table whose types and columns match each
+  input's serialization header (the `<table>-<id>` directory name decides between several), and
+  otherwise refuses before writing. Compaction (library and write-engine maintenance), `salvage` and
+  `rebuild --components statistics` refuse a schema that lacks a column the input holds.
+- A serialization header's `IntegerType` is read as `varint` (it was `int`) and the legacy
+  `DateType` as `timestamp` (it was `date`), so reads without a schema no longer fail or return
+  wrong values for those columns (#4753).
+
+- `compact` compares a UDT column with the header's `UserType` by keyspace, type name, field names
+  and field types, and compacts a table with a UDT in its partition key (#4753).
 
 ### Changed
 
@@ -89,18 +100,6 @@ CQL write statements that Cassandra rejects are now rejected. These were accepte
   (comments themselves are ignored as in Cassandra);
 - `DEFAULT UNSET` through the public `parse_insert_statement` / `parse_batch_statement`, whose
   result cannot record it. Executing the CQL text supports it.
-- `cqlite compact` took the first table of the `--schema` file, whatever the inputs were, and dropped
-  every column that table lacked (#4753). It now uses the table whose types and columns match each
-  input's serialization header (the `<table>-<id>` directory name decides between several), and
-  otherwise refuses before writing. Compaction (library and write-engine maintenance), `salvage` and
-  `rebuild --components statistics` refuse a schema that lacks a column the input holds.
-- A serialization header's `IntegerType` is read as `varint` (it was `int`) and the legacy
-  `DateType` as `timestamp` (it was `date`), so reads without a schema no longer fail or return
-  wrong values for those columns (#4753).
-
-- `compact` compares a UDT column with the header's `UserType` by keyspace, type name, field names
-  and field types, and compacts a table with a UDT in its partition key (#4753).
-
 Inputs that `compact` accepted before and now refuses:
 
 - no table of the schema file matches the inputs, or several do and the directory name does not
