@@ -288,11 +288,6 @@ async fn no_entry_point_logs_a_whole_collection_write() {
 
 async fn check_entry_points(schema: TableSchema) {
     let name = format!("ro.{}", schema.table);
-    let ck = if schema.clustering_keys.is_empty() {
-        ""
-    } else {
-        " AND ck = 1"
-    };
     let statements = [
         format!("UPDATE {name} SET s = {{'a'}}, l = [1], m = {{'k': 1}} WHERE pk = 1"),
         format!("UPDATE {name} SET s += {{'b'}}, l += [2], m += {{'j': 2}} WHERE pk = 1"),
@@ -300,7 +295,8 @@ async fn check_entry_points(schema: TableSchema) {
         format!("UPDATE {name} USING TTL 100 SET s = {{'t'}} WHERE pk = 1"),
         format!("INSERT INTO {name} (pk, ck, s, l) VALUES (1, 1, {{'i'}}, null)"),
         format!(r#"INSERT INTO {name} JSON '{{"pk": 1, "ck": 1, "s": ["j"], "m": null}}'"#),
-        format!("DELETE s, l, m FROM {name} WHERE pk = 1{ck}"),
+        // Where `s`, `l` and `m` are static, Cassandra takes no clustering restriction (#4754).
+        format!("DELETE s, l, m FROM {name} WHERE pk = 1"),
         format!(
             "BEGIN BATCH UPDATE {name} SET s = {{'x'}} WHERE pk = 1; \
              UPDATE {name} SET l = [3] WHERE pk = 2; APPLY BATCH"
