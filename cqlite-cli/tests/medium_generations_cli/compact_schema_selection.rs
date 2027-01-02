@@ -10,7 +10,8 @@ use std::process::{Command, Output};
 
 use cqlite_core::schema::{ClusteringColumn, ClusteringOrder, Column, KeyColumn, TableSchema};
 use cqlite_core::storage::write_engine::{
-    CellOperation, ClusteringKey, Mutation, PartitionKey, TableId, WriteEngine, WriteEngineConfig,
+    CellOperation, ClusteringKey, Mutation, PartitionKey, PartitionTombstone, TableId, WriteEngine,
+    WriteEngineConfig,
 };
 use cqlite_core::types::Value;
 use tempfile::TempDir;
@@ -482,7 +483,63 @@ fn a_refusal_names_the_column_spelling_and_the_unparsed_table() {
     let upper = "CREATE TABLE ro.t (pk int, ck int, V text, PRIMARY KEY (pk, ck));";
     let needles = ["'v'", "spells it 'V'"];
     assert_refused(tmp.path(), &input, "upper.cql", upper, &needles);
+    let fixed = "CREATE TABLE ro.t (pk int, ck int, v text static, PRIMARY KEY (pk, ck));";
+    let needles = ["'v' is regular in the input, static in the schema"];
+    assert_refused(tmp.path(), &input, "staticness.cql", fixed, &needles);
     let broken = "CREATE TABLE ro.broken (pk int PRIMARY KEY, v map<);";
     let needles = ["did not parse", "ro.broken"];
     assert_refused(tmp.path(), &input, "broken.cql", broken, &needles);
+}
+
+/// `--major` drops a fully expired input whole, so the columns only it holds cannot be lost.
+#[test]
+fn a_fully_expired_inputs_columns_do_not_veto_a_major_compaction() {
+    let tmp = TempDir::new().expect("tmp");
+    let input = inputs(tmp.path(), "data/ro/t");
+    let mut wider = writer_schema();
+    wider.columns.push(column("gone", "text"));
+    let data = tmp.path().join("expired");
+    let config = WriteEngineConfig::new(data.clone(), tmp.path().join("wal3"), wider);
+    let mut engine = WriteEngine::new(config).expect("engine");
+    let key = PartitionKey::single("pk", Value::Integer(9));
+    // Older than every live write, or dropping it could bring shadowed data back.
+    let mut deletion = Mutation::new(TableId::new("ro", "t"), key, None, vec![], 0, None);
+    deletion.partition_tombstone = Some(PartitionTombstone {
+        deletion_time: 0,
+        local_deletion_time: 1,
+    });
+    engine.write(deletion).expect("write");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(engine.flush()).expect("flush").expect("info");
+    rt.block_on(engine.close()).expect("close");
+    for entry in std::fs::read_dir(data.join("ro").join("t"))
+        .expect("flushed dir")
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(rest) = name.strip_prefix("nb-1-big-") {
+            std::fs::rename(entry.path(), input.join(format!("nb-3-big-{rest}")))
+                .expect("move component");
+        }
+    }
+
+    // Without `--major` nothing is dropped, so the column still counts.
+    assert_refused(tmp.path(), &input, "minor.cql", T, &["'gone'"]);
+    let out = tmp.path().join("out-major");
+    let schema_path = tmp.path().join("major.cql");
+    std::fs::write(&schema_path, T).expect("write schema");
+    let o = Command::new(env!("CARGO_BIN_EXE_cqlite"))
+        .arg("compact")
+        .arg(&input)
+        .arg("--output")
+        .arg(&out)
+        .arg("--schema")
+        .arg(&schema_path)
+        .args(["--generation", "1", "--major", "--gc-before", "2000000000"])
+        .output()
+        .expect("spawn cqlite");
+    assert!(o.status.success(), "{}", text(&o));
 }

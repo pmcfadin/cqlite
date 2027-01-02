@@ -94,3 +94,20 @@ fn a_composite_is_converted_in_the_bare_spelling_and_validated_like_the_qualifie
         );
     }
 }
+
+#[test]
+fn a_composite_with_an_empty_component_is_refused() {
+    let p = PACKAGE;
+    for arguments in [
+        format!("{p}Int32Type,,{p}UTF8Type"),
+        format!(",{p}Int32Type"),
+        format!("{p}Int32Type,"),
+        String::new(),
+    ] {
+        let marshal = format!("{p}CompositeType({arguments})");
+        assert!(
+            convert_marshal_type_to_cql_checked(&marshal).is_err(),
+            "{marshal}"
+        );
+    }
+}

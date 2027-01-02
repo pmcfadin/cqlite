@@ -175,16 +175,17 @@ pub async fn compact_sstables_with_registry(
     // `dropped_columns` map, so the retained-dropped pre-pass and write-schema
     // derivation operate on it unchanged.
     let mut effective_schema = effective_compaction_schema_in(schema, &inputs);
-    // #929: copy each UDT column's exact UserType(...) marshal from the input
-    // headers onto the EFFECTIVE (decode) schema so the compaction reader treats
-    // it as complex (is_complex_column) and round-trips the per-field UDT cells
-    // (roborev #1009/#1013/#1015/#1017/#1019). This derives ENTIRELY from the
-    // input headers, so it runs unconditionally — a registry is needed only at
-    // flush time. No-op when no input advertises a UserType column; errors on a
-    // mixed encoding rather than corrupting. `write_schema` inherits it via
-    // `for_compaction_output` (clones columns). When `udt_registry` is supplied,
-    // a UDT column absent from every input (schema evolution) is registry-
-    // normalized so the output header is not a bare/BytesType column.
+    header_columns::apply_udt_key_marshals(&mut effective_schema, &inputs); // #4753
+                                                                            // #929: copy each UDT column's exact UserType(...) marshal from the input
+                                                                            // headers onto the EFFECTIVE (decode) schema so the compaction reader treats
+                                                                            // it as complex (is_complex_column) and round-trips the per-field UDT cells
+                                                                            // (roborev #1009/#1013/#1015/#1017/#1019). This derives ENTIRELY from the
+                                                                            // input headers, so it runs unconditionally — a registry is needed only at
+                                                                            // flush time. No-op when no input advertises a UserType column; errors on a
+                                                                            // mixed encoding rather than corrupting. `write_schema` inherits it via
+                                                                            // `for_compaction_output` (clones columns). When `udt_registry` is supplied,
+                                                                            // a UDT column absent from every input (schema evolution) is registry-
+                                                                            // normalized so the output header is not a bare/BytesType column.
     apply_udt_marshals_from_inputs_in(&mut effective_schema, &inputs, udt_registry)?;
 
     // Decode with `effective_schema` (retains dropped columns so their input cells

@@ -29,3 +29,6 @@ public class Gen {
   }
 }
 ```
+
+`nested`, `containers` and `cpk` (UDT columns, nested UDTs, a UDT in a composite partition key)
+were generated the same way on a Freeside cluster.

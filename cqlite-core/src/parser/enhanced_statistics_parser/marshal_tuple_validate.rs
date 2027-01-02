@@ -10,8 +10,14 @@ use super::marshal_type::{extract_inner_type, split_tuple_arguments, split_type_
 /// collections the converter recurses through; `UserType(..)` is preserved verbatim
 /// by the converter and is not descended into here.
 pub(super) fn validate_marshal_tuples(marshal_type: &str) -> crate::error::Result<()> {
-    const TUPLE: [&str; 2] = ["org.apache.cassandra.db.marshal.TupleType(", "TupleType("];
-    const WRAP: [&str; 12] = [
+    // Both are converted element by element, so both refuse an empty element slot.
+    const ELEMENTWISE: [&str; 4] = [
+        "org.apache.cassandra.db.marshal.TupleType(",
+        "TupleType(",
+        "org.apache.cassandra.db.marshal.CompositeType(",
+        "CompositeType(",
+    ];
+    const WRAP: [&str; 10] = [
         "org.apache.cassandra.db.marshal.ReversedType(",
         "ReversedType(",
         "org.apache.cassandra.db.marshal.FrozenType(",
@@ -22,8 +28,6 @@ pub(super) fn validate_marshal_tuples(marshal_type: &str) -> crate::error::Resul
         "SetType(",
         "org.apache.cassandra.db.marshal.MapType(",
         "MapType(",
-        "org.apache.cassandra.db.marshal.CompositeType(",
-        "CompositeType(",
     ];
     let mut value = marshal_type.trim().trim_start_matches('[').trim_start();
     while value.starts_with('(') && value.ends_with(')') && value.len() > 2 {
@@ -31,10 +35,10 @@ pub(super) fn validate_marshal_tuples(marshal_type: &str) -> crate::error::Resul
     }
     let malformed = |why: &str| {
         crate::error::Error::schema(format!(
-            "malformed TupleType in SerializationHeader type '{marshal_type}': {why}"
+            "malformed TupleType or CompositeType in SerializationHeader type '{marshal_type}': {why}"
         ))
     };
-    for prefix in TUPLE {
+    for prefix in ELEMENTWISE {
         if let Some(rest) = value.strip_prefix(prefix) {
             let inner =
                 extract_inner_type(rest).ok_or_else(|| malformed("unbalanced parentheses"))?;
@@ -59,7 +63,7 @@ pub(super) fn validate_marshal_tuples(marshal_type: &str) -> crate::error::Resul
         }
         Err(_) => {}
     }
-    // ... and the single-parameter / map / composite wrappers. A recognised wrapper whose
+    // ... and the single-parameter / map wrappers. A recognised wrapper whose
     // parameter list does not close, or that has text after the matching `)`,
     // fails closed: it can hide a tuple claim.
     for prefix in WRAP {

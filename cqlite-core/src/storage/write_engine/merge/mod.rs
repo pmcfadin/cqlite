@@ -97,6 +97,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "write-support")]
 mod header_columns;
+pub(crate) use header_columns::apply_udt_key_marshals;
 #[cfg(feature = "write-support")]
 pub(crate) use header_columns::require_header_columns;
 // `rebuild`'s component writer is compiled out under `tombstones`.

@@ -38,13 +38,13 @@ fn compat(table: &str, changes: &[(&str, &str)]) -> String {
     )
 }
 
-fn fixture(name: &str) -> PathBuf {
+pub(super) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../test-data/fixtures/issue_4753")
         .join(name)
 }
 
-fn inputs(name: &str) -> PathBuf {
+pub(super) fn inputs(name: &str) -> PathBuf {
     let dir = fixture("sstables").join(name);
     assert!(
         dir.join("nb-2-big-Data.db").is_file(),
@@ -55,7 +55,7 @@ fn inputs(name: &str) -> PathBuf {
 }
 
 /// A copy of the fixture's components in `<root>/<relative>`.
-fn copied(root: &Path, name: &str, relative: &str) -> PathBuf {
+pub(super) fn copied(root: &Path, name: &str, relative: &str) -> PathBuf {
     let dir = root.join(relative);
     std::fs::create_dir_all(&dir).expect("mkdir");
     for entry in std::fs::read_dir(inputs(name)).expect("fixture dir") {
@@ -72,7 +72,7 @@ fn cqlite(args: &[&std::ffi::OsStr]) -> Output {
         .expect("spawn cqlite")
 }
 
-fn compact(input: &Path, out: &Path, schema_name: &str, schema: &str) -> Output {
+pub(super) fn compact(input: &Path, out: &Path, schema_name: &str, schema: &str) -> Output {
     let schema_path = out.with_file_name(schema_name);
     std::fs::write(&schema_path, schema).expect("write schema");
     cqlite(&[
@@ -85,7 +85,7 @@ fn compact(input: &Path, out: &Path, schema_name: &str, schema: &str) -> Output 
     ])
 }
 
-fn text(o: &Output) -> String {
+pub(super) fn text(o: &Output) -> String {
     format!(
         "{}{}",
         String::from_utf8_lossy(&o.stdout),
@@ -105,7 +105,7 @@ fn data_dbs(dir: &Path, found: &mut Vec<PathBuf>) {
 }
 
 /// The rows of the one SSTable under `dir`, read with `schema`.
-fn rows(dir: &Path, schema: &Path) -> serde_json::Value {
+pub(super) fn rows(dir: &Path, schema: &Path) -> serde_json::Value {
     let mut found = Vec::new();
     data_dbs(dir, &mut found);
     assert_eq!(found.len(), 1, "{found:?}");
@@ -131,7 +131,13 @@ fn rows(dir: &Path, schema: &Path) -> serde_json::Value {
 /// Compaction succeeds, writes `ro/<table>`, and the output reads back as the input does under
 /// the same schema.
 #[track_caller]
-fn assert_compacts(tmp: &Path, input: &Path, table: &str, name: &str, schema: &str) -> String {
+pub(super) fn assert_compacts(
+    tmp: &Path,
+    input: &Path,
+    table: &str,
+    name: &str,
+    schema: &str,
+) -> String {
     let out = tmp.join(format!("out-{name}"));
     let o = compact(input, &out, name, schema);
     let message = text(&o);
@@ -155,7 +161,7 @@ fn assert_compacts(tmp: &Path, input: &Path, table: &str, name: &str, schema: &s
 }
 
 #[track_caller]
-fn assert_refused(tmp: &Path, input: &Path, name: &str, schema: &str, needles: &[&str]) {
+pub(super) fn assert_refused(tmp: &Path, input: &Path, name: &str, schema: &str, needles: &[&str]) {
     let out = tmp.join(format!("out-{name}"));
     let o = compact(input, &out, name, schema);
     let message = text(&o);

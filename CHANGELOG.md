@@ -98,6 +98,9 @@ CQL write statements that Cassandra rejects are now rejected. These were accepte
   `DateType` as `timestamp` (it was `date`), so reads without a schema no longer fail or return
   wrong values for those columns (#4753).
 
+- `compact` compares a UDT column with the header's `UserType` by keyspace, type name, field names
+  and field types, and compacts a table with a UDT in its partition key (#4753).
+
 Inputs that `compact` accepted before and now refuses:
 
 - no table of the schema file matches the inputs, or several do and the directory name does not

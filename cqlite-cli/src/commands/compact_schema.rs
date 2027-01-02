@@ -14,16 +14,24 @@ use cqlite_core::schema::cql_parser::{
 };
 use cqlite_core::schema::{ClusteringOrder, CqlType, TableSchema};
 use cqlite_core::storage::sstable::generation::{list_generations, Scope, TocPolicy};
+use cqlite_core::storage::write_engine::merge::fully_expired_sstables;
 use std::path::Path;
 use std::sync::Arc;
 
+#[path = "compact_schema_types.rs"]
+mod types;
+use types::{agrees, declared_udt, held_type, normalize, resolve, DeclaredUdt};
+
 /// Every `CREATE TABLE` of a CQL schema file in file order, each with the file-level keyspace
 /// (`CREATE KEYSPACE` / `USE`) in force where it is unqualified, and the names of those that did
-/// not parse.
-pub(crate) fn cql_tables(content: &str) -> (Vec<(TableSchema, String)>, Vec<String>) {
+/// not parse, and its `CREATE TYPE`s.
+pub(crate) fn cql_tables(
+    content: &str,
+) -> (Vec<(TableSchema, String)>, Vec<String>, Vec<DeclaredUdt>) {
     let mut file_keyspace: Option<String> = None;
     let mut tables = Vec::new();
     let mut unparsed = Vec::new();
+    let mut types = Vec::new();
     for stmt in split_cql_statements(content) {
         match classify_statement(&stmt) {
             StatementType::Other(ref kind) if kind == "use" => {
@@ -77,10 +85,13 @@ pub(crate) fn cql_tables(content: &str) -> (Vec<(TableSchema, String)>, Vec<Stri
                 }
                 Err(_) => unparsed.push(statement_table(&stmt)),
             },
+            StatementType::CreateType => {
+                types.extend(declared_udt(&stmt, file_keyspace.as_deref()))
+            }
             _ => {}
         }
     }
-    (tables, unparsed)
+    (tables, unparsed, types)
 }
 
 /// The name Cassandra gives the table: unquoted identifiers fold to lowercase.
@@ -112,21 +123,8 @@ fn statement_table(statement: &str) -> String {
 struct Declared {
     tables: Vec<(TableSchema, String)>,
     unparsed: Vec<String>,
-    /// Unqualified, lowercase names of its `CREATE TYPE` statements; a JSON schema has none.
-    types: Vec<String>,
-}
-
-/// The unqualified names of the `CREATE TYPE` statements of a CQL file.
-fn declared_types(content: &str) -> Vec<String> {
-    split_cql_statements(content)
-        .iter()
-        .filter(|s| matches!(classify_statement(s), StatementType::CreateType))
-        .map(|s| {
-            let name = statement_table(s);
-            let name = name.rsplit('.').next().unwrap_or(&name);
-            name.trim_matches(['"', ';']).to_lowercase()
-        })
-        .collect()
+    /// Its `CREATE TYPE` statements; a JSON schema has none.
+    types: Vec<DeclaredUdt>,
 }
 
 /// The tables of a `--schema` file: every `CREATE TABLE` of a CQL file, or the one of a JSON file.
@@ -152,7 +150,7 @@ fn declared_tables(schema_path: &Path) -> Result<Declared> {
     }
     let content = std::fs::read_to_string(schema_path)
         .with_context(|| format!("Failed to read schema file: {}", schema_path.display()))?;
-    let (tables, unparsed) = cql_tables(&content);
+    let (tables, unparsed, types) = cql_tables(&content);
     if tables.is_empty() {
         bail!(
             "No CREATE TABLE statement found in {}{}",
@@ -163,7 +161,7 @@ fn declared_tables(schema_path: &Path) -> Result<Declared> {
     Ok(Declared {
         tables: deduplicated(tables)?,
         unparsed,
-        types: declared_types(&content),
+        types,
     })
 }
 
@@ -213,85 +211,6 @@ fn directory_identity(dir: &Path) -> Option<(String, Option<String>)> {
         .then(|| (table.to_string(), table_dir.parent().and_then(name)))
 }
 
-/// `frozen<>` matters only outermost (nested types are always frozen), `varchar` is `text`, and a
-/// UDT is compared by its unqualified name.
-fn normalize(parsed: CqlType, nested: bool) -> CqlType {
-    let inner = |t: Box<CqlType>| Box::new(normalize(*t, true));
-    match parsed {
-        CqlType::Frozen(t) => match normalize(*t, true) {
-            t if nested || matches!(t, CqlType::Tuple(_) | CqlType::Vector(..)) => t,
-            t => CqlType::Frozen(Box::new(t)),
-        },
-        CqlType::Varchar => CqlType::Text,
-        CqlType::List(t) => CqlType::List(inner(t)),
-        CqlType::Set(t) => CqlType::Set(inner(t)),
-        CqlType::Map(k, v) => CqlType::Map(inner(k), inner(v)),
-        CqlType::Tuple(ts) => CqlType::Tuple(ts.into_iter().map(|t| normalize(t, true)).collect()),
-        CqlType::Vector(t, n) => CqlType::Vector(inner(t), n),
-        CqlType::Custom(name) => {
-            let name = name.strip_prefix("udt:").unwrap_or(&name);
-            CqlType::Custom(name.rsplit('.').next().unwrap_or(name).to_lowercase())
-        }
-        other => other,
-    }
-}
-
-fn udt_names<'a>(parsed: &'a CqlType, out: &mut Vec<&'a str>) {
-    match parsed {
-        CqlType::Custom(name) => out.push(name),
-        CqlType::Frozen(t) | CqlType::List(t) | CqlType::Set(t) | CqlType::Vector(t, _) => {
-            udt_names(t, out)
-        }
-        CqlType::Map(k, v) => {
-            udt_names(k, out);
-            udt_names(v, out);
-        }
-        CqlType::Tuple(ts) => ts.iter().for_each(|t| udt_names(t, out)),
-        _ => {}
-    }
-}
-
-/// A header type holding a UDT stays in Cassandra's marshal spelling. Compare its frozenness, its
-/// outer kind, and the UDT names (hex in the marshal).
-fn udt_marshal_agrees(marshal: &str, declared: &CqlType) -> bool {
-    let class = |s: &str| {
-        let head = s.split('(').next().unwrap_or(s);
-        head.rsplit('.').next().unwrap_or(head).to_string()
-    };
-    let argument = |s: &str| s.split_once('(').map(|(_, rest)| rest.to_string());
-    let mut held = marshal.to_string();
-    if class(&held) == "ReversedType" {
-        held = argument(&held).unwrap_or_default();
-    }
-    let held_frozen = class(&held) == "FrozenType";
-    if held_frozen {
-        held = argument(&held).unwrap_or_default();
-    }
-    let (declared, declared_frozen) = match declared {
-        CqlType::Frozen(t) => (t.as_ref(), true),
-        t => (t, false),
-    };
-    let kind_agrees = match declared {
-        CqlType::List(_) => class(&held) == "ListType",
-        CqlType::Set(_) => class(&held) == "SetType",
-        CqlType::Map(..) => class(&held) == "MapType",
-        CqlType::Tuple(_) => class(&held) == "TupleType",
-        CqlType::Vector(..) => class(&held) == "VectorType",
-        CqlType::Custom(_) => class(&held) == "UserType",
-        _ => false,
-    };
-    let mut names = Vec::new();
-    udt_names(declared, &mut names);
-    let lower = marshal.to_ascii_lowercase();
-    held_frozen == declared_frozen
-        && kind_agrees
-        && !names.is_empty()
-        && names.iter().all(|name| {
-            let hex: String = name.bytes().map(|b| format!("{b:02x}")).collect();
-            lower.contains(&format!(",{hex},"))
-        })
-}
-
 /// Where a column sits: Cassandra accepts fewer type changes for a key than for a value.
 #[derive(Clone, Copy, PartialEq)]
 enum Role {
@@ -300,22 +219,12 @@ enum Role {
     Value,
 }
 
-/// `ascii` widened to `text`, anywhere inside collections (`UTF8Type.isCompatibleWith`).
-fn ascii_widened(held: &CqlType, declared: &CqlType) -> bool {
-    use CqlType::{Ascii, Frozen, List, Map, Set, Text};
-    match (held, declared) {
-        (Ascii, Text) => true,
-        (List(h), List(d)) | (Set(h), Set(d)) | (Frozen(h), Frozen(d)) => ascii_widened(h, d),
-        (Map(hk, hv), Map(dk, dv)) => ascii_widened(hk, dk) && ascii_widened(hv, dv),
-        _ => held == declared,
-    }
-}
-
 /// `AbstractType.isCompatibleWith` for keys, `isValueCompatibleWith` for values (`BytesType`
 /// overrides both for `ascii`/`text`), limited to the changes whose output is correct: `int` to `varint` is left out because the cells do not decode.
 fn compatible(held: &CqlType, declared: &CqlType, role: Role) -> bool {
     use CqlType::{Ascii, BigInt, Blob, Text, TimeUuid, Timestamp, Uuid};
-    ascii_widened(held, declared)
+    agrees(held, declared, false)
+        || agrees(held, declared, true)
         || matches!((held, declared), (Ascii | Text, Blob))
         || (role == Role::Value
             && matches!(
@@ -325,24 +234,26 @@ fn compatible(held: &CqlType, declared: &CqlType, role: Role) -> bool {
 }
 
 /// The declared type is the header's, or one Cassandra reads the header's cells as.
-fn type_agrees(held: &str, declared: &str, role: Role, types: &[String]) -> bool {
-    let Ok(declared) = CqlType::parse(declared).map(|t| normalize(t, false)) else {
+fn type_agrees(
+    held: &str,
+    declared: &str,
+    role: Role,
+    keyspace: &str,
+    types: &[DeclaredUdt],
+) -> bool {
+    let Ok(declared) = CqlType::parse(declared) else {
         return false;
     };
-    if held.contains(".UserType(") {
-        return udt_marshal_agrees(held, &declared);
-    }
-    let Ok(held) = CqlType::parse(held).map(|t| normalize(t, false)) else {
+    let declared = normalize(resolve(declared, keyspace, types, 0), false);
+    let Some(held) = held_type(held, keyspace) else {
         return false;
     };
     // CQLite's writer spells a column whose UDT it has no definition for as `BytesType` (#929).
-    let mut names = Vec::new();
-    udt_names(&declared, &mut names);
-    held == declared
-        || (held == CqlType::Blob
-            && !names.is_empty()
-            && names.iter().all(|n| types.iter().any(|t| t == n)))
-        || compatible(&held, &declared, role)
+    let udt = match &declared {
+        CqlType::Frozen(t) => matches!(**t, CqlType::Udt(..)),
+        t => matches!(t, CqlType::Udt(..)),
+    };
+    (held == CqlType::Blob && udt) || compatible(&held, &declared, role)
 }
 
 /// A UDT inside a tuple reaches here converted element by element; no schema type matches it, and
@@ -388,7 +299,7 @@ fn partition_types(held: &[ColumnInfo]) -> Vec<&str> {
 fn mismatches(
     table: &TableSchema,
     held: &SSTableStatistics,
-    types: &[String],
+    types: &[DeclaredUdt],
     json: bool,
 ) -> Vec<String> {
     let mut out = Vec::new();
@@ -413,7 +324,9 @@ fn mismatches(
         }
         let order = |d: bool| if d { " DESC" } else { "" };
         for ((held, held_desc), (name, data_type, descending)) in held.into_iter().zip(declared) {
-            if !type_agrees(held, data_type, role, types) || held_desc != descending {
+            if !type_agrees(held, data_type, role, &table.keyspace, types)
+                || held_desc != descending
+            {
                 let note = if json && held_desc && !descending {
                     " (a JSON schema cannot declare a DESC clustering column; use a CQL CREATE \
                      TABLE with CLUSTERING ORDER BY, or the output header would say ascending)"
@@ -459,7 +372,13 @@ fn mismatches(
             || clustering.iter().any(|k| k.name == h.name);
         match table.columns.iter().find(|c| c.name == h.name) {
             Some(c) if !is_key && c.is_static == h.is_static => {
-                if !type_agrees(&h.column_type, &c.data_type, Role::Value, types) {
+                if !type_agrees(
+                    &h.column_type,
+                    &c.data_type,
+                    Role::Value,
+                    &table.keyspace,
+                    types,
+                ) {
                     out.push(format!(
                         "column '{}' is {} in the schema, {} in the input{}",
                         h.name,
@@ -469,17 +388,25 @@ fn mismatches(
                     ));
                 }
             }
+            Some(c) if !is_key => {
+                let kind = |s: bool| if s { "static" } else { "regular" };
+                out.push(format!(
+                    "column '{}' is {} in the input, {} in the schema{}",
+                    h.name,
+                    kind(h.is_static),
+                    kind(c.is_static),
+                    if json && h.is_static {
+                        " (a JSON schema cannot declare a static column; use a CQL CREATE TABLE)"
+                    } else {
+                        ""
+                    }
+                ))
+            }
             // A static column the schema no longer has is re-added from the header (#850).
             None if h.is_static && !is_key => {}
             Some(_) => out.push(format!(
-                "column '{}' is {} in the input but not in the schema{}",
-                h.name,
-                if h.is_static { "static" } else { "regular" },
-                if json && h.is_static {
-                    " (a JSON schema cannot declare a static column; use a CQL CREATE TABLE)"
-                } else {
-                    ""
-                }
+                "column '{}' is a key in the schema, not in the input",
+                h.name
             )),
             None => match table
                 .columns
@@ -500,11 +427,14 @@ fn mismatches(
 
 const MISSING: &str = "is not in the schema";
 
+struct InputHeader {
+    data_db: std::path::PathBuf,
+    name: String,
+    stats: Arc<SSTableStatistics>,
+}
+
 /// The `Statistics.db` of every input, through the generation module's trusted accessor.
-fn input_headers(
-    input_dir: &Path,
-    inputs: &[std::path::PathBuf],
-) -> Result<Vec<(String, Arc<SSTableStatistics>)>> {
+fn input_headers(input_dir: &Path, inputs: &[std::path::PathBuf]) -> Result<Vec<InputHeader>> {
     let listing = list_generations(input_dir, &Scope::Live, TocPolicy::Refuse)
         .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", input_dir.display()))?;
     listing
@@ -527,9 +457,30 @@ fn input_headers(
                     g.base_name()
                 );
             }
-            Ok((g.base_name(), stats))
+            Ok(InputHeader {
+                data_db: g
+                    .component_path("Data.db")
+                    .map(Path::to_path_buf)
+                    .unwrap_or_default(),
+                name: g.base_name(),
+                stats,
+            })
         })
         .collect()
+}
+
+/// The inputs the compaction drops whole: they are never decoded, so what they hold cannot be
+/// lost. The drop needs `--major` and `--gc-before`, as in core. Empty when every input expired,
+/// as one of them is then still merged.
+fn dropped_whole(
+    inputs: &[std::path::PathBuf],
+    drop_before: Option<i64>,
+) -> Vec<std::path::PathBuf> {
+    let dropped = fully_expired_sstables(inputs, &[], drop_before);
+    if dropped.len() == inputs.len() {
+        return Vec::new();
+    }
+    dropped
 }
 
 /// The table of `schema_path` that the inputs belong to; an error names the candidates and why
@@ -538,6 +489,7 @@ pub(crate) fn select_compaction_table(
     schema_path: &Path,
     input_dir: &Path,
     inputs: &[std::path::PathBuf],
+    drop_before: Option<i64>,
 ) -> Result<TableSchema> {
     let Declared {
         tables,
@@ -554,13 +506,17 @@ pub(crate) fn select_compaction_table(
     let file = schema_path.display();
     let dir = input_dir.display();
 
+    let dropped = dropped_whole(inputs, drop_before);
     let mut fitting = Vec::new();
     let mut rejected = Vec::new();
     for (table, name) in tables {
-        let why = headers.iter().find_map(|(input, stats)| {
-            let why = mismatches(&table, stats, &types, json);
-            (!why.is_empty()).then(|| format!("{input}: {}", why.join(", ")))
-        });
+        let why = headers
+            .iter()
+            .filter(|h| !dropped.contains(&h.data_db))
+            .find_map(|h| {
+                let why = mismatches(&table, &h.stats, &types, json);
+                (!why.is_empty()).then(|| format!("{}: {}", h.name, why.join(", ")))
+            });
         match why {
             Some(why) => rejected.push(format!("{} ({why})", label(&table))),
             None => fitting.push((table, name)),

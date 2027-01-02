@@ -411,6 +411,7 @@ pub async fn handle_compact(args: &crate::cli_types::CompactArgs) -> Result<Comp
         &args.schema,
         &args.input_dir,
         &inputs,
+        args.gc_before.filter(|_| compact_purge_safe(args)),
     )?;
     // #929: a bare-name UDT column added after the input SSTables were written is
     // absent from every input header; supply a registry built from the schema
