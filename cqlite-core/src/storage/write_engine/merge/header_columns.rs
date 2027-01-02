@@ -66,56 +66,6 @@ pub(crate) fn require_header_columns(
 pub fn parse_header_marshal_type(marshal: &str) -> crate::Result<crate::schema::CqlType> {
     crate::storage::sstable::reader::parsing::row_decoder::V5CompressedLegacyParser::parse_cassandra_type(marshal)
 }
-/// Give each partition-key column holding a UDT the exact `UserType(..)` marshal of the inputs'
-/// header, as the regular UDT columns get (#929): the output header is rendered from the schema,
-/// and a UDT name alone does not render to the type the key bytes are (#4753).
-pub(crate) fn apply_udt_key_marshals(schema: &mut TableSchema, inputs: &InputStats) {
-    let Some(stats) = inputs.iter().find_map(|input| input.statistics().ok()) else {
-        return;
-    };
-    let held = match stats.serialization_header_partition_keys.as_slice() {
-        [only] => match only
-            .column_type
-            .strip_prefix("composite<")
-            .and_then(|s| s.strip_suffix('>'))
-        {
-            Some(inner) => split_components(inner),
-            None => vec![only.column_type.as_str()],
-        },
-        many => many.iter().map(|c| c.column_type.as_str()).collect(),
-    };
-    if held.len() != schema.partition_keys.len() {
-        return;
-    }
-    for key in &mut schema.partition_keys {
-        let Some(marshal) = held.get(key.position).filter(|m| m.contains(".UserType(")) else {
-            continue;
-        };
-        key.data_type = (*marshal).to_string();
-        if let Some(column) = schema.columns.iter_mut().find(|c| c.name == key.name) {
-            column.data_type = (*marshal).to_string();
-        }
-    }
-}
-
-/// `a, b<c, d>` at its top-level commas; marshal parentheses nest too.
-fn split_components(list: &str) -> Vec<&str> {
-    let (mut depth, mut start, mut parts) = (0i32, 0, Vec::new());
-    for (i, c) in list.char_indices() {
-        match c {
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth -= 1,
-            ',' if depth == 0 => {
-                parts.push(list[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(list[start..].trim());
-    parts
-}
-
 /// The check for a `Statistics.db` rebuild of `data_db`. With no usable header, the usual reason
 /// to rebuild one, there is nothing to compare against, so this only warns.
 #[cfg(not(feature = "tombstones"))]

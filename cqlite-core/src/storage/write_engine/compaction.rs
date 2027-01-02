@@ -177,19 +177,21 @@ impl WriteEngine {
         // no such column exists.
         let mut effective_schema =
             merge::effective_compaction_schema_in(&self.config.schema, &inputs);
-        merge::apply_udt_key_marshals(&mut effective_schema, &inputs); // #4753
-                                                                       // #929: normalize bare-name UDT columns to their UserType(...) marshal on
-                                                                       // the EFFECTIVE (decode) schema by copying each column's exact UserType
-                                                                       // marshal from the input headers. The compaction reader decides complex-
-                                                                       // vs-simple from this schema's `data_type` (is_complex_column), so a bare
-                                                                       // name would make it misdecode/drop pre-existing per-field UDT cells
-                                                                       // (roborev #1009/#1013/#1015/#1017/#1019/#1021). Derived ENTIRELY from the
-                                                                       // input headers, so it runs unconditionally (a registry is needed only at
-                                                                       // flush time); errors on a mixed encoding rather than corrupting.
-                                                                       // `write_schema` derives from this via `for_compaction_output`. The
-                                                                       // configured registry handles a UDT column added after the inputs were
-                                                                       // written (absent from every input header) so the output is not emitted
-                                                                       // as a bare/BytesType column (roborev #1023).
+        let registry = self.config.udt_registry.as_ref();
+        merge::apply_udt_key_marshals(&mut effective_schema, &inputs, registry)?; // #4753
+
+        // #929: normalize bare-name UDT columns to their UserType(...) marshal on
+        // the EFFECTIVE (decode) schema by copying each column's exact UserType
+        // marshal from the input headers. The compaction reader decides complex-
+        // vs-simple from this schema's `data_type` (is_complex_column), so a bare
+        // name would make it misdecode/drop pre-existing per-field UDT cells
+        // (roborev #1009/#1013/#1015/#1017/#1019/#1021). Derived ENTIRELY from the
+        // input headers, so it runs unconditionally (a registry is needed only at
+        // flush time); errors on a mixed encoding rather than corrupting.
+        // `write_schema` derives from this via `for_compaction_output`. The
+        // configured registry handles a UDT column added after the inputs were
+        // written (absent from every input header) so the output is not emitted
+        // as a bare/BytesType column (roborev #1023).
         merge::apply_udt_marshals_from_inputs_in(
             &mut effective_schema,
             &inputs,

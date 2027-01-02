@@ -32,3 +32,6 @@ public class Gen {
 
 `nested`, `containers` and `cpk` (UDT columns, nested UDTs, a UDT in a composite partition key)
 were generated the same way on a Freeside cluster.
+
+`cpk_renamed`, `cpk_retyped` and `cpk_extra` are `cpk`'s table with another `ro.addr` (a renamed
+field, another field type, one field more); `lexical` has a `LexicalUUIDType` clustering column.

@@ -113,6 +113,10 @@ Inputs that `compact` accepted before and now refuses:
 - a UDT inside a tuple (the output could not be read back);
 - a type name the CQL file does not declare with `CREATE TYPE`, on a column the input holds as
   `blob`;
+- inputs whose partition keys are typed differently (a UDT field type or count; renamed fields
+  are accepted);
+- a `LexicalUUIDType` clustering column or collection element declared as `uuid` (it does not
+  sort as one);
 - a `DESC` clustering column or a static column described by a JSON schema;
 - a CQL file with a `CREATE TABLE` that does not parse, for inputs outside a `<table>-<id>`
   directory.

@@ -359,7 +359,7 @@ fn convert_marshal_type_to_cql(marshal_type: &str) -> String {
         "Bytes" => "blob".to_string(),
         "Ascii" => "ascii".to_string(),
         "InetAddress" => "inet".to_string(),
-        "UUID" | "LexicalUUID" => "uuid".to_string(),
+        "UUID" => "uuid".to_string(),
         "TimeUUID" | "LegacyTimeUUID" => "timeuuid".to_string(),
         "Duration" => "duration".to_string(),
         "Time" => "time".to_string(),

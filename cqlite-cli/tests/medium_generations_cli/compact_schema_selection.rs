@@ -432,6 +432,9 @@ fn salvage_and_rebuild_refuse_a_schema_that_lacks_an_input_column() {
         let message = text(&o);
         assert!(!o.status.success(), "{verb}: {message}");
         assert!(message.contains("'v' (regular)"), "{verb}: {message}");
+        // Nothing is damaged, so nothing sends the user to `verify`.
+        assert!(!message.contains("verify --mode"), "{verb}: {message}");
+        assert!(message.contains("dropped_columns"), "{verb}: {message}");
         let written = walk(&out)
             .into_iter()
             .filter(|p| p.to_string_lossy().ends_with(".db"))

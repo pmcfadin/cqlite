@@ -135,12 +135,46 @@ pub(super) fn held_type(held: &str, keyspace: &str) -> Option<CqlType> {
             let named = args.split(',').next().unwrap_or_default().trim();
             !unset(keyspace) && !named.eq_ignore_ascii_case(keyspace)
         });
-    if foreign {
+    // It orders unlike the `uuid` it would be declared as (`compact_schema::compatible`).
+    if foreign || held.contains(&format!("{MARSHAL}LexicalUUIDType")) {
         return None;
     }
     parse_header_marshal_type(held)
         .ok()
         .map(|t| normalize(t, false))
+}
+
+pub(super) fn holds_udt(t: &CqlType) -> bool {
+    match t {
+        CqlType::Udt(..) => true,
+        CqlType::Frozen(t) | CqlType::List(t) | CqlType::Set(t) | CqlType::Vector(t, _) => {
+            holds_udt(t)
+        }
+        CqlType::Map(k, v) => holds_udt(k) || holds_udt(v),
+        CqlType::Tuple(ts) => ts.iter().any(holds_udt),
+        _ => false,
+    }
+}
+
+/// `t` without its UDT field names.
+pub(super) fn unnamed(t: CqlType) -> CqlType {
+    let boxed = |t: Box<CqlType>| Box::new(unnamed(*t));
+    match t {
+        CqlType::Udt(name, fields) => CqlType::Udt(
+            name,
+            fields
+                .into_iter()
+                .map(|(_, t)| (String::new(), unnamed(t)))
+                .collect(),
+        ),
+        CqlType::Frozen(t) => CqlType::Frozen(boxed(t)),
+        CqlType::List(t) => CqlType::List(boxed(t)),
+        CqlType::Set(t) => CqlType::Set(boxed(t)),
+        CqlType::Vector(t, n) => CqlType::Vector(boxed(t), n),
+        CqlType::Map(k, v) => CqlType::Map(boxed(k), boxed(v)),
+        CqlType::Tuple(ts) => CqlType::Tuple(ts.into_iter().map(unnamed).collect()),
+        other => other,
+    }
 }
 
 /// `held` is `declared`, or, with `widen`, differs only by `ascii` read as `text` inside

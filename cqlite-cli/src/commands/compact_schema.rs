@@ -14,13 +14,15 @@ use cqlite_core::schema::cql_parser::{
 };
 use cqlite_core::schema::{ClusteringOrder, CqlType, TableSchema};
 use cqlite_core::storage::sstable::generation::{list_generations, Scope, TocPolicy};
-use cqlite_core::storage::write_engine::merge::fully_expired_sstables;
+use cqlite_core::storage::write_engine::merge::{
+    fully_expired_sstables, require_one_partition_key_layout,
+};
 use std::path::Path;
 use std::sync::Arc;
 
 #[path = "compact_schema_types.rs"]
 mod types;
-use types::{agrees, declared_udt, held_type, normalize, resolve, DeclaredUdt};
+use types::{agrees, declared_udt, held_type, holds_udt, normalize, resolve, unnamed, DeclaredUdt};
 
 /// Every `CREATE TABLE` of a CQL schema file in file order, each with the file-level keyspace
 /// (`CREATE KEYSPACE` / `USE`) in force where it is unqualified, and the names of those that did
@@ -222,9 +224,12 @@ enum Role {
 /// `AbstractType.isCompatibleWith` for keys, `isValueCompatibleWith` for values (`BytesType`
 /// overrides both for `ascii`/`text`), limited to the changes whose output is correct: `int` to `varint` is left out because the cells do not decode.
 fn compatible(held: &CqlType, declared: &CqlType, role: Role) -> bool {
-    use CqlType::{Ascii, BigInt, Blob, Text, TimeUuid, Timestamp, Uuid};
-    agrees(held, declared, false)
-        || agrees(held, declared, true)
+    use CqlType::{Ascii, BigInt, Blob, Custom, Text, TimeUuid, Timestamp, Uuid};
+    agrees(held, declared, true)
+        // `LexicalUUIDType` orders unlike `UUIDType`, which a value never shows.
+        || (role == Role::Value
+            && *declared == Uuid
+            && matches!(held, Custom(name) if name == "lexicaluuid"))
         || matches!((held, declared), (Ascii | Text, Blob))
         || (role == Role::Value
             && matches!(
@@ -248,6 +253,10 @@ fn type_agrees(
     let Some(held) = held_type(held, keyspace) else {
         return false;
     };
+    // A key's UDT can only have had fields renamed (see core's `merge::key_types`).
+    if role == Role::PartitionKey && holds_udt(&declared) {
+        return unnamed(held) == unnamed(declared);
+    }
     // CQLite's writer spells a column whose UDT it has no definition for as `BytesType` (#929).
     let udt = match &declared {
         CqlType::Frozen(t) => matches!(**t, CqlType::Udt(..)),
@@ -497,6 +506,10 @@ pub(crate) fn select_compaction_table(
         types,
     } = declared_tables(schema_path)?;
     let headers = input_headers(input_dir, inputs)?;
+    let dropped = dropped_whole(inputs, drop_before);
+    let mut merged = inputs.to_vec();
+    merged.retain(|input| !dropped.contains(input));
+    require_one_partition_key_layout(&merged)?;
     let json = !is_cql(
         schema_path
             .extension()
@@ -506,7 +519,6 @@ pub(crate) fn select_compaction_table(
     let file = schema_path.display();
     let dir = input_dir.display();
 
-    let dropped = dropped_whole(inputs, drop_before);
     let mut fitting = Vec::new();
     let mut rejected = Vec::new();
     for (table, name) in tables {

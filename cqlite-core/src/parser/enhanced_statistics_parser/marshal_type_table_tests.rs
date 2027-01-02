@@ -5,7 +5,7 @@ use super::marshal_type::convert_marshal_type_to_cql_checked;
 
 const PACKAGE: &str = "org.apache.cassandra.db.marshal.";
 
-const NATIVE: [(&str, &str); 25] = [
+const NATIVE: [(&str, &str); 24] = [
     ("AsciiType", "ascii"),
     ("LongType", "bigint"),
     ("BytesType", "blob"),
@@ -29,8 +29,8 @@ const NATIVE: [(&str, &str); 25] = [
     ("IntegerType", "varint"),
     // Not in `Native`: `DateType.asCQL3Type()` is TIMESTAMP (the legacy 8-byte millis type).
     ("DateType", "timestamp"),
-    // 16-byte UUID layouts that differ from `uuid`/`timeuuid` only in ordering.
-    ("LexicalUUIDType", "uuid"),
+    // Orders as a `timeuuid` does. `LexicalUUIDType` does not order as `uuid` and has no CQL
+    // type, so it keeps its own name.
     ("LegacyTimeUUIDType", "timeuuid"),
     (
         "VectorType(org.apache.cassandra.db.marshal.FloatType , 3)",

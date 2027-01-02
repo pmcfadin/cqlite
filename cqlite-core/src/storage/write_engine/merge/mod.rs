@@ -97,11 +97,14 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "write-support")]
 mod header_columns;
-pub(crate) use header_columns::apply_udt_key_marshals;
+mod key_types;
 #[doc(hidden)]
 pub use header_columns::parse_header_marshal_type;
 #[cfg(feature = "write-support")]
 pub(crate) use header_columns::require_header_columns;
+pub(crate) use key_types::apply_udt_key_marshals;
+#[doc(hidden)]
+pub use key_types::require_one_partition_key_layout;
 // `rebuild`'s component writer is compiled out under `tombstones`.
 #[cfg(all(feature = "write-support", not(feature = "tombstones")))]
 pub(crate) use header_columns::require_header_columns_to_rebuild;

@@ -6,7 +6,7 @@
 
 use tempfile::TempDir;
 
-use crate::compact_schema_types::{assert_compacts, assert_refused, inputs};
+use crate::compact_schema_types::{assert_compacts, assert_refused, compact, copied, inputs, text};
 
 const ADDR: &str = "CREATE TYPE ro.addr (n int, s text);";
 const WRAPPER: &str = "CREATE TYPE ro.wrapper (a frozen<addr>, n int);";
@@ -101,4 +101,68 @@ fn a_udt_in_a_composite_partition_key_is_accepted() {
                  PRIMARY KEY ((pk, k), ck));";
     let schema = format!("{ADDR}\n{table}\n");
     assert_compacts(tmp.path(), &inputs("cpk"), "t", "cpk.cql", &schema);
+}
+
+/// Generation 2 and 3 of one directory, from two fixtures.
+fn two_inputs(root: &std::path::Path, first: &str, second: &str) -> std::path::PathBuf {
+    let dir = copied(root, first, &format!("{first}-{second}"));
+    for entry in std::fs::read_dir(inputs(second)).expect("fixture dir") {
+        let entry = entry.expect("entry");
+        let name = entry
+            .file_name()
+            .to_string_lossy()
+            .replace("nb-2-", "nb-3-");
+        std::fs::copy(entry.path(), dir.join(name)).expect("copy");
+    }
+    dir
+}
+
+const KEYED: &str =
+    "CREATE TABLE ro.t (pk int, k frozen<addr>, ck int, v text, PRIMARY KEY ((pk, k), ck));";
+
+#[test]
+fn inputs_whose_key_udts_differ_are_refused_naming_both() {
+    let tmp = TempDir::new().expect("tmp");
+    let schema = format!("{ADDR}\n{KEYED}\n");
+    let needles = [
+        "nb-2-big-Data.db",
+        "nb-3-big-Data.db",
+        "LongType",
+        "Int32Type",
+    ];
+    for (name, first, second) in [
+        ("old-first.cql", "cpk", "cpk_retyped"),
+        ("new-first.cql", "cpk_retyped", "cpk"),
+    ] {
+        let dir = two_inputs(tmp.path(), first, second);
+        assert_refused(tmp.path(), &dir, name, &schema, &needles);
+    }
+}
+
+#[test]
+fn a_renamed_field_in_a_key_udt_compacts_in_either_order() {
+    let tmp = TempDir::new().expect("tmp");
+    let schema = format!("CREATE TYPE ro.addr (n int, label text);\n{KEYED}\n");
+    for (name, first, second) in [
+        ("old-first.cql", "cpk", "cpk_renamed"),
+        ("new-first.cql", "cpk_renamed", "cpk"),
+    ] {
+        let dir = two_inputs(tmp.path(), first, second);
+        let out = tmp.path().join(format!("out-{name}"));
+        let o = compact(&dir, &out, name, &schema);
+        assert!(o.status.success(), "{}", text(&o));
+    }
+}
+
+#[test]
+fn a_lexical_uuid_is_not_ordered_as_a_uuid() {
+    let tmp = TempDir::new().expect("tmp");
+    let cql = "CREATE TABLE ro.t (pk int, ck uuid, v text, PRIMARY KEY (pk, ck));";
+    assert_refused(
+        tmp.path(),
+        &inputs("lexical"),
+        "lexical.cql",
+        cql,
+        &["'ck'", "lexicaluuid"],
+    );
 }
