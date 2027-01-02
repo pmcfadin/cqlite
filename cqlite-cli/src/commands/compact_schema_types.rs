@@ -1,6 +1,8 @@
 //! The type comparison of `compact`'s table selection (see `compact_schema`): both sides become
 //! one [`CqlType`] tree, with a UDT's name and fields, and are compared node by node.
 
+use std::collections::HashMap;
+
 use cqlite_core::schema::cql_parser::parse_create_type;
 use cqlite_core::schema::CqlType;
 use cqlite_core::storage::write_engine::merge::parse_header_marshal_type;
@@ -44,6 +46,112 @@ fn unset(keyspace: &str) -> bool {
     matches!(keyspace, "" | "unknown" | "default")
 }
 
+/// The type `spelled` names in `keyspace`, if the file declares it.
+fn lookup<'a>(spelled: &str, keyspace: &str, types: &'a [DeclaredUdt]) -> Option<&'a DeclaredUdt> {
+    let name = spelled.strip_prefix("udt:").unwrap_or(spelled);
+    let (qualifier, name) = match name.rsplit_once('.') {
+        Some((q, n)) => (Some(q.trim_matches('"')), n),
+        None => (None, name),
+    };
+    let name = match name.strip_prefix('"') {
+        Some(quoted) => quoted.trim_end_matches('"').to_string(),
+        None => name.to_lowercase(),
+    };
+    let here = |k: &str| unset(keyspace) || k.eq_ignore_ascii_case(keyspace);
+    types.iter().find(|t| {
+        t.name == name && qualifier.is_none_or(here) && t.keyspace.as_deref().is_none_or(here)
+    })
+}
+
+fn field_type(data_type: &str) -> CqlType {
+    CqlType::parse(data_type).unwrap_or_else(|_| CqlType::Custom(data_type.to_string()))
+}
+
+/// The most types one UDT may expand to with every UDT inside it written out: [`resolve`] builds
+/// that tree, which grows with the product of the fan-outs.
+const MAX_EXPANDED_TYPES: usize = 10_000;
+const MAX_UDT_NESTING: usize = 64;
+
+/// Refuse a `CREATE TYPE` that [`resolve`] cannot expand in `keyspace`: one that refers to itself,
+/// or one that expands past [`MAX_EXPANDED_TYPES`].
+pub(super) fn check_udt_expansion(types: &[DeclaredUdt], keyspace: &str) -> Result<(), String> {
+    let mut sizes = HashMap::new();
+    for udt in types {
+        udt_size(udt, keyspace, types, &mut sizes, &mut Vec::new())?;
+    }
+    Ok(())
+}
+
+/// The types in `udt`'s expansion; `sizes` holds the ones already counted, by name.
+fn udt_size(
+    udt: &DeclaredUdt,
+    keyspace: &str,
+    types: &[DeclaredUdt],
+    sizes: &mut HashMap<String, usize>,
+    path: &mut Vec<String>,
+) -> Result<usize, String> {
+    if let Some(size) = sizes.get(&udt.name) {
+        return Ok(*size);
+    }
+    if path.contains(&udt.name) {
+        return Err(format!(
+            "type '{}' refers to itself ({} -> {})",
+            udt.name,
+            path.join(" -> "),
+            udt.name
+        ));
+    }
+    if path.len() >= MAX_UDT_NESTING {
+        return Err(format!(
+            "type '{}' is nested more than {MAX_UDT_NESTING} types deep",
+            udt.name
+        ));
+    }
+    path.push(udt.name.clone());
+    let mut size = 1usize;
+    for (_, data_type) in &udt.fields {
+        let field = field_type(data_type);
+        size = size.saturating_add(type_size(&field, keyspace, types, sizes, path)?);
+        if size > MAX_EXPANDED_TYPES {
+            return Err(format!(
+                "type '{}' expands to more than {MAX_EXPANDED_TYPES} types",
+                udt.name
+            ));
+        }
+    }
+    path.pop();
+    sizes.insert(udt.name.clone(), size);
+    Ok(size)
+}
+
+fn type_size(
+    parsed: &CqlType,
+    keyspace: &str,
+    types: &[DeclaredUdt],
+    sizes: &mut HashMap<String, usize>,
+    path: &mut Vec<String>,
+) -> Result<usize, String> {
+    let inner: Vec<&CqlType> = match parsed {
+        CqlType::Custom(spelled) => {
+            return match lookup(spelled, keyspace, types) {
+                Some(udt) => udt_size(udt, keyspace, types, sizes, path),
+                None => Ok(1),
+            }
+        }
+        CqlType::Frozen(t) | CqlType::List(t) | CqlType::Set(t) | CqlType::Vector(t, _) => {
+            vec![t]
+        }
+        CqlType::Map(k, v) => vec![k, v],
+        CqlType::Tuple(ts) => ts.iter().collect(),
+        _ => Vec::new(),
+    };
+    let mut total = 1usize;
+    for t in inner {
+        total = total.saturating_add(type_size(t, keyspace, types, sizes, path)?);
+    }
+    Ok(total)
+}
+
 /// Replace each UDT name with its definition in `keyspace`; a name with none stays a
 /// [`CqlType::Custom`], which no header UDT equals.
 pub(super) fn resolve(
@@ -56,32 +164,13 @@ pub(super) fn resolve(
     let boxed = |t: Box<CqlType>| Box::new(inner(*t));
     match parsed {
         CqlType::Custom(spelled) => {
-            let name = spelled.strip_prefix("udt:").unwrap_or(&spelled);
-            let (qualifier, name) = match name.rsplit_once('.') {
-                Some((q, n)) => (Some(q.trim_matches('"')), n),
-                None => (None, name),
-            };
-            let name = match name.strip_prefix('"') {
-                Some(quoted) => quoted.trim_end_matches('"').to_string(),
-                None => name.to_lowercase(),
-            };
-            let here = |k: &str| unset(keyspace) || k.eq_ignore_ascii_case(keyspace);
-            let found = types.iter().find(|t| {
-                t.name == name
-                    && qualifier.is_none_or(here)
-                    && t.keyspace.as_deref().is_none_or(here)
-            });
             // Cassandra has no recursive types; the bound is against a file that claims one.
-            match found {
+            match lookup(&spelled, keyspace, types) {
                 Some(udt) if depth < 16 => CqlType::Udt(
                     udt.name.clone(),
                     udt.fields
                         .iter()
-                        .map(|(field, data_type)| {
-                            let parsed = CqlType::parse(data_type)
-                                .unwrap_or_else(|_| CqlType::Custom(data_type.clone()));
-                            (field.clone(), inner(parsed))
-                        })
+                        .map(|(field, data_type)| (field.clone(), inner(field_type(data_type))))
                         .collect(),
                 ),
                 _ => CqlType::Custom(spelled),

@@ -113,6 +113,7 @@ Inputs that `compact` accepted before and now refuses:
   key, `timeuuid` to `uuid` and between `timestamp` and `bigint` (for example `inet` or `varint` as
   `blob`, `timeuuid` as `uuid` inside a collection or a key);
 - a UDT inside a tuple (the output could not be read back);
+- a schema file whose `CREATE TYPE`s refer to themselves or expand without bound;
 - a type name the CQL file does not declare with `CREATE TYPE`, on a column the input holds as
   `blob`;
 - inputs whose partition keys are typed differently (a UDT field type or count; renamed fields

@@ -20,9 +20,15 @@ use cqlite_core::storage::write_engine::merge::{
 use std::path::Path;
 use std::sync::Arc;
 
+#[path = "compact_schema_comments.rs"]
+mod comments;
 #[path = "compact_schema_types.rs"]
 mod types;
-use types::{agrees, declared_udt, held_type, holds_udt, normalize, resolve, unnamed, DeclaredUdt};
+use comments::without_comments;
+use types::{
+    agrees, check_udt_expansion, declared_udt, held_type, holds_udt, normalize, resolve, unnamed,
+    DeclaredUdt,
+};
 
 /// Every `CREATE TABLE` of a CQL schema file in file order, each with the file-level keyspace
 /// (`CREATE KEYSPACE` / `USE`) in force where it is unqualified, and the names of those that did
@@ -35,6 +41,7 @@ pub(crate) fn cql_tables(
     let mut unparsed = Vec::new();
     let mut types = Vec::new();
     for stmt in split_cql_statements(content) {
+        let stmt = without_comments(&stmt);
         match classify_statement(&stmt) {
             StatementType::Other(ref kind) if kind == "use" => {
                 let name = stmt
@@ -172,13 +179,17 @@ fn declared_tables(schema_path: &Path) -> Result<Declared> {
             skipped_note(&unparsed)
         );
     }
+    for (table, _) in &tables {
+        check_udt_expansion(&types, &table.keyspace)
+            .map_err(|why| anyhow::anyhow!("cannot use {}: {why}", schema_path.display()))?;
+    }
     Ok(Declared {
         tables: deduplicated(tables)?,
         unparsed,
         types,
         alters_types: split_cql_statements(&content)
             .iter()
-            .any(|s| is_alter_type(s)),
+            .any(|s| is_alter_type(&without_comments(s))),
     })
 }
 

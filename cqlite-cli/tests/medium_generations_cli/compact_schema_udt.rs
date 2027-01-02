@@ -251,3 +251,49 @@ fn a_field_added_by_alter_type_is_named_as_unread() {
         &needles,
     );
 }
+
+/// Expanding such a type would not end, or would exhaust memory.
+#[test]
+fn a_type_that_cannot_be_expanded_is_refused() {
+    let tmp = TempDir::new().expect("tmp");
+    let table = nested("t", "wrapper");
+    let cyclic = "CREATE TYPE ro.a (w frozen<b>, x frozen<b>);\n\
+                  CREATE TYPE ro.b (y frozen<a>, z list<frozen<a>>);";
+    // Twenty types, each holding two of the next: a million leaves.
+    let wide: String = (0..20)
+        .map(|i| {
+            format!(
+                "CREATE TYPE ro.t{i} (a frozen<t{n}>, b frozen<t{n}>);\n",
+                n = i + 1
+            )
+        })
+        .collect::<String>()
+        + "CREATE TYPE ro.t20 (n int);";
+    for (name, types, needle) in [
+        ("cyclic.cql", cyclic.to_string(), "refers to itself"),
+        ("wide.cql", wide, "expands to more than"),
+    ] {
+        let schema = format!("{ADDR}\n{WRAPPER}\n{types}\n{table}\n");
+        assert_refused(tmp.path(), &inputs("nested"), name, &schema, &[needle]);
+    }
+}
+
+/// A comment is not part of the statement it sits in.
+#[test]
+fn comments_are_not_read_as_names() {
+    let tmp = TempDir::new().expect("tmp");
+    // The quoted word would keep `Addr` from folding to `addr`.
+    let schema = format!(
+        "-- the \"Addr\" type\nCREATE TYPE ro.Addr (n int, s text);\n{WRAPPER}\n{}\n",
+        nested("t", "wrapper")
+    );
+    assert_compacts(tmp.path(), &inputs("nested"), "t", "folded.cql", &schema);
+    let broken = "-- users table\n/* old */ CREATE TABLE ro.broken (pk int PRIMARY KEY, v map<);";
+    assert_refused(
+        tmp.path(),
+        &inputs("nested"),
+        "broken.cql",
+        broken,
+        &["did not parse", "ro.broken"],
+    );
+}
