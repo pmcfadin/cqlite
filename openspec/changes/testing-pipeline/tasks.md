@@ -29,7 +29,8 @@ Until the cutover in phase 5, the local full gate stays the gate of record.
       `docs/development/testing-pipeline-consolidation-part2.md`. Not yet folded: #953 and #2684 (isolation), #3790 (mixed tiers).)
 - [ ] 2.2 Fold the 143 `issue_*` binaries with fewer than 3 tests into themed binaries. (Part A: 39 of 122 core binaries
       into six themed binaries, see `docs/development/testing-pipeline-consolidation-small-a.md`.)
-- [ ] 2.3 Compile `cqlite-cli` lib and bin once.
+- [x] 2.3 Compile `cqlite-cli` lib and bin once. (Figures in
+      `docs/development/testing-pipeline-consolidation-cli-compile.md`.)
 - [x] 2.4 `autotests = false` on root `cqlite`; decide each of its 13 never-run binaries. (Owner decisions
       2026-12-16: 8 deleted (33 compiled tests: P0_4_modern_format_tests, cache_metrics_test, the three
       schema_discovery/schema_integration files, security_integration_tests, sstable_reading_validation,

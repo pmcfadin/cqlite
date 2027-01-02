@@ -47,12 +47,12 @@ pub async fn execute_info_command(
     let detected_version = if auto_detect {
         match detect_sstable_version(&sstable_path.to_path_buf()) {
             Ok(version) => {
-                info!("Auto-detected SSTable version: {}", version);
+                info!(target: "cqlite::commands::info", "Auto-detected SSTable version: {}", version);
                 pb.set_message("Version detected");
                 Some(version)
             }
             Err(e) => {
-                warn!("Failed to auto-detect version: {}", e);
+                warn!(target: "cqlite::commands::info", "Failed to auto-detect version: {}", e);
                 pb.set_message("Version detection failed");
                 None
             }
@@ -65,7 +65,7 @@ pub async fn execute_info_command(
     let validated_version = if let Some(ref version) = cassandra_version {
         match validate_cassandra_version(version) {
             Ok(v) => {
-                info!("Using Cassandra version: {:?}", v);
+                info!(target: "cqlite::commands::info", "Using Cassandra version: {:?}", v);
                 pb.set_message("Cassandra version validated");
                 Some(v.to_string())
             }

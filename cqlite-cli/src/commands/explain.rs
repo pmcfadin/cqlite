@@ -555,7 +555,7 @@ impl cqlite_core::storage::write_engine::merge::trace::TraceSink for BudgetedTra
     }
 }
 
-/// Resolve the `explain` verb's arguments from the parsed CLI and run it (kept out of `main.rs`
+/// Resolve the `explain` verb's arguments from the parsed CLI and run it (kept out of `app`
 /// so that already-oversized file does not grow, #1116).
 pub async fn dispatch_explain(cli: &crate::cli_types::Cli, config: &Config) -> Result<()> {
     use crate::cli_types::{Commands, OutputMode};

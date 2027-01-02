@@ -6,7 +6,7 @@
 //!
 //! The concrete defect this module exists to fix: `Database::has_schema_for_table`
 //! / `schema_status` (used by the CLI's issue #199 pre-flight schema check,
-//! `cqlite-cli/src/main.rs`) resolve the LITERAL table name a query names —
+//! `cqlite-cli/src/app/execute.rs`) resolve the LITERAL table name a query names —
 //! for `SELECT * FROM ks.t_raw_sstable_data`, that is the SUFFIXED name, which
 //! is never itself a registered schema (only `ks.t` is). Without this shared
 //! constant the CLI rejected every raw-view query before `SelectExecutor`

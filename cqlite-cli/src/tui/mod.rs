@@ -34,7 +34,7 @@ use model::TuiApp;
 pub async fn start_tui_mode(db_path: &Path, config: &Config, database: Database) -> Result<()> {
     // CRITICAL: Disable log output to prevent messages from bleeding into the
     // TUI display. The unified tracing subscriber is already installed in
-    // main.rs (Issue #1033) and cannot be replaced, so we suppress at the `log`
+    // telemetry (Issue #1033) and cannot be replaced, so we suppress at the `log`
     // facade level — this silences the `log::*` call sites bridged into tracing.
     log::set_max_level(log::LevelFilter::Off);
 
