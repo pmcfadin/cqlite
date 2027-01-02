@@ -5,18 +5,22 @@
 # gate reads the real origin and fails closed when it cannot. The nested gate's component-set pre-flight runs git
 # under `env -i`, which keeps PATH and nothing of ours, so this file takes everything from its own location.
 #
-# Two calls are intercepted, only for the canonical GitHub URL: `ls-remote csbaseline refs/heads/main` is answered
-# with the checkout's origin/main (HEAD without one), and `fetch csbaseline` is refused. All else, including every
-# local-path fixture remote and any URL an `insteadOf` rewrites elsewhere, runs on the real git unchanged.
+# One call is answered, only for the canonical GitHub URL: `git -C <dir> ls-remote csbaseline refs/heads/main` gets
+# the checkout's origin/main (HEAD without one). Every other network read of that remote is refused. All else,
+# including local-path fixture remotes and any URL an `insteadOf` rewrites elsewhere, runs on the real git.
 set -u
 
 self_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || exit 127
-# Re-entry: an `exec` chain keeps its PID, so finding our own PID here means something we exec'd came back.
-if [ "${OFFLINE_BASELINE_SHIM_PID:-}" = "$$" ]; then
-  echo "offline-baseline git shim: re-entered by the git it exec'd; refusing to loop (#4620)" >&2
+# Loop guard: a depth counter, which survives a fork as well as an `exec`. Only this file sets it, and it execs
+# only git, which puts its own exec-path first on PATH for hooks and aliases, so those do not come back through
+# here. The limit leaves room for a few chained test stubs.
+depth=${OFFLINE_BASELINE_SHIM_DEPTH:-0}
+case "$depth" in '' | *[!0-9]*) depth=0 ;; esac
+if [ "$depth" -ge 5 ]; then
+  echo "offline-baseline git shim: re-entered $depth times by the git it ran; refusing to loop (#4620)" >&2
   exit 127
 fi
-export OFFLINE_BASELINE_SHIM_PID=$$
+export OFFLINE_BASELINE_SHIM_DEPTH=$((depth + 1))
 # The real git comes from fixed system locations, NEVER from PATH order: the next `git` on PATH may be a test's
 # stub that calls back into this file.
 real=""
@@ -25,28 +29,38 @@ for g in /usr/bin/git /bin/git /usr/local/bin/git /opt/homebrew/bin/git; do
 done
 [ -n "$real" ] || { echo "offline-baseline git shim: no system git found" >&2; exit 127; }
 
-dir="" verb="" args=("$@")
+dir="" verb="" args=("$@") repo_opts=()
 i=0
 while [ "$i" -lt "$#" ]; do
   case "${args[$i]}" in
     -C) i=$((i + 1)); dir="${args[$i]:-}" ;;
-    -c) i=$((i + 1)) ;;
-    -*) ;;
+    -c | --git-dir | --work-tree | --namespace | --config-env)
+      repo_opts+=("${args[$i]}" "${args[$((i + 1))]:-}"); i=$((i + 1)) ;;
+    -*) repo_opts+=("${args[$i]}") ;;
     *) verb="${args[$i]}"; break ;;
   esac
   i=$((i + 1))
 done
-case "$verb" in ls-remote | fetch) ;; *) exec "$real" "$@" ;; esac
-case " $* " in *" csbaseline "*) ;; *) exec "$real" "$@" ;; esac
+rest=("${args[@]:$((i + 1))}")
+# Only verbs that read a remote over the network; `--get-url` reads configuration alone.
+case "$verb" in
+  ls-remote | fetch | pull) ;;
+  remote) case "${rest[0]:-}" in show | update | prune) ;; *) exec "$real" "$@" ;; esac ;;
+  *) exec "$real" "$@" ;;
+esac
+case " ${rest[*]:-} " in *" --get-url "*) exec "$real" "$@" ;; *" csbaseline "*) ;; *) exec "$real" "$@" ;; esac
 
 # The URL git would really use (rewrites applied), so a hostile `insteadOf` still reaches the real git.
-url=$("$real" ${dir:+-C "$dir"} ls-remote --get-url csbaseline 2>/dev/null) || url=""
+url=$("$real" ${dir:+-C "$dir"} ${repo_opts[@]+"${repo_opts[@]}"} ls-remote --get-url csbaseline 2>/dev/null) || url=""
 shopt -s nocasematch
 [[ "$url" =~ ^(https://([^/]*@)?github\.com/|ssh://git@github\.com/|git@github\.com:)pmcfadin/cqlite(\.git)?/?$ ]] ||
   exec "$real" "$@"
 
-if [ "$verb" = fetch ]; then
-  echo "offline-baseline git shim: refusing to contact GitHub from a gate self-test (#4620)" >&2
+# One read is answered, in the exact shape agent-gate.sh makes it. Any other read of this remote fails here.
+if [ -z "$dir" ] || [ "$verb" != ls-remote ] || [ "${#rest[@]}" -ne 2 ] ||
+  [ "${rest[0]}" != csbaseline ] || [ "${rest[1]}" != refs/heads/main ]; then
+  echo "offline-baseline git shim: refusing to contact GitHub from a gate self-test; only" \
+    "'git -C <dir> ls-remote csbaseline refs/heads/main' is answered (#4620)" >&2
   exit 128
 fi
 root="$self_dir/../../../.."

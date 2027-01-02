@@ -41,6 +41,8 @@ PASS=0
 FAIL=0
 ok()  { printf 'ok   - %s\n' "$1"; PASS=$((PASS + 1)); }
 bad() { printf 'FAIL - %s\n' "$1"; FAIL=$((FAIL + 1)); }
+SKIP=0
+skip() { printf 'skip - %s\n' "$1"; SKIP=$((SKIP + 1)); }
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agent-gate-nested.XXXXXX" 2>/dev/null) || tmp=""
 if [ -z "$tmp" ] || [ ! -d "$tmp" ]; then
@@ -448,12 +450,66 @@ else
   bad "#4620: a rewritten baseline URL did not reach the real git (want $ob_local_sha, got '$ob_got')"
 fi
 
+# Only the gate's own read is answered; any other read of the canonical baseline remote is refused, not passed on.
+git -C "$ob_repo" config --unset "url.$ob_local.insteadOf"
+ob_refused() { # ob_refused <label> <git args>...
+  local label=$1 got rc; shift
+  got=$(cd "$ob_repo" && ob_git "$@" 2>&1); rc=$?
+  if [ "$rc" -eq 128 ] && [[ "$got" == *'refusing to contact GitHub'* ]]; then
+    ok "#4620: refused: $label"
+  else
+    bad "#4620: not refused: $label (rc=$rc, '$got')"
+  fi
+}
+ob_refused 'another ref' -C "$ob_repo" ls-remote csbaseline refs/heads/other
+ob_refused 'no ref' -C "$ob_repo" ls-remote csbaseline
+ob_refused 'an extra option' -C "$ob_repo" ls-remote --heads csbaseline refs/heads/main
+ob_refused 'no -C' ls-remote csbaseline refs/heads/main
+ob_refused 'a separate-value global option' --git-dir "$ob_repo/.git" ls-remote csbaseline refs/heads/main
+ob_refused 'remote show' -C "$ob_repo" remote show csbaseline
+ob_got=$(ob_git -C "$ob_repo" ls-remote --get-url csbaseline 2>&1)
+if [ "$ob_got" = https://github.com/pmcfadin/cqlite.git ]; then
+  ok "#4620: --get-url, which reads only configuration, reaches the real git"
+else
+  bad "#4620: --get-url did not reach the real git (got '$ob_got')"
+fi
+# a -C path with spaces and a glob character stays one argument (a `*` that matches real files)
+ob_odd="$tmp/ob sp ace *"; mkdir -p "$tmp/ob sp ace decoy"
+git init -q -b main "$ob_odd"
+git -C "$ob_odd" remote add csbaseline https://github.com/pmcfadin/cqlite.git
+ob_got=$(ob_git -C "$ob_odd" ls-remote csbaseline refs/heads/main 2>&1)
+if [ "$ob_got" = "$(printf '%s\trefs/heads/main' "$ob_want")" ]; then
+  ok "#4620: a repo path with spaces and a * is answered"
+else
+  bad "#4620: a repo path with spaces and a * was not answered (got '$ob_got')"
+fi
+
+# The helper refuses every caller but a scripts/tests/test_*.sh script, and leaves PATH alone.
+ob_lib="$SCRIPT_DIR/lib/offline-baseline.bash"
+mkdir -p "$tmp/elsewhere/scripts/tests"
+for ob_caller in "$tmp/elsewhere/test_outside.sh" "$tmp/elsewhere/scripts/tests/helper.sh" interactive; do
+  ob_probe='. "$1"; rc=$?; printf "%s %s" "$rc" "$PATH"'
+  if [ "$ob_caller" = interactive ]; then
+    ob_got=$(env PATH=/usr/bin:/bin bash -c "$ob_probe" bash "$ob_lib" 2>/dev/null)
+  else
+    printf '%s\n' "$ob_probe" >"$ob_caller"
+    ob_got=$(env PATH=/usr/bin:/bin bash "$ob_caller" "$ob_lib" 2>/dev/null)
+  fi
+  if [ "$ob_got" = '1 /usr/bin:/bin' ]; then
+    ok "#4620: sourcing the helper from ${ob_caller##*/} fails and leaves PATH unchanged"
+  else
+    bad "#4620: sourcing the helper from ${ob_caller##*/} was not refused (got '$ob_got')"
+  fi
+done
+
 # A stub that calls back into the shim must finish, not loop. Each run is bounded: a loop burns CPU forever.
 ob_bin="$SCRIPT_DIR/lib/offline-baseline-bin"; ob_stub="$tmp/ob-stub"; mkdir -p "$ob_stub"
 # Resolved here, by absolute path: a PATH= prefix below would otherwise govern the lookup of `timeout` too.
 ob_to=$(command -v timeout || command -v gtimeout || true)
 if [ -z "$ob_to" ]; then
-  echo "skip - #4620: no timeout(1) on this host, so the loop-safety cases cannot be bounded and did not run"
+  for ob_case in 'stub ahead of the shim' 'stub behind the shim' 're-entry refusal' 'forking git'; do
+    skip "#4620: $ob_case: no timeout(1) on this host to bound it; NOT run"
+  done
 else
 # a stub ahead of the shim that recorded `command -v git` (the shim) as its real git
 printf '#!/usr/bin/env bash\nexec "%s/git" "$@"\n' "$ob_bin" >"$ob_stub/git"; chmod +x "$ob_stub/git"
@@ -471,14 +527,25 @@ if [ "$ob_rc" -eq 0 ]; then
 else
   bad "#4620: a stub behind the shim that calls git by name did not complete (rc=$ob_rc)"
 fi
-ob_got=$("$ob_to" 5 bash -c 'OFFLINE_BASELINE_SHIM_PID=$$ exec "$0" version' "$ob_bin/git" 2>&1); ob_rc=$?
+ob_got=$(OFFLINE_BASELINE_SHIM_DEPTH=5 "$ob_to" 5 "$ob_bin/git" version 2>&1); ob_rc=$?
 if [ "$ob_rc" -eq 127 ] && [[ "$ob_got" == *'refusing to loop'* ]]; then
   ok "#4620: the shim refuses re-entry with a named error"
 else
   bad "#4620: the shim did not refuse re-entry (rc=$ob_rc, '$ob_got')"
 fi
+# a system git that FORKS and comes back: a copy of the shim whose only candidate is such a wrapper
+mkdir -p "$tmp/ob-forkshim"
+sed "s#^for g in /usr/bin/git .*; do\$#for g in '$ob_stub/fork-git'; do#" "$ob_bin/git" >"$tmp/ob-forkshim/git"
+printf '#!/usr/bin/env bash\n"%s/git" "$@"\nexit $?\n' "$tmp/ob-forkshim" >"$ob_stub/fork-git"
+chmod +x "$tmp/ob-forkshim/git" "$ob_stub/fork-git"
+ob_got=$(PATH="/usr/bin:/bin" "$ob_to" 5 "$tmp/ob-forkshim/git" version 2>&1); ob_rc=$?
+if [ "$ob_rc" -eq 127 ] && [[ "$ob_got" == *'refusing to loop'* ]]; then
+  ok "#4620: a forking git that comes back is stopped by the depth guard"
+else
+  bad "#4620: a forking git was not stopped (rc=$ob_rc, '$ob_got')"
+fi
 fi
 
 echo "----"
-echo "passed: $PASS  failed: $FAIL"
+echo "passed: $PASS  failed: $FAIL  skipped: $SKIP"
 [ "$FAIL" -eq 0 ]
