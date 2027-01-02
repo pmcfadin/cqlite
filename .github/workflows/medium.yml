@@ -111,8 +111,6 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       FEATURE_SET: ${{ matrix.set }}
-      # The gate builds its non-default shapes warning-free (feature-iso-*, legacy-heuristics).
-      RUSTFLAGS: ${{ matrix.set != 'default' && '-D warnings' || '' }}
     steps:
       - name: Record job start
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
@@ -174,10 +172,18 @@ jobs:
           df -h / | tail -1
           python3 scripts/ci/check_test_tiers.py --plan-set "$FEATURE_SET" > "$RUNNER_TEMP/plan.tsv"
           test -s "$RUNNER_TEMP/plan.tsv"
-          while IFS=$'\t' read -r tier args; do
+          # Column 3 says whether the gate denies warnings on that run's shape (GATE_DENIES_WARNINGS).
+          while IFS=$'\t' read -r tier args deny; do
             read -ra argv <<< "$args"
-            cargo nextest run --no-run "${argv[@]}" < /dev/null
+            flags=()
+            [ "$deny" = deny ] && flags=(RUSTFLAGS="-D warnings")
+            env ${flags[@]+"${flags[@]}"} cargo nextest run --no-run "${argv[@]}" < /dev/null
           done < "$RUNNER_TEMP/plan.tsv"
+          # The gate's feature-iso-parquet denies warnings on the lib and its unit tests only, so it is its own build.
+          if [ "$FEATURE_SET" = parquet ]; then
+            RUSTFLAGS="-D warnings" cargo test --package cqlite-core --no-default-features \
+              --features all-compression,parquet --lib --no-run < /dev/null
+          fi
           echo "BUILD_DONE=$(date +%s)" >> "$GITHUB_ENV"
           echo "### ${FEATURE_SET}: target $(du -sm target | cut -f1) MiB" >> "$GITHUB_STEP_SUMMARY"
 
@@ -193,7 +199,7 @@ jobs:
           n=0
           # target/ is cached across commits: no earlier report may stand in for a run that never reached nextest.
           rm -rf target/nextest
-          while IFS=$'\t' read -r tier args; do
+          while IFS=$'\t' read -r tier args deny; do
             read -ra argv <<< "$args"
             n=$(( n + 1 ))
             start=$(date +%s)
@@ -206,12 +212,15 @@ jobs:
             keep_going=()
             rm -f "target/nextest/${tier}/junit.xml"
             [ "$tier" = medium ] && keep_going=(--no-fail-fast)
+            [ "$deny" = deny ] && strict+=(RUSTFLAGS="-D warnings")  # the flags the binaries were built with
             env ${strict[@]+"${strict[@]}"} bash scripts/ci/run-tier.sh "$tier" ${runner_opts[@]+"${runner_opts[@]}"} \
               "${argv[@]}" ${keep_going[@]+"${keep_going[@]}"} < /dev/null || { code=$?; [ "$rc" -ne 0 ] || rc=$code; }
             cp "target/nextest/${tier}/junit.xml" "$RUNNER_TEMP/junit/${tier}-${n}.xml" || { [ "$rc" -ne 0 ] || rc=1; }
             echo "### ${FEATURE_SET} run ${n} (${tier}): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/plan.tsv"
-          [ "$n" -gt 0 ] || { echo "::error::the plan held no run"; exit 1; }
+          # Each planned run, and so each tier of the set, must have executed a test: a green run of nothing fails.
+          python3 scripts/ci/check_tier_ran.py --plan "$RUNNER_TEMP/plan.tsv" --junit "$RUNNER_TEMP/junit" \
+            --set "$FEATURE_SET" | tee -a "$GITHUB_STEP_SUMMARY" || rc=1
           exit "$rc"
 
       - name: Upload JUnit
@@ -246,8 +255,9 @@ jobs:
           - {component: smoke, budget: 600}
     env:
       COMPONENT: ${{ matrix.component }}
-      # The build posture of the other --only workflows (component-tests-ci.yml).
-      CARGO_BUILD_JOBS: '2'
+      # No CARGO_BUILD_JOBS cap and no free-disk step (#722), unlike component-tests-ci.yml: every lane here passed
+      # on the default job count, and a lane ends with over 80 of the runner's 145 GB free. Removing the toolchains
+      # took 55-130 s per lane, which put the bindings lanes over their budget.
       CARGO_INCREMENTAL: '0'
       BUDGET_SECONDS: ${{ matrix.budget }}
     steps:
@@ -260,12 +270,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Free disk space (issue #722)
-        run: |
-          df -h / | tail -1
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache/CodeQL
-          df -h / | tail -1
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust-ci
