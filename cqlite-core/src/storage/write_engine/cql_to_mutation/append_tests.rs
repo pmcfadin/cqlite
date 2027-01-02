@@ -202,3 +202,84 @@ fn list_paths_are_made_in_statement_order() {
     let newest_prepend = prepended.iter().map(|(_, t)| **t).max();
     assert!(newest_prepend < appended.first().map(|(_, t)| **t));
 }
+
+/// `cql3/Lists.java` `Prepender.doPrepend`: each prepend goes in front of
+/// everything written so far and keeps its own element order. The CQL text
+/// parser has no `column = value + column` (#4750), so the AST is built.
+#[tokio::test]
+async fn prepends_read_back_first_within_and_across_statements() {
+    use crate::storage::write_engine::merge::{KWayMerger, MergeStep, RowData};
+    use crate::storage::write_engine::{WriteEngine, WriteEngineConfig};
+    use CqlAssignmentOperator::{Assign, ListPrepend};
+
+    let update = |assignments: &[(CqlAssignmentOperator, &[i64])]| {
+        let list = |values: &[i64]| {
+            CqlExpression::Literal(CqlLiteral::Collection(CqlCollectionLiteral::List(
+                values
+                    .iter()
+                    .map(|v| CqlLiteral::String(v.to_string()))
+                    .collect(),
+            )))
+        };
+        CqlUpdate {
+            table: CqlTable::with_keyspace("test_ks", "test_table"),
+            using: None,
+            assignments: assignments
+                .iter()
+                .map(|(operator, values)| CqlAssignment {
+                    column: CqlIdentifier::new("list_col"),
+                    operator: operator.clone(),
+                    value: list(values),
+                })
+                .collect(),
+            where_clause: CqlExpression::Binary {
+                left: Box::new(CqlExpression::Column(CqlIdentifier::new("id"))),
+                operator: CqlBinaryOperator::Eq,
+                right: Box::new(CqlExpression::Literal(CqlLiteral::Integer(1))),
+            },
+            if_condition: None,
+        }
+    };
+    let statements = [
+        update(&[(Assign, &[9])]),
+        // Two prepends in one statement, then one more statement.
+        update(&[(ListPrepend, &[3, 4]), (ListPrepend, &[2])]),
+        update(&[(ListPrepend, &[0, 1])]),
+    ];
+    for flush_each in [false, true] {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let config =
+            WriteEngineConfig::new(dir.path().join("data"), dir.path().join("wal"), schema());
+        let mut engine = WriteEngine::new(config).expect("engine");
+        let mut files = Vec::new();
+        for statement in &statements {
+            let mutation = update_to_mutation(statement, &schema()).expect("convert");
+            engine.write(mutation).expect("write");
+            if flush_each {
+                let info = engine.flush().await.expect("flush").expect("an SSTable");
+                files.push(info.data_path);
+            }
+        }
+        if let Some(info) = engine.flush().await.expect("flush") {
+            files.push(info.data_path);
+        }
+        let mut merger = KWayMerger::new(files, &schema()).expect("merger");
+        let mut read = Vec::new();
+        while let MergeStep::Partition { rows, .. } = merger.step().expect("step") {
+            for entry in rows {
+                if let RowData::Live { cells } = entry.row_data {
+                    let mut elements: Vec<_> =
+                        cells.into_iter().filter(|c| c.is_complex_element).collect();
+                    elements.sort_by_key(|c| c.cell_path.as_deref().map(uuid_time));
+                    read.extend(elements.into_iter().map(|c| c.value.to_string()));
+                }
+            }
+        }
+        let read: Vec<_> = read.iter().map(|v| v.trim_matches('\'')).collect();
+        assert_eq!(
+            read,
+            ["0", "1", "2", "3", "4", "9"],
+            "flush_each={flush_each}"
+        );
+    }
+}

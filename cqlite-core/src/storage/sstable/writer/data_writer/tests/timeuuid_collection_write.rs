@@ -157,3 +157,62 @@ fn writer_reproduces_cassandra_set_timeuuid_order_from_the_committed_golden() {
         "set<timeuuid> golden: {rows} rows checked, uuid-order differs on {differs_for_uuid}"
     );
 }
+
+/// A marshal class spelling orders by the same element and key types as the
+/// CQL spelling: signed `int`, and `timeuuid` by time.
+#[test]
+fn marshal_spelled_sets_and_maps_order_by_their_declared_type() {
+    use crate::storage::sstable::writer::data_writer::collection_overwrite::order_elements;
+    use crate::storage::sstable::writer::data_writer::ComplexElementWrite;
+    let cell = |cell_path: Vec<u8>| ComplexElementWrite {
+        cell_path,
+        value: None,
+        timestamp_micros: 1,
+        ttl_seconds: None,
+        local_deletion_time: None,
+        is_deleted: false,
+    };
+    let int = |n: i32| n.to_be_bytes().to_vec();
+    // The earlier time has the greater leading bytes.
+    let timeuuid = |time_low: u8, time_hi: u8| {
+        let mut uuid = vec![0u8; 16];
+        uuid[0] = time_low;
+        uuid[6] = 0x10;
+        uuid[7] = time_hi;
+        uuid[8] = 0x80;
+        uuid
+    };
+    let class = |name: &str| format!("org.apache.cassandra.db.marshal.{name}");
+    let cases = [
+        (
+            format!("{}({})", class("SetType"), class("Int32Type")),
+            [int(-1), int(1)],
+        ),
+        (
+            format!(
+                "{}({},{})",
+                class("MapType"),
+                class("TimeUUIDType"),
+                class("UTF8Type")
+            ),
+            [timeuuid(0xff, 0), timeuuid(0, 1)],
+        ),
+        (
+            format!(
+                "{}({},{}(ks,61,62:{}))",
+                class("MapType"),
+                class("Int32Type"),
+                class("UserType"),
+                class("Int32Type")
+            ),
+            [int(-1), int(1)],
+        ),
+    ];
+    for (declared, ordered) in cases {
+        let cells = [cell(ordered[1].clone()), cell(ordered[0].clone())];
+        let mut elements: Vec<&ComplexElementWrite> = cells.iter().collect();
+        order_elements(&declared, &mut elements);
+        let paths: Vec<_> = elements.iter().map(|e| e.cell_path.clone()).collect();
+        assert_eq!(paths, ordered, "{declared}");
+    }
+}

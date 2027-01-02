@@ -1065,3 +1065,140 @@ async fn static_list_elements_keep_statement_order() {
         assert_eq!(elements(&table.read("l").await), ["2", "3"], "{layout:?}");
     }
 }
+
+/// #4799: static set, list, map and non-frozen UDT columns flush to files that
+/// read back, each alone and together next to a static scalar, also compacted.
+#[tokio::test]
+async fn static_multicell_inserts_read_back() {
+    use cqlite_core::schema::{CqlType, UdtRegistry};
+    use cqlite_core::types::{UdtField, UdtTypeDef, UdtValue};
+
+    let mut registry = UdtRegistry::new();
+    registry.register_udt(
+        UdtTypeDef::new(KS.to_string(), "address".to_string())
+            .with_field("street".to_string(), CqlType::Text, true)
+            .with_field("zip".to_string(), CqlType::Int, true),
+    );
+    let schema = schema(
+        "st",
+        vec![
+            column("s", "set<text>", true),
+            column("l", "list<int>", true),
+            column("m", "map<text, int>", true),
+            column("u", "address", true),
+            column("t", "text", true),
+            column("v", "text", false),
+        ],
+        true,
+    );
+    let field = |name: &str, value| UdtField {
+        name: name.to_string(),
+        value: Some(value),
+    };
+    let address = Value::Udt(Box::new(UdtValue {
+        type_name: "address".to_string(),
+        keyspace: KS.to_string(),
+        fields: vec![
+            field("street", Value::text("a".to_string())),
+            field("zip", Value::Integer(1)),
+        ],
+    }));
+
+    for names in [
+        &["s"][..],
+        &["l"],
+        &["m"],
+        &["u"],
+        &["s", "l", "m", "u", "t"],
+    ] {
+        let dir = TempDir::new().expect("tempdir");
+        let config = WriteEngineConfig::new(
+            dir.path().join("data"),
+            dir.path().join("wal"),
+            schema.clone(),
+        )
+        .with_udt_registry(registry.clone());
+        let mut engine = WriteEngine::new(config).expect("engine");
+        let (mut columns, mut literals) = (String::new(), String::new());
+        for name in names {
+            let literal = match *name {
+                "s" => "{'x'}",
+                "l" => "[7]",
+                "m" => "{'k': 2}",
+                "t" => "'st'",
+                _ => continue,
+            };
+            columns.push_str(&format!(", {name}"));
+            literals.push_str(&format!(", {literal}"));
+        }
+        let insert = format!(
+            "INSERT INTO ro.st (pk, ck, v{columns}) VALUES (1, 1, 'row'{literals}) \
+             USING TIMESTAMP {T}"
+        );
+        engine.execute(&insert).expect("insert");
+        // CQL text has no UDT literal (#4751).
+        if names.contains(&"u") {
+            let write = CellOperation::Write {
+                column: "u".to_string(),
+                value: address.clone(),
+            };
+            let key = PartitionKey::single("pk", Value::Integer(1));
+            let table = TableId::new(KS, "st");
+            engine
+                .write(Mutation::new(table, key, None, vec![write], T, None))
+                .expect("write");
+        }
+        engine.flush().await.expect("flush");
+
+        let data = dir.path().join("data");
+        let out = TempDir::new().expect("tempdir");
+        compact_sstables_with_registry(
+            data_files_under(&data.join(KS).join("st")),
+            out.path(),
+            &schema,
+            100,
+            None,
+            None,
+            false,
+            Some(&registry),
+        )
+        .await
+        .expect("compact");
+        for root in [data.as_path(), out.path()] {
+            let config = Config::default();
+            let platform = Arc::new(Platform::new(&config).await.expect("platform"));
+            let manager = SSTableManager::new(root, &config, platform, None)
+                .await
+                .expect("sstable manager");
+            let table = cqlite_core::types::TableId::from("ro.st");
+            let mut got = HashMap::new();
+            for (_, row) in manager
+                .scan(&table, None, None, None, Some(&schema))
+                .await
+                .expect("scan")
+            {
+                let ScanRow::Row(cells) = row else {
+                    panic!("{names:?}: not a live row");
+                };
+                for (name, value) in cells.iter() {
+                    if *value != Value::Null {
+                        got.insert(name.to_string(), value.clone());
+                    }
+                }
+            }
+            for name in names.iter().copied().chain(["v"]) {
+                let value = got.get(name);
+                assert!(value.is_some(), "{names:?}: {name} is missing: {got:?}");
+                let Some(value) = value else { continue };
+                match name {
+                    "s" => assert_eq!(elements(value), ["x"]),
+                    "l" => assert_eq!(elements(value), ["7"]),
+                    "m" => assert_eq!(elements(value), ["k=2"]),
+                    "u" => assert_eq!(value, &address),
+                    "t" => assert_eq!(text(value), "st"),
+                    _ => assert_eq!(text(value), "row"),
+                }
+            }
+        }
+    }
+}

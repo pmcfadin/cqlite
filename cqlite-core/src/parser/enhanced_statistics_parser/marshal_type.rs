@@ -14,7 +14,7 @@ use crate::schema::cql_type_parser::frozen_scalar::validate_marshal_frozen;
 ///
 /// Example: For input "ListType(Int32Type))" (after stripping "FrozenType("),
 /// returns Some("ListType(Int32Type)") - the content before the MATCHING close paren.
-fn extract_inner_type(type_with_close_paren: &str) -> Option<&str> {
+pub(super) fn extract_inner_type(type_with_close_paren: &str) -> Option<&str> {
     let mut depth = 1; // We're already inside one opening paren (the wrapper type)
     for (idx, ch) in type_with_close_paren.char_indices() {
         match ch {
@@ -36,7 +36,7 @@ fn extract_inner_type(type_with_close_paren: &str) -> Option<&str> {
 }
 
 /// Split a type argument list on top-level commas, ignoring nested parentheses
-fn split_type_arguments(input: &str) -> Vec<&str> {
+pub(super) fn split_type_arguments(input: &str) -> Vec<&str> {
     let mut args = Vec::new();
     let mut depth = 0;
     let mut start = 0;

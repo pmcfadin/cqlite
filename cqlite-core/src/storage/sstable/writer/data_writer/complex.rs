@@ -570,10 +570,7 @@ impl DataWriter {
     ///    its source `cell_path` is written verbatim (LIST 16-byte TimeUUID
     ///    round-trips, NOT regenerated).
     ///
-    /// Element ORDER follows the on-disk invariant: SET/MAP are sorted by
-    /// `cell_path` bytes (the serialized element / key); LIST preserves the
-    /// caller-supplied (insertion) order — per-element timestamps must not
-    /// reorder elements.
+    /// Element ORDER is decided by `collection_overwrite::order_elements` alone.
     ///
     /// PHASE B: exercised by unit tests only; `merge_entry_to_mutation` does NOT
     /// yet emit the ops that reach here (Phase C).

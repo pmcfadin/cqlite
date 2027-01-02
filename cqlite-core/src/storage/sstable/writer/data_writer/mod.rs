@@ -249,10 +249,11 @@ pub(super) struct OrderedCols {
 // map's key, a set's element) — the only write positions that may emit the
 // empty-buffer sentinel. See that module's header.
 mod cell_path;
-/// Multi-cell assignment, append and cell reconciliation (#4739, #4741).
+/// TimeUUID cell paths for new list elements (#4739).
 mod cell_path_clock;
 mod cells;
 mod collection_order;
+/// Multi-cell assignment, append and cell reconciliation (#4739, #4741).
 mod collection_overwrite;
 /// Schema-constant ordered column lists memoized once per writer (issue #1674,
 /// R3). See [`column_cache`].

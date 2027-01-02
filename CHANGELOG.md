@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrading
 
 - Flush before going back to an older version. CQLite 0.19.1 and earlier open a write-ahead log written by this release without an error, and silently lose its whole-collection assignments and static collection writes. Flush first, so the log is empty.
-- Files with static non-frozen collections that 0.19.1 flushed are unreadable for `sstabledump` and cannot be compacted. Files written by this version are fine.
+- Files with static non-frozen collections (set, list, map or UDT) that 0.19.1 or earlier flushed are unreadable for `sstabledump` and cannot be compacted. `cqlite salvage` recovers the partitions of such a file that hold no static collection, and loses each partition that holds one as a whole, its rows and other columns included. Files written by this version are fine.
 
 ### Fixed
 

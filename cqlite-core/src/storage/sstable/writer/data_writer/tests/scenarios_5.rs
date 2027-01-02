@@ -1007,7 +1007,7 @@ fn row_path_complex_element_only_mutation_round_trips() {
     assert_eq!(del_ldt, 5, "real complex-deletion localDeletionTime delta");
 
     assert_eq!(cells.len(), 2, "two surviving element cells");
-    // SET cells are emitted sorted by cell_path bytes; locate by path.
+    // Locate each cell by path, whatever order the writer emits.
     let keep = cells
         .iter()
         .find(|c| c.cell_path == path_keep)

@@ -24,6 +24,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use super::*;
+use crate::parser::enhanced_statistics_parser::marshal_collection_key_to_cql;
 use crate::schema::CqlType;
 use crate::storage::partition_key_codec::deserialize_value_bytes;
 use crate::storage::sstable::reader::parsing::comparator_value_parsing::parse_value_with_comparator;
@@ -544,25 +545,24 @@ pub(super) fn order_elements(declared: &str, elements: &mut [&ComplexElementWrit
         return;
     }
     let is_udt = is_udt_marshal(&dt);
-    let map = dt.starts_with("map<");
-    let comparator = element_comparator(declared);
-    let keys: Option<Vec<Option<Value>>> = comparator.and_then(|cmp| {
-        elements
-            .iter()
-            .map(|e| match e.cell_path.as_slice() {
-                [] => Some(None),
-                path => deserialize_value_bytes(path, &cmp)
-                    .or_else(|_| parse_value_with_comparator(path, &cmp))
-                    .ok()
-                    .map(Some),
-            })
-            .collect()
-    });
-    let Some(keys) = keys else {
+    let keys: Option<(Vec<Option<Value>>, bool)> =
+        element_order(declared).and_then(|(cmp, timeuuid)| {
+            elements
+                .iter()
+                .map(|e| match e.cell_path.as_slice() {
+                    [] => Some(None),
+                    path => deserialize_value_bytes(path, &cmp)
+                        .or_else(|_| parse_value_with_comparator(path, &cmp))
+                        .ok()
+                        .map(Some),
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(|keys| (keys, timeuuid))
+        });
+    let Some((keys, timeuuid)) = keys else {
         elements.sort_by(|a, b| compare_cell_paths(&a.cell_path, &b.cell_path, is_udt));
         return;
     };
-    let timeuuid = declared_element_is_timeuuid(declared, map);
     let mut keyed: Vec<_> = keys.into_iter().zip(elements.iter().copied()).collect();
     keyed.sort_by(|a, b| match (&a.0, &b.0) {
         (Some(x), Some(y)) => compare_collection_elements_typed(x, y, timeuuid),
@@ -573,21 +573,28 @@ pub(super) fn order_elements(declared: &str, elements: &mut [&ComplexElementWrit
     }
 }
 
-/// The comparator of a CQL-declared set's element or map's key.
-fn element_comparator(declared: &str) -> Option<ComparatorType> {
-    let mut ty = CqlType::parse(declared).ok()?;
-    while let CqlType::Frozen(inner) = ty {
-        ty = *inner;
-    }
-    let mut element = match ty {
-        CqlType::Set(element) => *element,
-        CqlType::Map(key, _) => *key,
-        _ => return None,
+/// How a set's elements or a map's keys compare, for a type declared either way:
+/// the comparator, and whether they are `timeuuid`.
+fn element_order(declared: &str) -> Option<(ComparatorType, bool)> {
+    let mut element = match marshal_collection_key_to_cql(declared) {
+        Some(element) => CqlType::parse(&element).ok()?,
+        None => {
+            let mut ty = CqlType::parse(declared).ok()?;
+            while let CqlType::Frozen(inner) = ty {
+                ty = *inner;
+            }
+            match ty {
+                CqlType::Set(element) => *element,
+                CqlType::Map(key, _) => *key,
+                _ => return None,
+            }
+        }
     };
     while let CqlType::Frozen(inner) = element {
         element = *inner;
     }
-    ComparatorType::from_cql_type(&element).ok()
+    let comparator = ComparatorType::from_cql_type(&element).ok()?;
+    Some((comparator, matches!(element, CqlType::TimeUuid)))
 }
 
 #[cfg(test)]
