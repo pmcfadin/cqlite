@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# git shim for gate SELF-TESTS (#4620): a nested agent-gate.sh reads `main` from this checkout, not from GitHub.
+#
+# Active only where lib/offline-baseline.bash put this directory on PATH. agent-gate.sh knows nothing of it: a real
+# gate reads the real origin and fails closed when it cannot. The nested gate's component-set pre-flight runs git
+# under `env -i`, which keeps PATH and nothing of ours, so this file takes everything from its own location.
+#
+# Two calls are intercepted, only for the canonical GitHub URL: `ls-remote csbaseline refs/heads/main` is answered
+# with the checkout's origin/main (HEAD without one), and `fetch csbaseline` is refused. All else, including every
+# local-path fixture remote and any URL an `insteadOf` rewrites elsewhere, runs on the real git unchanged.
+set -u
+
+self_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || exit 127
+real=""
+IFS=: read -r -a path_dirs <<<"${PATH:-/usr/bin:/bin}"
+for d in "${path_dirs[@]}"; do
+  [ -n "$d" ] && [ -x "$d/git" ] || continue
+  [ "$(cd "$d" 2>/dev/null && pwd -P)" != "$self_dir" ] || continue
+  # another checkout's copy of this shim (a fixture, a sibling worktree) is not the real git either
+  case "$d" in */scripts/tests/lib/offline-baseline-bin) continue ;; esac
+  real="$d/git"
+  break
+done
+[ -n "$real" ] || { echo "offline-baseline git shim: no real git on PATH" >&2; exit 127; }
+
+dir="" verb="" args=("$@")
+i=0
+while [ "$i" -lt "$#" ]; do
+  case "${args[$i]}" in
+    -C) i=$((i + 1)); dir="${args[$i]:-}" ;;
+    -c) i=$((i + 1)) ;;
+    -*) ;;
+    *) verb="${args[$i]}"; break ;;
+  esac
+  i=$((i + 1))
+done
+case "$verb" in ls-remote | fetch) ;; *) exec "$real" "$@" ;; esac
+case " $* " in *" csbaseline "*) ;; *) exec "$real" "$@" ;; esac
+
+# The URL git would really use (rewrites applied), so a hostile `insteadOf` still reaches the real git.
+url=$("$real" ${dir:+-C "$dir"} ls-remote --get-url csbaseline 2>/dev/null) || url=""
+shopt -s nocasematch
+[[ "$url" =~ ^(https://([^/]*@)?github\.com/|ssh://git@github\.com/|git@github\.com:)pmcfadin/cqlite(\.git)?/?$ ]] ||
+  exec "$real" "$@"
+
+if [ "$verb" = fetch ]; then
+  echo "offline-baseline git shim: refusing to contact GitHub from a gate self-test (#4620)" >&2
+  exit 128
+fi
+root="$self_dir/../../../.."
+sha=$("$real" -C "$root" rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}') ||
+  sha=$("$real" -C "$root" rev-parse --verify --quiet 'HEAD^{commit}') ||
+  { echo "offline-baseline git shim: no baseline commit in $root" >&2; exit 128; }
+printf '%s\trefs/heads/main\n' "$sha"
