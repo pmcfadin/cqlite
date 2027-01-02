@@ -362,11 +362,11 @@ plan() { OUT="$(python3 "$CHECK" --metadata "$W/pl/meta.json" --registry "$W/pl/
 plan --list-sets
 [ "$RC" -eq 0 ] && [ "$OUT" = '{"include":[{"set":"default","datasets":true},{"set":"extra","datasets":true},{"set":"noop","datasets":true},{"set":"swap","datasets":true}]}' ] && ok "L1 matrix lists default first, every S/M set, no large-only set" || bad "L1 rc=$RC: $OUT"
 plan --plan-set default
-[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t--workspace --exclude cqlite-py\nsmall\t--workspace --exclude cqlite-py' ] && ok "L2 default runs the whole workspace" || bad "L2 rc=$RC: $OUT"
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t--workspace --exclude cqlite-py\t-\nsmall\t--workspace --exclude cqlite-py\t-' ] && ok "L2 default runs the whole workspace" || bad "L2 rc=$RC: $OUT"
 plan --plan-set extra
-[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t-p pk --features extra --test t_mod --test t_req\nsmall\t-p pk --features extra --lib' ] && ok "L3 only changed targets: cfg site in src/, in a test's mod tree, or required-features; prose is not a site" || bad "L3 rc=$RC: $OUT"
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t-p pk --features extra --test t_mod --test t_req\t-\nsmall\t-p pk --features extra --lib\t-' ] && ok "L3 only changed targets: cfg site in src/, in a test's mod tree, or required-features; prose is not a site" || bad "L3 rc=$RC: $OUT"
 plan --plan-set swap
-[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t-p pk --no-default-features --features extra --test t_mod --test t_off --test t_macro --test t_unsure' ] && ok "L6 on and off: code switched in or unsure is selected, code that only disappears (t_gone) is not" || bad "L6 rc=$RC: $OUT"
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t-p pk --no-default-features --features extra --test t_mod --test t_off --test t_macro --test t_unsure\t-' ] && ok "L6 on and off: code switched in or unsure is selected, code that only disappears (t_gone) is not" || bad "L6 rc=$RC: $OUT"
 plan --plan-set noop
 [ "$RC" -eq 1 ] && grep -q 'selects no target' <<<"$OUT" && ok "L4 a set that changes nothing FAILs (never an empty green job)" || bad "L4 rc=$RC: $OUT"
 plan --list-sets --plan-set extra
@@ -376,9 +376,21 @@ plan --plan-set ''
 plan --plan-set heavy
 [ "$RC" -eq 1 ] && grep -q 'no package runs a feature set named' <<<"$OUT" && ok "L5 a large-only set is refused" || bad "L5 rc=$RC: $OUT"
 
+# the default set runs the tiers it declares, no others
+sed 's/default: {tiers: \[small, medium\]}/default: {tiers: [medium]}/' "$W/pl/reg.yml" >"$W/pl/reg-m.yml"
+OUT="$(python3 "$CHECK" --metadata "$W/pl/meta.json" --registry "$W/pl/reg-m.yml" --plan-set default 2>&1)"; RC=$?
+[ "$RC" -eq 0 ] && [ "$OUT" = $'medium\t--workspace --exclude cqlite-py\t-' ] && ok "L9 default honours its declared tiers" || bad "L9 rc=$RC: $OUT"
+printf '\377\n' >"$W/pl/tests/sup/mod.rs"
+plan --plan-set extra
+[ "$RC" -eq 1 ] && grep -q 'FAIL: cannot plan `extra`: .*sup/mod.rs is not UTF-8' <<<"$OUT" && ! grep -q Traceback <<<"$OUT" && ok "L10 a non-UTF-8 source is a named FAIL" || bad "L10 rc=$RC: $OUT"
+
 # real tree
 if command -v cargo >/dev/null 2>&1; then
   ROUT="$(cd "$ROOT" && python3 "$CHECK" 2>&1)"; RRC=$?
+  # which real runs deny warnings: exactly the shapes the gate denies them on
+  DENY="$(cd "$ROOT" && for s in default delta-scan legacy-heuristics minimal parquet; do python3 "$CHECK" --plan-set "$s" 2>/dev/null |
+    awk -F'\t' -v s="$s" '$3 == "deny" { split($2, a, " "); print s " " a[2] }'; done | sort -u)"
+  [ "$DENY" = $'delta-scan cqlite-core\nlegacy-heuristics cqlite-core\nminimal cqlite-cli' ] && ok "R2 real tree denies warnings only on gate-denied shapes" || bad "R2 deny set: $DENY"
   if [ "$RRC" -eq 0 ] && grep -qE 'RECOGNISED' <<<"$ROUT"; then ok "R1 real tree PASSes ($(tail -1 <<<"$ROUT" | sed 's/.*enumerated from cargo metadata; //'))"; else bad "R1 real tree rc=$RRC: $(grep FAIL <<<"$ROUT" | head -3)"; fi
 fi
 # Z1-Z5 check_tier_ran.py: a registered target that executed no test fails unless a reason is DERIVED.
@@ -482,6 +494,25 @@ py_fixture cqlite-py '  - {target: "cqlite-py::t", tier: small}'
 pyran; expect_fail Z11 "unrunnable claimed for an integration test" 'cqlite-py::t executed no test'
 py_fixture cqlite-pyx '  - {target: "cqlite-pyx", tier: small}'
 pyran; expect_fail Z12 "unrunnable claimed by another package" 'cqlite-pyx executed no test'
+
+# P-cases: check_tier_ran.py --plan, every planned run executed a test
+mkdir -p "$W/p/junit"
+printf 'medium\t-p pk --features x --test t\t-\nsmall\t-p pk --features x --lib\tdeny\nsmall\t-p qk --features x --lib\t-\n' >"$W/p/plan.tsv"
+xml() { printf '<testsuites><testsuite name="s">%s</testsuite></testsuites>\n' "$2" >"$W/p/junit/$1.xml"; }
+planned() { OUT="$(python3 "$RAN" --plan "$W/p/plan.tsv" --junit "$W/p/junit" --set x 2>&1)"; RC=$?; }
+allran() { xml medium-1 '<testcase name="a"/>'; xml small-2 '<testcase name="a"/><testcase name="b"><skipped/></testcase>'; xml small-3 '<testcase name="a"><failure/></testcase>'; }
+allran; planned; expect_pass "P1 every planned run executed a test"
+grep -q 'small run 2 (pk): 1' <<<"$OUT" && ok "P1 skipped testcases are not counted" || bad "P1 report: $OUT"
+printf '<testsuites></testsuites>\n' >"$W/p/junit/small-3.xml"
+planned; named_fail "P2 an empty report fails its run, though the tier's other run executed tests" 'FAIL: feature set `x`, tier small, run 3 \(qk\): executed no test'
+: >"$W/p/junit/small-3.xml"
+planned; named_fail "P3 a zero-byte report is a named FAIL" 'run 3 \(qk\): cannot read its JUnit report'
+allran; rm "$W/p/junit/medium-1.xml"
+planned; named_fail "P4 a missing report fails" 'tier medium, run 1 \(pk\): no JUnit report'
+allran; xml small-2 '<testcase name="a"><skipped/></testcase>'
+planned; named_fail "P5 a report of only skipped tests fails" 'tier small, run 2 \(pk\): executed no test'
+: >"$W/p/plan.tsv"
+planned; named_fail "P6 an empty plan fails" 'feature set `x`: the plan holds no run'
 
 echo "test-tiers self-test: $PASS passed, $FAILN failed"
 [ "$FAILN" -eq 0 ]

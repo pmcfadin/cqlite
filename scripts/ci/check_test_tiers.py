@@ -48,7 +48,8 @@ It needs no cargo and no nextest.toml; only the registry (for tiers). A target r
 (disjoint feature sets) is judged by its STRICTEST tier. A NaN, infinite or negative `time` FAILs.
 
 PLAN MODES (task 4.1): `--list-sets` prints the M check's matrix (every set a package runs in small or medium);
-`--plan-set SET` prints its runs. `default` is the whole workspace; another set selects only the targets whose
+`--plan-set SET` prints its runs as
+`<tier> TAB <cargo args> TAB deny|-` (the last: build with `-D warnings`). `default` is the whole workspace; another set selects only the targets whose
 sources (or required-features) name a feature the set turns on (or, if it only turns features off, off), plus those
 where a feature it turns off switches code IN (see `switched_in`), and fails if that selects nothing.
 
@@ -382,8 +383,11 @@ def plan_set_names(sets):
 
 
 def read_code(path):
-    with open(path, encoding="utf-8") as fh:
-        return "".join(line for line in fh if not line.lstrip().startswith("//"))
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return "".join(line for line in fh if not line.lstrip().startswith("//"))
+    except UnicodeDecodeError:
+        raise ValueError(f"{path} is not UTF-8 text") from None
 
 
 def target_sources(src_path, kinds, manifest_dir):
@@ -455,6 +459,13 @@ def names_a_feature(files, features):
     return any(site.search(read_code(p)) for p in files)
 
 
+# (package, set) whose planned run compiles a shape the full gate already builds with `-D warnings`: clippy's
+# read-only CLI pass, legacy-heuristics, feature-iso-delta-scan. Any other run must not deny, or the M check could
+# go red on code the gate accepts. cqlite-core `minimal` and `parquet` are denied by the gate on the lib only; the
+# workflow covers those with the minimal-build lane and a `--lib --no-run` step.
+GATE_DENIES_WARNINGS = {("cqlite-cli", "minimal"), ("cqlite-core", "legacy-heuristics"), ("cqlite-core", "delta-scan")}
+
+
 CFG_RE = re.compile(r"\bcfg(_attr|!)?\s*\(")
 
 
@@ -494,7 +505,8 @@ def plan_set(meta, sets, entries, name, problems, notes):
         problems.append(f"no package runs a feature set named `{name}` in {' or '.join(PLAN_TIERS)}")
         return []
     if name == "default":
-        return [(t, list(PLAN_WORKSPACE_ARGS)) for t in PLAN_TIERS]
+        declared = {t for by in sets.values() for t in by.get(name, {}).get("tiers", [])}
+        return [(t, list(PLAN_WORKSPACE_ARGS)) for t in PLAN_TIERS if t in declared]
     by_target = {}
     for e in entries:
         if not e.get("disposition") and e["tier"] in PLAN_TIERS:
@@ -546,7 +558,10 @@ def emit_plan(meta, sets, entries, a, problems):
             problems.append("the registry declares no `default` feature set")
         include = [{"set": n, "datasets": any("medium" in by[n]["tiers"] for by in sets.values() if n in by)} for n in names]
     else:
-        runs = plan_set(meta, sets, entries, a.plan_set, problems, notes)
+        try:
+            runs = plan_set(meta, sets, entries, a.plan_set, problems, notes)
+        except (OSError, ValueError) as e:
+            problems.append(f"cannot plan `{a.plan_set}`: {e}")
     for note in notes:
         print(f"test-tiers: plan: {note}", file=sys.stderr)
     if problems:
@@ -556,7 +571,9 @@ def emit_plan(meta, sets, entries, a, problems):
     if a.list_sets:
         print(json.dumps({"include": include}, separators=(",", ":")))
     for tier, args in runs:
-        print(f"{tier}\t{' '.join(args)}")
+        package = args[args.index("-p") + 1] if "-p" in args else None
+        deny = "deny" if (package, a.plan_set) in GATE_DENIES_WARNINGS else "-"
+        print(f"{tier}\t{' '.join(args)}\t{deny}")
     return 0
 
 
@@ -686,7 +703,7 @@ def main():
                     help="opt-in (BUILDS test binaries): ask `cargo nextest list` whether each tier profile lists the registered targets of --verify-package")
     ap.add_argument("--verify-package", action="append", default=[], help="package to verify with --verify-nextest (repeatable)")
     ap.add_argument("--list-sets", action="store_true", help="print the M check's feature-set matrix as JSON")
-    ap.add_argument("--plan-set", metavar="SET", help="print the `<tier>TAB<cargo args>` runs of one feature set")
+    ap.add_argument("--plan-set", metavar="SET", help="print the `<tier>TAB<cargo args>TAB<deny|->` runs of one feature set")
     ap.add_argument("--durations", nargs="+", metavar="JUNIT_XML", help="duration mode (task 1.3): check nextest JUnit file(s); advisory unless --strict")
     ap.add_argument("--strict", action="store_true", help="with --durations: breaches (and a zero-test input) FAIL")
     ap.add_argument("--budgets", default=os.path.join(root, BUDGETS_REL), help="thresholds file for --durations")

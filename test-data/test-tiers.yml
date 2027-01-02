@@ -36,7 +36,8 @@ feature_sets:
     observability: {tiers: [large], features: [observability]}
   cqlite-core:
     default: {tiers: [small, medium]}
-    # The non-default sets use the gate's own shapes (minimal-build, feature-iso-*): no default features.
+    # The non-default sets use the gate's own shapes: minimal-build and feature-iso-* build without default
+    # features; legacy-heuristics keeps them, as the gate's component of that name does.
     minimal: {tiers: [small], features: [all-compression], no_default_features: true}
     legacy-heuristics: {tiers: [small, medium], features: [legacy-heuristics]}
     delta-scan: {tiers: [small, medium], features: [all-compression, write-support, delta-scan], no_default_features: true}
