@@ -106,7 +106,7 @@ pub(super) fn fold_partition_statistics(
     let partition_floor = partition_tombstone.map(|pt| pt.deletion_time);
     for mutation in mutations {
         if is_static_row_mutation(mutation, schema) {
-            fold_static_carrier_stats(stats, mutation);
+            fold_static_carrier_stats(stats, mutation, schema);
             continue;
         }
         let shadow_floor = resolve_shadow_floor(

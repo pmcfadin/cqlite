@@ -586,11 +586,10 @@ struct ComplexCellParse {
     /// `as u32 as i32` representation (epic #899 invariant). `None` when the
     /// element carries no local deletion time.
     element_local_deletion_time: Option<i32>,
-    /// Issue #1741 (Finding 3): whether the element carries the IS_EXPIRING
-    /// (0x02) flag, i.e. it has a TTL (either an explicit per-element TTL, or an
-    /// inherited row TTL via `USE_ROW_TTL`). Needed for read-time collection-TTL
-    /// expiry: an expiring element is NOT live-forever, so an otherwise-expired
-    /// row must not be kept alive merely because it carries such an element.
+    /// `USE_ROW_TTL` (0x10): the TTL and `localDeletionTime` are the row's (#4774).
+    use_row_ttl: bool,
+    /// `IS_EXPIRING` (0x02): an explicit or inherited TTL, so the element is not
+    /// live-forever and must not keep an expired row alive (#1741).
     is_expiring: bool,
 }
 
@@ -729,6 +728,7 @@ mod raw_value;
 mod row_borrow; // #4740: what a cell may borrow from its row
 mod row_data;
 mod row_framing;
+mod row_ttl;
 mod typed_value;
 mod udt;
 mod vuint_length;

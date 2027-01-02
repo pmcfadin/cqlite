@@ -110,7 +110,9 @@ pub(crate) fn compute_baseline_min_in(inputs: &InputStats) -> (i64, i32, i32) {
                     baseline_min_ldt = baseline_min_ldt.min(ldt_bits);
                 }
                 if let Some(min_ttl) = ts_stats.min_ttl {
-                    if min_ttl > 0 && min_ttl < i32::MAX as i64 {
+                    // `0` is a real minimum (`EncodingStats.NO_STATS.minTTL`): a header
+                    // may say it over expiring cells (#4774).
+                    if (0..i32::MAX as i64).contains(&min_ttl) {
                         baseline_min_ttl = baseline_min_ttl.min(min_ttl as i32);
                     }
                 }
@@ -229,8 +231,8 @@ pub(crate) fn compute_expiry_ttl_ldt_floor_in(inputs: &InputStats) -> Option<i32
 /// NOT part of this compaction but overlap it (conservatively, every other
 /// SSTable for the table). The returned value is the MINIMUM write timestamp
 /// (`markedForDeleteAt`, micros) across those files — read from each one's
-/// `Statistics.db` minimum-timestamp bound (`EncodingStats.minTimestamp`, the same
-/// value Cassandra exposes as `SSTableReader.getMinTimestamp()`).
+/// STATS `minTimestamp`, which Cassandra exposes as
+/// `SSTableReader.getMinTimestamp()`.
 ///
 /// A tombstone whose own deletion timestamp is STRICTLY LESS THAN this value
 /// provably predates all data living outside the compaction set, so purging it can
@@ -262,10 +264,9 @@ pub(crate) fn compute_max_purgeable_timestamp_in(outside: &InputStats) -> Option
         // Any outside SSTable we cannot read/parse leaves the bound UNKNOWN: we
         // can no longer prove a tombstone predates its data, so disable
         // overlap-aware purging entirely (conservative — never resurrect data).
-        match input.statistics() {
-            Ok(sstable_stats) => {
-                min_ts = min_ts.min(sstable_stats.timestamp_stats.min_timestamp);
-            }
+        // STATS `minTimestamp`, not the header's delta base (#4774).
+        match input.stats_extras() {
+            Ok(extras) => min_ts = min_ts.min(extras.min_timestamp),
             Err(u) => {
                 if !u.is_absent() {
                     tracing::warn!(

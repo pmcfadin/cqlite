@@ -18,6 +18,7 @@ fn element(path: &[u8], val: &str, ts: i64) -> ComplexElement {
         timestamp: ts,
         ttl: None,
         local_deletion_time: None,
+        uses_row_ttl: false,
         is_deleted: false,
         has_empty_value: false,
     }

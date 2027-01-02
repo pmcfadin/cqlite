@@ -639,6 +639,8 @@ pub struct ComplexElement {
     /// (`None` when not applicable). Far-future values in `[2^31, 2^32)` are
     /// kept as the wrapping `as u32 as i32` representation.
     pub local_deletion_time: Option<i32>,
+    /// `USE_ROW_TTL`: `ttl` and `local_deletion_time` are the row liveness ones (#4774).
+    pub uses_row_ttl: bool,
     /// Whether this element carries the IS_DELETED (0x01) flag (an
     /// element-level tombstone).
     pub is_deleted: bool,

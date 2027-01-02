@@ -300,6 +300,18 @@ impl KWayMerger<NoTrace> {
                 cells.retain(|c| {
                     !schema.is_clustering_key(&c.column) && !schema.is_partition_key(&c.column)
                 });
+                // The writer emits no cell for a NULL write. A live cell that decoded to NULL
+                // (an empty `int` and the like) would vanish, so refuse it.
+                if let Some(cell) = cells
+                    .iter()
+                    .find(|c| !c.is_complex_element && matches!(c.value, crate::types::Value::Null))
+                {
+                    return Err(Error::UnsupportedFormat(format!(
+                        "column '{}' holds a cell whose value compaction cannot write back \
+                         (an empty value of a fixed-width type)",
+                        cell.column
+                    )));
+                }
                 Self::cells_to_cell_operations(cells)
             }
             RowData::Tombstone { .. } => vec![CellOperation::DeleteRow],

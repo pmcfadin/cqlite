@@ -1,4 +1,5 @@
 use super::row_borrow::require_row_timestamp;
+use super::row_ttl::resolve_row_ttl;
 use super::*;
 
 // Issue #3721: the per-column decode-failure policy lives in `column_decode_error`.
@@ -499,7 +500,8 @@ impl V5CompressedLegacyParser {
                         // needs every element for reconciliation) — byte-unchanged.
                         None,
                     )
-                    .map(|(value, new_offset, col_meta)| {
+                    .and_then(|(value, new_offset, col_meta)| {
+                        resolve_row_ttl(&mut element_buf, &row_header)?;
                         if emit {
                             if let Some(ref mut out) = compaction_complex_out {
                                 // Capture the whole-collection collapsed value for the
@@ -510,7 +512,7 @@ impl V5CompressedLegacyParser {
                                 );
                             }
                         }
-                        (value, new_offset, col_meta)
+                        Ok((value, new_offset, col_meta))
                     })
                 } else {
                     // #1741: on the SELECT path (`cell_ctx` is `Some`) filter shadowed and
@@ -765,28 +767,11 @@ impl V5CompressedLegacyParser {
                                 // the old pairing produced `None` → `TTL(col)` null).
                                 // Mirrors the #1741 shadow-path expiry resolution,
                                 // incl. the oa/da unsigned LDT fallback reinterpret.
-                                let use_row_ttl = (cell_flags & 0x10) != 0;
-                                let row_level_exp = if use_row_ttl {
-                                    let row_expiry =
-                                        row_header.liveness_expires_at_seconds.or_else(|| {
-                                            row_header.local_deletion_time.map(|s| {
-                                                if self.has_uint_deletion_time() {
-                                                    (s as u32) as i64
-                                                } else {
-                                                    s as i64
-                                                }
-                                            })
-                                        });
-                                    match (row_header.ttl, row_expiry) {
-                                        (Some(ttl_s), Some(exp_s)) => Some(CellExpiration {
-                                            ttl_seconds: ttl_s,
-                                            expires_at_seconds: exp_s,
-                                        }),
-                                        _ => None,
-                                    }
-                                } else {
-                                    None
-                                };
+                                let row_level_exp = self.row_level_expiration(
+                                    cell_flags,
+                                    &row_header,
+                                    compaction_complex_out.is_some(),
+                                )?;
                                 let effective_exp = cell_exp.or(row_level_exp);
                                 meta_map.insert(
                                     column.name.clone(),

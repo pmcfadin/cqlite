@@ -14,7 +14,7 @@
 
 use crate::schema::TableSchema;
 use crate::storage::sstable::writer::data_writer::{
-    implicit_expiration, wall_clock_seconds, DataWriter,
+    implicit_expiration, is_complex_column, is_primary_key_column, wall_clock_seconds, DataWriter,
 };
 use crate::storage::sstable::writer::stats_writer::StatisticsMetadata;
 use crate::storage::write_engine::mutation::{CellOperation, Mutation};
@@ -174,9 +174,9 @@ pub(crate) fn fold_single_mutation_row_group(
         // fix's verified scope, see `row_group_survives`'s doc comment) —
         // pass `None` so per-op shadow gating never applies to it, exactly
         // the prior unconditional-fold behavior.
-        fold_row_content_stats(stats, mutation, None);
+        fold_row_content_stats(stats, mutation, schema, None);
     } else if survives {
-        fold_row_content_stats(stats, mutation, deletion_ts);
+        fold_row_content_stats(stats, mutation, schema, deletion_ts);
     }
 }
 
@@ -321,8 +321,12 @@ pub(crate) fn fold_single_mutation_row_group(
 /// that requires folding from the merged static-op set the emitter actually
 /// writes, which is the broader "derive stats from the emitted artifact"
 /// refactor `row_group_survival`'s doc comment already defers.
-pub(crate) fn fold_static_carrier_stats(stats: &mut StatisticsMetadata, mutation: &Mutation) {
-    fold_row_content_stats(stats, mutation, None);
+pub(crate) fn fold_static_carrier_stats(
+    stats: &mut StatisticsMetadata,
+    mutation: &Mutation,
+    schema: &TableSchema,
+) {
+    fold_row_content_stats(stats, mutation, schema, None);
 }
 
 /// Fold ONLY the partition/range tombstone MARKER fields of `mutation` (issue
@@ -377,8 +381,12 @@ pub(crate) fn fold_marker_stats(stats: &mut StatisticsMetadata, mutation: &Mutat
 /// rather than duplicating that logic, so a future drift between the two
 /// would still surface here).
 #[cfg(test)]
-pub(crate) fn fold_mutation_stats(stats: &mut StatisticsMetadata, mutation: &Mutation) {
-    fold_row_content_stats(stats, mutation, None);
+pub(crate) fn fold_mutation_stats(
+    stats: &mut StatisticsMetadata,
+    mutation: &Mutation,
+    schema: &TableSchema,
+) {
+    fold_row_content_stats(stats, mutation, schema, None);
     fold_marker_stats(stats, mutation);
     let row_deletion = DataWriter::resolve_row_deletion(&[mutation], None);
     fold_row_deletion_marker(stats, row_deletion);
@@ -440,6 +448,7 @@ pub(crate) fn fold_mutation_stats(stats: &mut StatisticsMetadata, mutation: &Mut
 pub(crate) fn fold_row_content_stats(
     stats: &mut StatisticsMetadata,
     mutation: &Mutation,
+    schema: &TableSchema,
     shadow_boundary: Option<i64>,
 ) {
     let mutation_shadowed = shadow_boundary.is_some_and(|dts| mutation.timestamp_micros <= dts);
@@ -554,6 +563,13 @@ pub(crate) fn fold_row_content_stats(
                         op, mutation,
                     );
                 stats.update_local_deletion_time(local_deletion_time);
+                if schema
+                    .columns
+                    .iter()
+                    .any(|c| c.name == *column && !is_complex_column(&c.data_type))
+                {
+                    stats.note_zero_ttl();
+                }
             }
             // `DeleteRow` is NEVER folded here (issue #4246 roborev round-3
             // finding): the row's own deletion — whether contributed by a
@@ -610,6 +626,9 @@ pub(crate) fn fold_row_content_stats(
                 if let Some(ldt) = local_deletion_time {
                     stats.update_local_deletion_time(*ldt);
                 }
+                if *is_deleted {
+                    stats.note_zero_ttl();
+                }
                 // Issue #1728 (roborev finding 2): a LIVE complex element
                 // carries Cassandra's `NO_DELETION_TIME` sentinel just like a
                 // live simple `Write`.
@@ -627,6 +646,16 @@ pub(crate) fn fold_row_content_stats(
                 // see the identical comment on `WriteWithTtl` above.
                 let cell_ts = mutation.cell_write_timestamp(column);
                 if shadow_boundary.is_some_and(|dts| cell_ts <= dts) {
+                    continue;
+                }
+                // A primary-key column is positional, never a cell; on a `Derive`
+                // mutation it only implies the row's liveness.
+                if is_primary_key_column(column, schema) {
+                    if !mutation.marker_mode.is_explicit()
+                        && matches!(mutation.ttl_seconds, None | Some(0))
+                    {
+                        stats.note_live_local_deletion_time();
+                    }
                     continue;
                 }
                 stats.update_timestamp(cell_ts);
@@ -696,6 +725,9 @@ pub(crate) fn merge_stats_fold(into: &mut StatisticsMetadata, from: &StatisticsM
         into.update_ttl(from.min_ttl);
     }
     into.update_ttl(from.max_ttl);
+    if from.has_zero_ttl {
+        into.note_zero_ttl();
+    }
 
     if from.has_partition_level_deletions {
         into.mark_partition_level_deletion();

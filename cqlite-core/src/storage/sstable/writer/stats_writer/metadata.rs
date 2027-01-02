@@ -146,6 +146,11 @@ pub struct StatisticsMetadata {
     pub min_ttl: i32,
     /// Maximum TTL value (seconds, 0 if no TTL)
     pub max_ttl: i32,
+    /// Whether a cell or liveness without a TTL was written. Cassandra's STATS records those
+    /// as TTL 0 (`MetadataCollector.update` calls `updateTTL` unconditionally); the header's
+    /// `EncodingStats.minTTL` does not, so it is kept apart from [`Self::min_ttl`] until
+    /// [`Self::finalize`].
+    pub has_zero_ttl: bool,
     /// Total number of partitions in the SSTable
     pub partition_count: u64,
     /// Total number of rows (live + tombstones)
@@ -279,6 +284,7 @@ impl Default for StatisticsMetadata {
             max_local_deletion_time: i32::MIN,
             min_ttl: i32::MAX,
             max_ttl: 0,
+            has_zero_ttl: false,
             partition_count: 0,
             row_count: 0,
             column_count: 0,
@@ -327,6 +333,22 @@ impl StatisticsMetadata {
                 min_local_deletion_time: self.min_local_deletion_time,
                 min_ttl: self.min_ttl,
             })
+    }
+
+    /// Fix the baseline `Data.db` is delta-encoded against, which the serialization header
+    /// records, apart from the STATS minima, which stay what the content folds (#4776): an
+    /// input header may sit above or below its own data (`CQLSSTableWriter` writes the
+    /// epochs). A missing timestamp or TTL becomes Cassandra's epoch.
+    pub fn seed_encoding_baseline(&mut self, min_timestamp: i64, min_ldt: i32, min_ttl: i32) {
+        self.encoding_stats_baseline = Some(EncodingStatsBaseline {
+            min_timestamp: if min_timestamp == i64::MAX {
+                super::TIMESTAMP_EPOCH
+            } else {
+                min_timestamp
+            },
+            min_local_deletion_time: min_ldt,
+            min_ttl: if min_ttl == i32::MAX { 0 } else { min_ttl },
+        });
     }
 
     /// Update timestamp range with a new timestamp value.
@@ -389,6 +411,13 @@ impl StatisticsMetadata {
         // always strictly smaller). Written directly to avoid the no-op
         // `.max(i32::MAX)` clippy::unnecessary_min_or_max lint.
         self.max_local_deletion_time = i32::MAX;
+        // The same cells and liveness carry no TTL.
+        self.note_zero_ttl();
+    }
+
+    /// Record a written cell or liveness that has no TTL: a tombstone, or live data.
+    pub fn note_zero_ttl(&mut self) {
+        self.has_zero_ttl = true;
     }
 
     /// True when `timestamp` is a LIVE / `NO_DELETION` marker rather than a real
@@ -511,8 +540,8 @@ impl StatisticsMetadata {
             self.max_local_deletion_time = 0;
         }
 
-        // If no TTLs were recorded, set min_ttl to 0
-        if self.min_ttl == i32::MAX {
+        // STATS only: the serialization header is built from the unfinalized values.
+        if self.min_ttl == i32::MAX || self.has_zero_ttl {
             self.min_ttl = 0;
         }
     }

@@ -1,0 +1,20 @@
+[1] Row[info=[ts=-9223372036854775808] ]: STATIC | [sc=3 ts=-1], del(ss)=deletedAt=-2, localDeletion=1798727244, [ss[x]= ts=-1]
+[1] Row[info=[ts=-1] ]: 1 | [v=5 ts=-1], [w=<tombstone> ts=0 ldt=1798727244], del(m)=deletedAt=-2, localDeletion=1798727244, [m[a]=<tombstone> ts=0 ldt=1798727244]
+[1] Row[info=[ts=-9223372036854775808] ]: 2 | [v=2 ts=-1], [m[b]=2 ts=-1]
+[1] Row[info=[ts=-9223372036854775808] del=deletedAt=0, localDeletion=1798727244 ]: 3 |
+[1] Marker INCL_START_BOUND(4)@0/1798727244
+[1] Marker INCL_END_BOUND(5)@0/1798727244
+[7] Row[info=[ts=-9223372036854775808] ]: STATIC | [sc=3 ts=1700000000000000], del(ss)=deletedAt=1699999999999999, localDeletion=1798727244, [ss[x]= ts=1700000000000000]
+[7] Row[info=[ts=1700000000000000] ]: 1 | [v=5 ts=1700000000000000], [w=<tombstone> ts=1700000000000001 ldt=1798727245], del(m)=deletedAt=1699999999999999, localDeletion=1798727244, [m[a]=<tombstone> ts=1700000000000001 ldt=1798727245]
+[7] Row[info=[ts=-9223372036854775808] ]: 2 | [v=2 ts=1700000000000000], [m[b]=2 ts=1700000000000000]
+[7] Row[info=[ts=-9223372036854775808] del=deletedAt=1700000000000001, localDeletion=1798727245 ]: 3 |
+[7] Marker INCL_START_BOUND(4)@1700000000000001/1798727245
+[7] Marker INCL_END_BOUND(5)@1700000000000001/1798727245
+[100] deletedAt=327239, localDeletion=1798727245
+[101] deletedAt=-7, localDeletion=1798727245
+[3] Row[info=[ts=-9223372036854775808] ]: STATIC | [sc=3 ts=327239], del(ss)=deletedAt=327238, localDeletion=1798727244, [ss[x]= ts=327239]
+[3] Row[info=[ts=327239] ]: 1 | [v=5 ts=327239], [w=<tombstone> ts=327240 ldt=1798727244], del(m)=deletedAt=327238, localDeletion=1798727244, [m[a]=<tombstone> ts=327240 ldt=1798727244]
+[3] Row[info=[ts=-9223372036854775808] ]: 2 | [v=2 ts=327239], [m[b]=2 ts=327239]
+[3] Row[info=[ts=-9223372036854775808] del=deletedAt=327240, localDeletion=1798727245 ]: 3 |
+[3] Marker INCL_START_BOUND(4)@327240/1798727245
+[3] Marker INCL_END_BOUND(5)@327240/1798727245

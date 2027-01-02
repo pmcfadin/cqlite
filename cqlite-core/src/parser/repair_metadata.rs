@@ -1083,17 +1083,13 @@ pub struct StatsExtras {
     /// when the histogram carries no bins (the common case for SSTables with no
     /// tombstones).
     pub tombstone_drop_times: Vec<(i64, u64)>,
-    /// Authoritative SSTable `maxTimestamp` (write timestamp, microseconds)
-    /// decoded from STATS field 4 (issue #1729). `None` when the SSTable
-    /// carries no live timestamp — Cassandra's `MetadataCollector` seeds the
-    /// tracker with `Long.MIN_VALUE`, so an on-disk value of [`i64::MIN`] is the
-    /// "no timestamps recorded" sentinel and is surfaced fail-closed as `None`
-    /// (consumers that require a real max — e.g. the #1388 drop gate — must NOT
-    /// proceed as if a max were known). Any other value is the true maximum.
-    ///
-    /// This intentionally replaces the historical `max_timestamp = min_timestamp`
-    /// placeholder in [`crate::parser::enhanced_statistics_parser`], which
-    /// silently reported the MIN write timestamp as the max.
+    /// STATS `minTimestamp` (µs): `SSTableReader.getMinTimestamp`. The header's
+    /// `EncodingStats` minimum is only a delta base and may sit on either side of the data.
+    /// [`i64::MIN`] when there is no STATS component, so nothing is proven to predate it.
+    pub min_timestamp: i64,
+    /// STATS `maxTimestamp` (µs, issue #1729). `None` for Cassandra's [`i64::MIN`]
+    /// "no timestamps recorded" seed: a consumer that needs a real max (the #1388
+    /// drop gate) must fail closed.
     pub max_timestamp: Option<i64>,
     /// Authoritative SSTable `maxTTL` (seconds) decoded from STATS field 9
     /// (issue #1537). Cassandra's `MetadataCollector` seeds the TTL tracker with
@@ -1114,6 +1110,7 @@ impl Default for StatsExtras {
     /// authoritative `maxTimestamp` (fail-closed `None`).
     fn default() -> Self {
         StatsExtras {
+            min_timestamp: i64::MIN,
             max_local_deletion_time: NO_DELETION_TIME,
             tombstone_drop_times: Vec::new(),
             max_timestamp: None,
@@ -1190,7 +1187,7 @@ fn parse_stats_extras_from_bounds(
     //    than skip) maxTimestamp: it is the authoritative SSTable max write
     //    timestamp (issue #1729). Both encodings (nb / oa / da) lay these out
     //    identically here, so no version gating is needed for this field.
-    c.skip(8)?; // minTimestamp
+    let min_timestamp = c.read_i64()?;
     let raw_max_timestamp = c.read_i64()?;
     let max_timestamp = decode_max_timestamp(raw_max_timestamp);
 
@@ -1221,6 +1218,7 @@ fn parse_stats_extras_from_bounds(
     Ok(StatsExtras {
         max_local_deletion_time,
         tombstone_drop_times,
+        min_timestamp,
         max_timestamp,
         max_ttl,
     })

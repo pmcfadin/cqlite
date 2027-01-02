@@ -39,6 +39,8 @@ use crate::storage::write_engine::reconcile_rules::cell_wins;
 pub(crate) struct StaticOpsTracker {
     /// column_name → winning `StaticMergedOp` seen so far.
     best: std::collections::HashMap<String, StaticMergedOp>,
+    /// Complex ops, reconciled cell by cell in [`Self::finish`].
+    complex: Vec<StaticMergedOp>,
     /// One wall-clock reading for every comparison, so a tie does not depend on arrival time.
     now_seconds: i32,
 }
@@ -69,6 +71,7 @@ impl StaticOpsTracker {
     pub(crate) fn new() -> Self {
         Self {
             best: std::collections::HashMap::new(),
+            complex: Vec::new(),
             now_seconds: wall_clock_seconds(),
         }
     }
@@ -83,12 +86,25 @@ impl StaticOpsTracker {
         schema: &TableSchema,
         shadow_floor: Option<i64>,
     ) {
-        if shadow_floor.is_some_and(|floor| mutation.timestamp_micros <= floor) {
-            return;
-        }
+        let row_shadowed = shadow_floor.is_some_and(|floor| mutation.timestamp_micros <= floor);
         let now = self.now_seconds;
         for op in &mutation.operations {
             if !is_static_operation(op, schema) {
+                continue;
+            }
+            // A complex op carries its own timestamp, also inside a shadowed mutation.
+            if let Some((_, timestamp_micros)) = static_complex::complex_op_clock(op) {
+                if shadow_floor.is_none_or(|floor| timestamp_micros > floor) {
+                    self.complex.push(StaticMergedOp {
+                        cell_local_deletion_time: mutation.effective_local_deletion_time(),
+                        op: op.clone(),
+                        timestamp_micros,
+                        row_ttl_seconds: mutation.ttl_seconds.filter(|t| *t != 0),
+                    });
+                }
+                continue;
+            }
+            if row_shadowed {
                 continue;
             }
             let col_name = match op {
@@ -100,17 +116,8 @@ impl StaticOpsTracker {
                 | crate::storage::write_engine::mutation::CellOperation::Delete {
                     column, ..
                 } => column.clone(),
-                // Per-element complex ops are not produced for STATIC complex
-                // columns by the current capability — they flow through the
-                // regular-row per-element path. Skip them here defensively,
-                // matching `collect_static_operations`.
-                crate::storage::write_engine::mutation::CellOperation::WriteComplexElement {
-                    ..
-                }
-                | crate::storage::write_engine::mutation::CellOperation::ComplexDeletion {
-                    ..
-                } => continue,
-                crate::storage::write_engine::mutation::CellOperation::DeleteRow => continue,
+                // Complex ops were taken above; a static row deletion is never emitted.
+                _ => continue,
             };
             let candidate_ts = op_cell_write_timestamp(op, mutation);
             if shadow_floor.is_some_and(|floor| candidate_ts <= floor)
@@ -147,7 +154,7 @@ impl StaticOpsTracker {
     /// them by schema column order when building the row body) — matches
     /// `collect_static_operations`'s existing contract exactly.
     pub(crate) fn finish(self) -> Vec<StaticMergedOp> {
-        self.best.into_values().collect()
+        static_complex::reconcile(self.best, self.complex)
     }
 }
 
