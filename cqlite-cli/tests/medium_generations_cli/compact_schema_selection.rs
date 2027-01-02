@@ -581,21 +581,21 @@ fn expired_input(root: &Path, dir: &Path, schema: TableSchema, generation: i32) 
     }
 }
 
-/// When every input expired, core still merges the first, so only its columns must fit.
+/// When every input expired, core still merges the newest, so only its columns must fit.
 #[test]
-fn only_the_first_of_all_expired_inputs_must_fit_a_major_compaction() {
+fn only_the_newest_of_all_expired_inputs_must_fit_a_major_compaction() {
     let tmp = TempDir::new().expect("tmp");
     let mut wider = writer_schema();
     wider.columns.push(column("gone", "text"));
-    for (name, first, second, succeeds) in [
-        ("later", writer_schema(), wider.clone(), true),
-        ("first", wider.clone(), writer_schema(), false),
+    for (name, older, newer, succeeds) in [
+        ("older", wider.clone(), writer_schema(), true),
+        ("newer", writer_schema(), wider.clone(), false),
     ] {
         let root = tmp.path().join(name);
         let input = root.join("data/ro/t");
         std::fs::create_dir_all(&input).expect("mkdir inputs");
-        expired_input(&root, &input, first, 1);
-        expired_input(&root, &input, second, 2);
+        expired_input(&root, &input, older, 1);
+        expired_input(&root, &input, newer, 2);
         let out = root.join("out");
         let schema_path = root.join("t.cql");
         std::fs::write(&schema_path, T).expect("write schema");

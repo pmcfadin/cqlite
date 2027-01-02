@@ -82,8 +82,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DateType` as `timestamp` (it was `date`), so reads without a schema no longer fail or return
   wrong values for those columns (#4753).
 
-- `compact` compares a UDT column with the header's `UserType` by keyspace, type name, field names
-  and field types, and compacts a table with a UDT in its partition key (#4753).
+- `compact` compares a UDT column with the header's `UserType` by keyspace, type name and field
+  types in order, and compacts a table with a UDT in its partition key (#4753). Fields renamed with
+  `ALTER TYPE .. RENAME` still match, and inputs from both sides of a rename compact under the
+  schema's names. `ALTER TYPE` statements in a `--schema` file are not read: declare every field in
+  `CREATE TYPE`.
 
 ### Changed
 

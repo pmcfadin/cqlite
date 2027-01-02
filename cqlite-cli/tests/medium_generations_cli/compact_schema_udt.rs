@@ -214,12 +214,16 @@ fn inputs_from_both_sides_of_a_rename_compact_together() {
             assert!(o.status.success(), "{name}: {}", text(&o));
             let path = tmp.path().join(format!("read-{name}"));
             std::fs::write(&path, &schema).expect("write read schema");
-            // Each output partition reads as its own input does.
+            // Each output partition reads as its own input does, under the schema's names.
             let written = rows(&out, &path);
             let written = written.as_array().expect("rows");
             let mut expected = 0;
             for source in [first, second] {
-                let source = rows(&inputs(source), &path);
+                let source = rows(&inputs(source), &path).to_string();
+                let renamed = source
+                    .replace(", s: ", &format!(", {field}: "))
+                    .replace(", label: ", &format!(", {field}: "));
+                let source: serde_json::Value = serde_json::from_str(&renamed).expect("rows");
                 for row in source.as_array().expect("rows") {
                     assert!(written.contains(row), "{name}: {row} not in {written:?}");
                     expected += 1;

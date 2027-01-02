@@ -127,6 +127,17 @@ struct Declared {
     unparsed: Vec<String>,
     /// Its `CREATE TYPE` statements; a JSON schema has none.
     types: Vec<DeclaredUdt>,
+    /// It has an `ALTER TYPE`, which `types` does not reflect.
+    alters_types: bool,
+}
+
+fn is_alter_type(statement: &str) -> bool {
+    matches!(classify_statement(statement), StatementType::Other(kind) if kind == "alter")
+        && statement
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|w| w[0].eq_ignore_ascii_case("alter") && w[1].eq_ignore_ascii_case("type"))
 }
 
 /// The tables of a `--schema` file: every `CREATE TABLE` of a CQL file, or the one of a JSON file.
@@ -148,6 +159,7 @@ fn declared_tables(schema_path: &Path) -> Result<Declared> {
             tables: vec![(table, name)],
             unparsed: Vec::new(),
             types: Vec::new(),
+            alters_types: false,
         });
     }
     let content = std::fs::read_to_string(schema_path)
@@ -164,6 +176,9 @@ fn declared_tables(schema_path: &Path) -> Result<Declared> {
         tables: deduplicated(tables)?,
         unparsed,
         types,
+        alters_types: split_cql_statements(&content)
+            .iter()
+            .any(|s| is_alter_type(s)),
     })
 }
 
@@ -479,15 +494,15 @@ fn input_headers(input_dir: &Path, inputs: &[std::path::PathBuf]) -> Result<Vec<
 }
 
 /// The inputs the compaction drops whole: they are never decoded, so what they hold cannot be
-/// lost. The drop needs `--major` and `--gc-before`, as in core. Empty when every input expired,
-/// as one of them is then still merged.
+/// lost. The drop needs `--major` and `--gc-before`, as in core. When every input expired, core
+/// still merges the first of `inputs` (the newest), which is therefore not one of them.
 fn dropped_whole(
     inputs: &[std::path::PathBuf],
     drop_before: Option<i64>,
 ) -> Vec<std::path::PathBuf> {
-    let dropped = fully_expired_sstables(inputs, &[], drop_before);
-    if dropped.len() == inputs.len() {
-        return Vec::new();
+    let mut dropped = fully_expired_sstables(inputs, &[], drop_before);
+    if dropped.len() == inputs.len() && !dropped.is_empty() {
+        dropped.remove(0);
     }
     dropped
 }
@@ -504,6 +519,7 @@ pub(crate) fn select_compaction_table(
         tables,
         unparsed,
         types,
+        alters_types,
     } = declared_tables(schema_path)?;
     let headers = input_headers(input_dir, inputs)?;
     let dropped = dropped_whole(inputs, drop_before);
@@ -543,8 +559,14 @@ pub(crate) fn select_compaction_table(
         } else {
             ""
         };
+        let altered = if alters_types {
+            ". ALTER TYPE statements in the schema file are not read: declare every field of a \
+             type in its CREATE TYPE"
+        } else {
+            ""
+        };
         bail!(
-            "no table in {file} matches the inputs in {dir}: {}{skipped}{dropped}",
+            "no table in {file} matches the inputs in {dir}: {}{skipped}{dropped}{altered}",
             rejected.join("; ")
         );
     }
