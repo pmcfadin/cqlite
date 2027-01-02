@@ -3,6 +3,8 @@
 
     scripts/ci/check_tier_ran.py --junit DIR      DIR holds one `junit-<feature set>/*.xml` directory per planned set
 
+With `--plan FILE --set NAME` it instead requires every run of that set's plan to have executed a test.
+
 A target passes when any run of any set executed one of its testcases. One that ran nothing must have a reason this
 script can DERIVE (there is no hand-kept list); it is printed, and anything else fails:
   gated        its required-features, or its crate-root `#![cfg]`, is false under every set the M check builds
@@ -93,12 +95,50 @@ def read_registry(path, problems):
         return {}, []
 
 
+def check_runs(plan_path, junit_dir, set_name):
+    """Every run of a feature set's plan executed a test. Line n of the plan reports to `<tier>-<n>.xml`."""
+    problems, counts = [], []
+    try:
+        with open(plan_path, encoding="utf-8") as fh:
+            plan = [line.split("\t") for line in fh.read().splitlines() if line.strip()]
+    except (OSError, ValueError) as e:
+        plan = []
+        problems.append(f"cannot read the plan {plan_path}: {e}")
+    if not plan and not problems:
+        problems.append(f"feature set `{set_name}`: the plan holds no run")
+    for n, fields in enumerate(plan, 1):
+        tier = fields[0]
+        words = fields[1].split() if len(fields) > 1 else []
+        package = words[words.index("-p") + 1] if "-p" in words[:-1] else "workspace"
+        where = f"feature set `{set_name}`, tier {tier}, run {n} ({package})"
+        try:
+            root = ET.parse(os.path.join(junit_dir, f"{tier}-{n}.xml")).getroot()
+        except FileNotFoundError:
+            problems.append(f"{where}: no JUnit report, so what it executed is unknown")
+            continue
+        except (OSError, ET.ParseError) as e:
+            problems.append(f"{where}: cannot read its JUnit report: {e}")
+            continue
+        ran = sum(case.find("skipped") is None for case in root.iter("testcase"))
+        if not ran:
+            problems.append(f"{where}: executed no test")
+        counts.append(f"{tier} run {n} ({package}): {ran}")
+    print(f"tier-ran: {set_name}: tests executed per planned run: {'; '.join(counts) or 'none read'}")
+    for p in problems:
+        print(f"tier-ran: FAIL: {p}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--junit", required=True)
     ap.add_argument("--metadata", help="cargo metadata JSON file WITH `resolve` (default: run cargo metadata)")
     ap.add_argument("--registry", default=os.path.join(tiers.repo_root(), "test-data", "test-tiers.yml"))
+    ap.add_argument("--plan", help="check one set's runs instead: its --plan-set output; DIR holds `<tier>-<n>.xml`")
+    ap.add_argument("--set", default="?", dest="set_name", help="with --plan: the feature set's name, for messages")
     a = ap.parse_args(argv)
+    if a.plan:
+        return check_runs(a.plan, a.junit, a.set_name)
     if a.metadata:
         with open(a.metadata) as fh:
             meta = json.load(fh)
