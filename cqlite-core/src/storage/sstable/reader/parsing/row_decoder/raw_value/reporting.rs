@@ -51,6 +51,7 @@ use super::super::*;
 // Issue #3847: the ONE statement of which widths a fixed-width scalar admits and
 // what an EMPTY buffer means. Shared with `udt.rs`'s two scalar field decoders.
 use super::fixed_width::{self, FixedWidthCell};
+use crate::schema::cql_type_parser::{lowercase_type_name, TypeNameBuf};
 
 impl V5CompressedLegacyParser {
     /// Consumption-reporting form of
@@ -101,7 +102,7 @@ impl V5CompressedLegacyParser {
         }
 
         // Preserve the ORIGINAL-CASE type string. Below, the `match` scrutinee is
-        // `type_str.to_lowercase()` and each `type_str if ...` arm binding SHADOWS
+        // `type_str` lowercased and each `type_str if ...` arm binding SHADOWS
         // the function parameter with the lowercased string. The collection/tuple/
         // frozen extraction helpers slice their element/inner types out of the
         // string they are handed, so if we passed the lowercased binding the nested
@@ -112,8 +113,9 @@ impl V5CompressedLegacyParser {
         // marshal types keep their case. The CQL-short-form arms are unaffected
         // because their inner types are already canonical lowercase.
         let raw_type_str = type_str;
-        let normalized_type = type_str.to_lowercase();
-        match normalized_type.as_str() {
+        let mut buf: TypeNameBuf = [0; 64];
+        let normalized_type = lowercase_type_name(type_str, &mut buf);
+        match &*normalized_type {
             "text"
             | "varchar"
             | "ascii"

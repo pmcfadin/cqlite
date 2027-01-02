@@ -8,6 +8,97 @@ use super::vector_type::cql_vector_kind;
 use super::CqlType;
 use crate::error::{Error, Result};
 use frozen_scalar::{frozen_inner_supports_freezing, refuse_frozen_scalar_cql};
+use std::borrow::Cow;
+
+/// Stack space for [`lowercase_type_name`]: every primitive type name, and most
+/// declared types, fit.
+pub(crate) type TypeNameBuf = [u8; 64];
+
+/// Exactly `name.to_lowercase()`, without allocating for ordinary type names.
+///
+/// A schema keeps a type as it was written (`text` or `TEXT`), and these names are
+/// matched per column and per value. An already-lowercase name is borrowed, an ASCII
+/// name that fits is lowered into `buf`, and anything else takes `str::to_lowercase`,
+/// which is Unicode-aware.
+pub(crate) fn lowercase_type_name<'a>(name: &'a str, buf: &'a mut TypeNameBuf) -> Cow<'a, str> {
+    if name
+        .bytes()
+        .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+    {
+        return Cow::Borrowed(name);
+    }
+    if name.is_ascii() {
+        if let Some(lowered) = buf.get_mut(..name.len()) {
+            lowered.copy_from_slice(name.as_bytes());
+            lowered.make_ascii_lowercase();
+            if let Ok(lowered) = std::str::from_utf8(lowered) {
+                return Cow::Borrowed(lowered);
+            }
+        }
+    }
+    Cow::Owned(name.to_lowercase())
+}
+
+/// Defines `primitive_from_name` and `PRIMITIVE_NAMES` from one list of spellings,
+/// so [`MAX_PRIMITIVE_NAME_LEN`] always covers every name the match accepts.
+macro_rules! primitive_names {
+    ($($($name:literal)|+ => $variant:ident,)+) => {
+        /// Every primitive spelling the parser accepts, aliases included.
+        const PRIMITIVE_NAMES: &[&str] = &[$($($name),+),+];
+
+        /// The primitive type `name` spells, in any letter case, or `None`. `name` is
+        /// already trimmed.
+        fn primitive_from_name(name: &str) -> Option<CqlType> {
+            // Every level of a composite asks this, so refuse what cannot match before
+            // lowercasing it. No non-ASCII name can match: the only non-ASCII character
+            // that lowercases to ASCII is U+212A KELVIN SIGN (`k`), and no name has a `k`.
+            if name.len() > MAX_PRIMITIVE_NAME_LEN || !name.is_ascii() {
+                return None;
+            }
+            let mut buf: TypeNameBuf = [0; 64];
+            match &*lowercase_type_name(name, &mut buf) {
+                $($($name)|+ => Some(CqlType::$variant),)+
+                _ => None,
+            }
+        }
+    };
+}
+
+primitive_names! {
+    "boolean" | "bool" => Boolean,
+    "tinyint" => TinyInt,
+    "smallint" => SmallInt,
+    "int" | "integer" => Int,
+    "bigint" | "long" => BigInt,
+    "counter" => Counter,
+    "float" => Float,
+    "double" => Double,
+    "decimal" => Decimal,
+    "text" | "varchar" => Text,
+    "ascii" => Ascii,
+    "blob" => Blob,
+    "timestamp" => Timestamp,
+    "date" => Date,
+    "time" => Time,
+    "uuid" => Uuid,
+    "timeuuid" => TimeUuid,
+    "inet" => Inet,
+    "duration" => Duration,
+    "varint" => Varint,
+}
+
+/// Byte length of the longest name in [`PRIMITIVE_NAMES`].
+const MAX_PRIMITIVE_NAME_LEN: usize = {
+    let mut max = 0;
+    let mut i = 0;
+    while i < PRIMITIVE_NAMES.len() {
+        if PRIMITIVE_NAMES[i].len() > max {
+            max = PRIMITIVE_NAMES[i].len();
+        }
+        i += 1;
+    }
+    max
+};
 
 /// Maximum allowed CQL type nesting depth. Mirrors
 /// [`crate::parser::complex_types::ComplexTypeParser`] (`max_depth = 32`).
@@ -110,6 +201,12 @@ impl CqlType {
 
         let type_str = type_str.trim();
 
+        // A primitive name has no parameters, so none of the arms below can match
+        // it: answer the common case first.
+        if let Some(primitive) = primitive_from_name(type_str) {
+            return Ok(primitive);
+        }
+
         // CQL type keywords are case-insensitive (`SET<TEXT>` == `set<text>`),
         // so match collection/frozen/tuple prefixes case-insensitively. Matching
         // only lowercase here previously left uppercase collections to fall
@@ -207,41 +304,11 @@ impl CqlType {
             ));
         }
 
-        // Handle UDT types - format: udt_name or keyspace.udt_name
-        // But first check if it's not a primitive type in uppercase
-        let lowercase_type = type_str.to_lowercase();
-        let is_primitive = matches!(
-            lowercase_type.as_str(),
-            "boolean"
-                | "bool"
-                | "tinyint"
-                | "smallint"
-                | "int"
-                | "integer"
-                | "bigint"
-                | "long"
-                | "counter"
-                | "float"
-                | "double"
-                | "decimal"
-                | "text"
-                | "varchar"
-                | "ascii"
-                | "blob"
-                | "timestamp"
-                | "date"
-                | "time"
-                | "uuid"
-                | "timeuuid"
-                | "inet"
-                | "duration"
-                | "varint"
-        );
-
-        if !is_primitive
-            && type_str
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+        // Handle UDT types - format: udt_name or keyspace.udt_name. A primitive name
+        // in any letter case was already returned above.
+        if type_str
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
             && !type_str.chars().all(|c| c.is_ascii_lowercase())
         {
             // This might be a UDT name - store as custom type for now
@@ -249,30 +316,7 @@ impl CqlType {
             return Ok(CqlType::Custom(format!("udt:{}", type_str)));
         }
 
-        // Primitive types
-        match type_str.to_lowercase().as_str() {
-            "boolean" | "bool" => Ok(CqlType::Boolean),
-            "tinyint" => Ok(CqlType::TinyInt),
-            "smallint" => Ok(CqlType::SmallInt),
-            "int" | "integer" => Ok(CqlType::Int),
-            "bigint" | "long" => Ok(CqlType::BigInt),
-            "counter" => Ok(CqlType::Counter),
-            "float" => Ok(CqlType::Float),
-            "double" => Ok(CqlType::Double),
-            "decimal" => Ok(CqlType::Decimal),
-            "text" | "varchar" => Ok(CqlType::Text),
-            "ascii" => Ok(CqlType::Ascii),
-            "blob" => Ok(CqlType::Blob),
-            "timestamp" => Ok(CqlType::Timestamp),
-            "date" => Ok(CqlType::Date),
-            "time" => Ok(CqlType::Time),
-            "uuid" => Ok(CqlType::Uuid),
-            "timeuuid" => Ok(CqlType::TimeUuid),
-            "inet" => Ok(CqlType::Inet),
-            "duration" => Ok(CqlType::Duration),
-            "varint" => Ok(CqlType::Varint),
-            _ => Ok(CqlType::Custom(type_str.to_string())),
-        }
+        Ok(CqlType::Custom(type_str.to_string()))
     }
 
     /// Get the expected byte size for fixed-size types
@@ -463,5 +507,191 @@ mod tests {
             msg.contains("nesting") || msg.contains("deep"),
             "error message must mention nesting/depth, got: {msg}"
         );
+    }
+
+    /// The name resolution before it stopped allocating, kept as the reference: a
+    /// `to_lowercase()` copy matched against the names, then the UDT/custom arms.
+    fn reference_resolve_name(name: &str) -> CqlType {
+        match name.to_lowercase().as_str() {
+            "boolean" | "bool" => CqlType::Boolean,
+            "tinyint" => CqlType::TinyInt,
+            "smallint" => CqlType::SmallInt,
+            "int" | "integer" => CqlType::Int,
+            "bigint" | "long" => CqlType::BigInt,
+            "counter" => CqlType::Counter,
+            "float" => CqlType::Float,
+            "double" => CqlType::Double,
+            "decimal" => CqlType::Decimal,
+            "text" | "varchar" => CqlType::Text,
+            "ascii" => CqlType::Ascii,
+            "blob" => CqlType::Blob,
+            "timestamp" => CqlType::Timestamp,
+            "date" => CqlType::Date,
+            "time" => CqlType::Time,
+            "uuid" => CqlType::Uuid,
+            "timeuuid" => CqlType::TimeUuid,
+            "inet" => CqlType::Inet,
+            "duration" => CqlType::Duration,
+            "varint" => CqlType::Varint,
+            _ if name
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                && !name.chars().all(|c| c.is_ascii_lowercase()) =>
+            {
+                CqlType::Custom(format!("udt:{name}"))
+            }
+            _ => CqlType::Custom(name.to_string()),
+        }
+    }
+
+    #[test]
+    fn name_resolution_matches_the_to_lowercase_reference() {
+        let mut names: Vec<String> = [
+            "",
+            "address",
+            "Address",
+            "ks.Address",
+            "my-custom",
+            "json",
+            "intx",
+            "xint",
+            "in t",
+            "timestamps",
+            "TimestampX",
+            "org.apache.cassandra.db.marshal.Int32Type",
+            "list<int",
+        ]
+        .map(String::from)
+        .to_vec();
+        for name in PRIMITIVE_NAMES {
+            names.push(name.to_string());
+            names.push(name.to_uppercase());
+            names.push(name[..1].to_uppercase() + &name[1..]);
+            // Characters where Unicode and ASCII folding differ, in every position:
+            // KELVIN SIGN, I WITH DOT ABOVE, LONG S, ANGSTROM SIGN, capital sigma.
+            for special in ['\u{212A}', '\u{130}', '\u{17F}', '\u{212B}', '\u{3A3}'] {
+                for at in 0..=name.len() {
+                    names.push(format!("{}{special}{}", &name[..at], &name[at..]));
+                    if at < name.len() {
+                        names.push(format!("{}{special}{}", &name[..at], &name[at + 1..]));
+                    }
+                }
+            }
+        }
+        for name in &names {
+            let want = reference_resolve_name(name);
+            for spelling in [name.clone(), format!(" {name}\t\n")] {
+                assert_eq!(CqlType::parse(&spelling).unwrap(), want, "{spelling:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn lowercase_type_name_equals_to_lowercase() {
+        let at = |len: usize| "A".repeat(len);
+        for name in [
+            "",
+            "int",
+            "INT",
+            "frozen<list<int>>",
+            "Map<Text, Int>",
+            "\u{212A}",
+            "\u{e9}",
+            "\u{c9}",
+            "\u{130}nt",
+            "O\u{3A3}",
+            &at(63),
+            &at(64),
+            &at(65),
+        ] {
+            let mut buf: TypeNameBuf = [0; 64];
+            let lowered = lowercase_type_name(name, &mut buf);
+            assert_eq!(lowered, name.to_lowercase(), "{name:?}");
+            // Only a non-ASCII or over-long name is copied to the heap.
+            let in_place = name.is_ascii() && (name.len() <= 64 || name == name.to_lowercase());
+            assert_eq!(matches!(lowered, Cow::Borrowed(_)), in_place, "{name:?}");
+        }
+    }
+
+    /// Case, whitespace and error text through the nested arms.
+    #[test]
+    fn nested_types_keep_case_whitespace_and_error_behaviour() {
+        assert_eq!(
+            CqlType::parse(" FROZEN<MAP< Text , frozen<Address> >> ").unwrap(),
+            CqlType::Frozen(Box::new(CqlType::Map(
+                Box::new(CqlType::Text),
+                Box::new(CqlType::Frozen(Box::new(CqlType::Custom(
+                    "udt:Address".to_string()
+                )))),
+            )))
+        );
+        let message = |s: &str| CqlType::parse(s).unwrap_err().to_string();
+        assert!(message("MAP<Int>").ends_with("Invalid map type: MAP<Int>"));
+        assert!(message("Frozen< INT >").contains("Frozen< INT >"));
+        // The depth guard still answers before the name is looked at.
+        let deep =
+            "list<".repeat(MAX_NESTING_DEPTH + 1) + "int" + &">".repeat(MAX_NESTING_DEPTH + 1);
+        assert!(message(&deep).contains("type nesting too deep (max 32)"));
+    }
+
+    /// The facts the early refusal in `primitive_from_name` rests on: no accepted name
+    /// is over the limit, and none could be spelled with a non-ASCII character.
+    #[test]
+    fn early_refusal_cannot_exclude_a_primitive() {
+        for name in PRIMITIVE_NAMES {
+            assert!(name.len() <= MAX_PRIMITIVE_NAME_LEN, "{name}");
+            assert!(
+                primitive_from_name(&name.to_uppercase()).is_some(),
+                "{name}"
+            );
+            assert!(!name.contains('k'), "{name}");
+        }
+        assert_eq!(MAX_PRIMITIVE_NAME_LEN, "timestamp".len());
+        assert_eq!(
+            PRIMITIVE_NAMES.len(),
+            24,
+            "a primitive name was added or lost"
+        );
+        let into_ascii: Vec<char> = (char::MIN..=char::MAX)
+            .filter(|c| !c.is_ascii() && c.to_lowercase().all(|l| l.is_ascii()))
+            .collect();
+        assert_eq!(into_ascii, ['\u{212A}']);
+    }
+
+    /// Composites never cost more allocations than when only the leaf name was
+    /// lowercased (twice). The budgets were measured on that version.
+    #[cfg(all(feature = "state_machine", not(feature = "dhat-heap")))]
+    #[test]
+    fn composites_allocate_no_more_than_before() {
+        for (declared, budget) in [
+            (
+                "list<frozen<list<frozen<list<frozen<list<frozen<PostalAddressRecord>>>>>>>>",
+                11,
+            ),
+            ("set<\u{e9}>", 3),
+            ("list<frozen<set<\u{c9}tat>>>", 6),
+            ("PostalAddressRecord", 3),
+        ] {
+            let (allocs, parsed) = crate::test_alloc_probe::measure(|| CqlType::parse(declared));
+            assert!(parsed.is_ok(), "{declared}");
+            assert!(
+                allocs <= budget,
+                "{declared}: {allocs} allocations, budget {budget}"
+            );
+        }
+    }
+
+    /// Resolving a primitive name, in any letter case, allocates nothing.
+    #[cfg(all(feature = "state_machine", not(feature = "dhat-heap")))]
+    #[test]
+    fn primitive_names_parse_without_allocating() {
+        for name in PRIMITIVE_NAMES {
+            for spelling in [name.to_string(), name.to_uppercase()] {
+                let (allocs, parsed) =
+                    crate::test_alloc_probe::measure(|| CqlType::parse(&spelling));
+                assert!(!matches!(parsed.unwrap(), CqlType::Custom(_)));
+                assert_eq!(allocs, 0, "{spelling:?}");
+            }
+        }
     }
 }
