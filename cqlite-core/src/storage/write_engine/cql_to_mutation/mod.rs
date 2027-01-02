@@ -19,18 +19,24 @@
 //! unchanged API.
 
 #[cfg(feature = "write-support")]
+mod batch;
+#[cfg(feature = "write-support")]
 mod builders;
 #[cfg(feature = "write-support")]
 mod codec;
 #[cfg(feature = "write-support")]
 mod delta_helpers;
 #[cfg(feature = "write-support")]
+mod nulls;
+#[cfg(feature = "write-support")]
+mod row_liveness;
+#[cfg(feature = "write-support")]
 mod type_cache;
 
 #[cfg(feature = "write-support")]
-pub(crate) use builders::{
-    batch_to_mutations, delete_to_mutation, insert_to_mutation, update_to_mutation,
-};
+pub(crate) use batch::batch_to_mutations;
+#[cfg(feature = "write-support")]
+pub(crate) use builders::{delete_to_mutation, update_to_mutation};
 // `literal_to_value` is the documented schema-aware coercion entry point. It is
 // re-exported to preserve the module's public surface even though current
 // in-crate callers reach value coercion via the higher-level builders.
@@ -58,21 +64,23 @@ pub(crate) fn convert_cql_to_mutation(
     // Cache parsed column types for the duration of this conversion so the builder
     // sites reuse each schema type string's parse instead of re-parsing it (#1677).
     let _type_cache = type_cache::TypeCacheScope::new();
-    let trimmed = statement.trim();
+    // Only to pick the parser, which gets the statement as given.
+    let trimmed = crate::cql::mutation_parser::after_leading_comments(statement);
 
     if trimmed.len() >= 6 && trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"INSERT") {
-        let insert = crate::cql::mutation_parser::parse_insert_statement(trimmed)?;
-        insert_to_mutation(&insert, schema)
+        let (insert, default_unset) =
+            crate::cql::mutation_parser::parse_insert_with_default(statement)?;
+        nulls::insert_with_default(&insert, schema, default_unset)
     } else if trimmed.len() >= 6 && trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"UPDATE") {
-        let update = crate::cql::mutation_parser::parse_update_statement(trimmed)?;
+        let update = crate::cql::mutation_parser::parse_update_statement(statement)?;
         update_to_mutation(&update, schema)
     } else if trimmed.len() >= 6 && trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"DELETE") {
-        let delete = crate::cql::mutation_parser::parse_delete_statement(trimmed)?;
+        let delete = crate::cql::mutation_parser::parse_delete_statement(statement)?;
         delete_to_mutation(&delete, schema)
     } else {
         Err(Error::InvalidInput(format!(
             "Unsupported mutation statement. Expected INSERT, UPDATE, or DELETE: {}",
-            &trimmed[..trimmed.len().min(50)]
+            trimmed.chars().take(50).collect::<String>()
         )))
     }
 }
@@ -90,13 +98,14 @@ pub(crate) fn convert_cql_to_mutations(
     // One parsed-type cache for the whole conversion; a BATCH of N statements then
     // parses each distinct column type string once, not once per statement (#1677).
     let _type_cache = type_cache::TypeCacheScope::new();
-    let trimmed = statement.trim();
+    // Only to pick the parser, which gets the statement as given.
+    let trimmed = crate::cql::mutation_parser::after_leading_comments(statement);
 
     if trimmed.len() >= 5 && trimmed.as_bytes()[..5].eq_ignore_ascii_case(b"BEGIN") {
-        let batch = crate::cql::mutation_parser::parse_batch_statement(trimmed)?;
-        batch_to_mutations(&batch, schema)
+        let (batch, unset) = crate::cql::mutation_parser::parse_batch_with_defaults(statement)?;
+        batch_to_mutations(&batch, &unset, schema)
     } else {
-        let mutation = convert_cql_to_mutation(trimmed, schema)?;
+        let mutation = convert_cql_to_mutation(statement, schema)?;
         Ok(vec![mutation])
     }
 }
@@ -499,5 +508,28 @@ mod tests {
         let result = convert_cql_to_mutations(sql, &schema);
         assert!(result.is_ok(), "Failed: {:?}", result.err());
         assert_eq!(result.unwrap().len(), 1);
+    }
+
+    /// A `DELETE` never writes primary-key liveness, and says so (#4740).
+    #[test]
+    fn every_delete_states_no_row_marker() {
+        use crate::storage::write_engine::mutation::MarkerMode;
+        let schema = crate::schema::cql_parser::parse_cql_schema(
+            "CREATE TABLE ks.t (pk int, ck int, v text, PRIMARY KEY (pk, ck))",
+        )
+        .expect("parse DDL");
+        for statement in [
+            "DELETE FROM t WHERE pk = 1",
+            "DELETE FROM t WHERE pk = 1 AND ck = 1",
+            "DELETE FROM t WHERE pk = 1 AND ck > 1",
+            "DELETE v FROM t WHERE pk = 1 AND ck = 1",
+        ] {
+            let mutation = convert_cql_to_mutation(statement, &schema).expect(statement);
+            assert_eq!(
+                mutation.marker_mode,
+                MarkerMode::Explicit(None),
+                "{statement}"
+            );
+        }
     }
 }

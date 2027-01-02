@@ -38,6 +38,7 @@ fn cell_paths(data_type: &str, value: &Value) -> Vec<Vec<u8>> {
             &col(data_type),
             value,
             1_700_000_000_000_000,
+            1_700_000_000_000_000,
             None,
             TEST_NOW_SECONDS,
         )

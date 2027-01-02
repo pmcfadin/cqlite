@@ -124,6 +124,7 @@ impl DataWriter {
                         col,
                         value,
                         mop.timestamp_micros,
+                        row.liveness_ts.unwrap_or(i64::MIN),
                         row_ttl,
                         now_seconds,
                     )?;
@@ -184,6 +185,7 @@ impl DataWriter {
                         col,
                         value,
                         mop.timestamp_micros,
+                        row.liveness_ts.unwrap_or(i64::MIN),
                         ttl_opt,
                         now_seconds,
                     )?;
@@ -327,6 +329,7 @@ impl DataWriter {
         column: &Column,
         value: &Value,
         timestamp_micros: i64,
+        row_ts: i64,
         ttl_seconds: Option<u32>,
         now_seconds: i32,
     ) -> Result<()> {
@@ -349,6 +352,7 @@ impl DataWriter {
                 value,
                 &column.data_type,
                 timestamp_micros,
+                row_ts,
                 ttl_seconds,
                 now_seconds,
             )?;
@@ -360,13 +364,21 @@ impl DataWriter {
                 value,
                 &column.data_type,
                 timestamp_micros,
+                row_ts,
                 ttl_seconds,
                 now_seconds,
             )?;
         } else if dt.starts_with("list<")
             || dt.starts_with("org.apache.cassandra.db.marshal.listtype(")
         {
-            self.write_list_complex_cells(buf, value, timestamp_micros, ttl_seconds, now_seconds)?;
+            self.write_list_complex_cells(
+                buf,
+                value,
+                timestamp_micros,
+                row_ts,
+                ttl_seconds,
+                now_seconds,
+            )?;
         } else if is_udt_marshal(&dt) {
             // Issue #927: decompose a whole-`Value::Udt` literal into per-field
             // cells (cell_path = 2-byte signed-short DECLARED field index, value =
@@ -378,6 +390,7 @@ impl DataWriter {
                 column,
                 value,
                 timestamp_micros,
+                row_ts,
                 ttl_seconds,
                 now_seconds,
             )?;
@@ -406,6 +419,7 @@ impl DataWriter {
         column: &Column,
         value: &Value,
         timestamp_micros: i64,
+        row_ts: i64,
         ttl_seconds: Option<u32>,
         now_seconds: i32,
     ) -> Result<()> {
@@ -470,7 +484,7 @@ impl DataWriter {
         encode_unsigned(elements.len() as u64, buf);
         let mut value_scratch = Vec::new();
         for elem in &elements {
-            self.write_complex_element_cell(buf, elem, timestamp_micros, &mut value_scratch)?;
+            self.write_complex_element_cell(buf, elem, row_ts, &mut value_scratch)?;
         }
         Ok(())
     }
@@ -531,76 +545,6 @@ impl DataWriter {
         Ok(())
     }
 
-    /// Write per-cell TTL fields for a complex cell.
-    ///
-    /// When TTL is present, writes:
-    /// - flags: CELL_IS_EXPIRING (0x02), NO USE_ROW_TIMESTAMP
-    /// - timestamp delta (unsigned VInt; fix #644: all temporal deltas are unsigned)
-    /// - local_deletion_time delta (unsigned VInt)
-    /// - TTL delta (unsigned VInt)
-    ///
-    /// When TTL is absent, writes:
-    /// - flags: base_flags | CELL_USE_ROW_TIMESTAMP (0x08)
-    ///
-    /// Returns the flags byte written (for caller to check HAS_EMPTY_VALUE etc.).
-    ///
-    /// `now_seconds` (issue #2038 Scope B, roborev): the caller's SHARED
-    /// captured wall-clock reading for this write — NOT a fresh
-    /// `SystemTime::now()` read per cell. This function used to read the
-    /// clock independently on every call, so a multi-element collection
-    /// written under one uniform TTL could get a different
-    /// `local_deletion_time` per element if the clock ticked mid-write,
-    /// defeating the read-side `ExpiryHomogeneity` check (which requires an
-    /// EXACT match to surface `TTL(col)`).
-    pub(super) fn write_complex_cell_header(
-        &self,
-        buf: &mut Vec<u8>,
-        base_flags: u8,
-        timestamp_micros: i64,
-        ttl_seconds: Option<u32>,
-        now_seconds: i32,
-    ) -> Result<()> {
-        match ttl_seconds {
-            Some(ttl) => {
-                // Expiring cell: IS_EXPIRING flag, explicit timestamp + LDT + TTL
-                let flags = base_flags | CELL_IS_EXPIRING;
-                buf.push(flags);
-
-                // Timestamp delta (UNSIGNED VInt, NOT USE_ROW_TIMESTAMP)
-                // Fix #644 (S6): SerializationHeader.java:167 uses writeUnsignedVInt.
-                let timestamp_delta = (timestamp_micros - self.stats.min_timestamp) as u64;
-                encode_unsigned(timestamp_delta, buf);
-
-                // local_deletion_time = now_seconds + ttl (shared `now_seconds`).
-                let local_deletion_time = now_seconds.saturating_add(ttl as i32);
-                let ldt_delta =
-                    (local_deletion_time as i64) - (self.stats.min_local_deletion_time as i64);
-                if ldt_delta < 0 {
-                    return Err(Error::InvalidInput(format!(
-                        "Complex cell: local deletion time {} is less than min_local_deletion_time {}",
-                        local_deletion_time, self.stats.min_local_deletion_time
-                    )));
-                }
-                encode_unsigned(ldt_delta as u64, buf);
-
-                // TTL delta
-                let ttl_delta = (ttl as i64) - (self.stats.min_ttl as i64);
-                if ttl_delta < 0 {
-                    return Err(Error::InvalidInput(format!(
-                        "Complex cell: TTL {} is less than min_ttl {}",
-                        ttl, self.stats.min_ttl
-                    )));
-                }
-                encode_unsigned(ttl_delta as u64, buf);
-            }
-            None => {
-                // Non-expiring cell: use row timestamp
-                buf.push(base_flags | CELL_USE_ROW_TIMESTAMP);
-            }
-        }
-        Ok(())
-    }
-
     /// Write LIST complex cells.
     ///
     /// LIST elements: cell_path = 16-byte TimeUUID, cell value = serialized element.
@@ -610,6 +554,7 @@ impl DataWriter {
         buf: &mut Vec<u8>,
         value: &Value,
         timestamp_micros: i64,
+        row_ts: i64,
         ttl_seconds: Option<u32>,
         now_seconds: i32,
     ) -> Result<()> {
@@ -637,7 +582,14 @@ impl DataWriter {
             }
 
             // Cell header: flags + optional TTL fields
-            self.write_complex_cell_header(buf, 0, timestamp_micros, ttl_seconds, now_seconds)?;
+            self.write_complex_cell_header(
+                buf,
+                0,
+                timestamp_micros,
+                row_ts,
+                ttl_seconds,
+                now_seconds,
+            )?;
 
             // Cell path: 16-byte TimeUUID
             let timeuuid = generate_list_cell_path_timeuuid(timestamp_micros, i as u64);
@@ -741,134 +693,6 @@ impl DataWriter {
         let mut value_scratch = Vec::new();
         for elem in ordered {
             self.write_complex_element_cell(buf, elem, row_ts, &mut value_scratch)?;
-        }
-
-        Ok(())
-    }
-
-    /// Write one per-element complex cell (epic #899, Phase B).
-    ///
-    /// Wire format (matching the reader's `parse_complex_cell_value`):
-    /// ```text
-    /// [flags: u8]
-    /// [timestamp_delta: unsigned VInt]   if NOT USE_ROW_TIMESTAMP
-    /// [ldt_delta: unsigned VInt]         if (IS_DELETED || IS_EXPIRING) && !USE_ROW_TTL
-    /// [ttl_delta: unsigned VInt]         if IS_EXPIRING && !USE_ROW_TTL
-    /// [path_len: unsigned VInt][path_bytes]
-    /// [value_len: unsigned VInt][value_bytes]   if NOT HAS_EMPTY_VALUE
-    /// ```
-    ///
-    /// A tombstone (`is_deleted`) carries no value bytes, so it sets
-    /// HAS_EMPTY_VALUE (0x04) alongside IS_DELETED (0x01) — final flags 0x05 —
-    /// matching Cassandra's Cell.Serializer (`hasValue = !flag(HAS_EMPTY_VALUE)`).
-    /// `value_scratch` (issue #1672): caller-owned buffer reused across the
-    /// element loop; cleared before serializing each element's value.
-    pub(super) fn write_complex_element_cell(
-        &self,
-        buf: &mut Vec<u8>,
-        elem: &ComplexElementWrite,
-        row_ts: i64,
-        value_scratch: &mut Vec<u8>,
-    ) -> Result<()> {
-        // Determine flags.
-        //
-        // Cassandra's Cell.Serializer (BufferCell) derives value presence from the
-        // HAS_EMPTY_VALUE (0x04) bit alone: `hasValue = !flag(HAS_EMPTY_VALUE_MASK)`.
-        // A cell that carries NO value bytes on disk MUST set 0x04, otherwise a
-        // strict reader will attempt to read a value-length VInt that is not present
-        // and desynchronize. Two cases carry no value bytes here:
-        //   1. A tombstone (IS_DELETED 0x01) — a deleted element holds no value.
-        //   2. A live empty-value element (e.g. a SET member, whose datum lives in
-        //      the cell_path rather than a value).
-        // Both therefore set HAS_EMPTY_VALUE. A tombstone serializes with
-        // IS_DELETED | HAS_EMPTY_VALUE = 0x05; a live SET member with 0x04. A live
-        // MAP/LIST element that carries a value sets neither, so a value-length VInt
-        // and value bytes follow.
-        let mut flags = 0u8;
-        if elem.is_deleted {
-            // IS_DELETED implies no value bytes; pair it with HAS_EMPTY_VALUE so
-            // Cassandra/strict readers do not look for a value length.
-            flags |= CELL_IS_DELETED | CELL_HAS_EMPTY_VALUE;
-        } else if elem.value.is_none() {
-            flags |= CELL_HAS_EMPTY_VALUE;
-        }
-        if elem.ttl_seconds.is_some() {
-            flags |= CELL_IS_EXPIRING;
-        }
-        // Keep USE_ROW_TIMESTAMP only when the element's timestamp equals the row
-        // timestamp; otherwise the element carries its own explicit delta.
-        let use_row_ts = elem.timestamp_micros == row_ts;
-        if use_row_ts {
-            flags |= CELL_USE_ROW_TIMESTAMP;
-        }
-
-        buf.push(flags);
-
-        // Timestamp delta (unsigned VInt) only when not borrowing the row ts.
-        if !use_row_ts {
-            let ts_delta = (elem.timestamp_micros - self.stats.min_timestamp) as u64;
-            encode_unsigned(ts_delta, buf);
-        }
-
-        // Local deletion time delta — present for deleted or expiring cells.
-        let is_expiring = elem.ttl_seconds.is_some();
-        if elem.is_deleted || is_expiring {
-            let ldt = match elem.local_deletion_time {
-                Some(ldt) => ldt,
-                None => {
-                    return Err(Error::InvalidInput(format!(
-                        "Complex element (deleted/expiring) requires a local_deletion_time \
-                         (cell_path={:?})",
-                        elem.cell_path
-                    )));
-                }
-            };
-            // Same i32 wrapping cast as the row/range/complex-deletion paths so a
-            // far-future LDT in [2^31, 2^32) keeps the right byte count (epic #899).
-            if ldt >= 0
-                && self.stats.min_local_deletion_time >= 0
-                && ldt < self.stats.min_local_deletion_time
-            {
-                return Err(Error::InvalidInput(format!(
-                    "Complex element: local deletion time {} is less than min_local_deletion_time {}",
-                    ldt, self.stats.min_local_deletion_time
-                )));
-            }
-            let ldt_delta = ldt.wrapping_sub(self.stats.min_local_deletion_time) as u32;
-            encode_unsigned(ldt_delta as u64, buf);
-        }
-
-        // TTL delta — present for expiring cells.
-        if is_expiring {
-            let ttl = elem.ttl_seconds.unwrap_or(0);
-            let ttl_delta = (ttl as i64) - (self.stats.min_ttl as i64);
-            if ttl_delta < 0 {
-                return Err(Error::InvalidInput(format!(
-                    "Complex element: TTL {} is less than min_ttl {}",
-                    ttl, self.stats.min_ttl
-                )));
-            }
-            encode_unsigned(ttl_delta as u64, buf);
-        }
-
-        // Cell path — PRESERVED verbatim (LIST 16-byte TimeUUID round-trips).
-        encode_unsigned(elem.cell_path.len() as u64, buf);
-        buf.extend_from_slice(&elem.cell_path);
-
-        // Value — written iff HAS_EMPTY_VALUE is clear (Cassandra:
-        // `hasValue = !flag(HAS_EMPTY_VALUE_MASK)`). 0x04 is set above for both
-        // tombstones and live empty-value elements, so this writes value bytes only
-        // for a live MAP/LIST element that actually carries one. Keying off the flag
-        // (not is_deleted directly) keeps the wire byte-for-byte consistent with the
-        // header: a value length VInt is emitted only when a reader will read it.
-        let has_empty_value = (flags & CELL_HAS_EMPTY_VALUE) != 0;
-        if !has_empty_value {
-            if let Some(value) = &elem.value {
-                value_scratch.clear();
-                serialize_value_into(value, value_scratch)?;
-                encode_unsigned(value_scratch.len() as u64, buf);
-                buf.extend_from_slice(value_scratch);
-            }
         }
 
         Ok(())

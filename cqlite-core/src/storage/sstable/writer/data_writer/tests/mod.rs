@@ -2,6 +2,8 @@
 //! Shared fixtures live in `support`; tests are grouped by file.
 
 mod collection_order_serialize;
+/// Expiring elements against Cassandra-written bytes (issue #4740).
+mod complex_expiring;
 /// WRITE-SIDE admission of the sentinel on a multicell SET's CELL PATH (issue
 /// #4106) — the sibling of the above one collection over, with every byte of its
 /// expectation derived from `cassandra-5.0.8` rather than from a round trip.

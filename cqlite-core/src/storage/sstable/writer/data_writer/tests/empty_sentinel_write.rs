@@ -491,7 +491,7 @@ fn the_real_complex_map_writer_reaches_the_gate_through_a_marshal_declaration() 
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &col, &value, 1_000, None, TEST_NOW_SECONDS)
+        .write_complex_column(&mut buf, &col, &value, 1_000, 1_000, None, TEST_NOW_SECONDS)
         .unwrap_or_else(|e| panic!("{declared} with an Empty(int) key must write: {e}"));
     let (_del_ts, _del_ldt, cells) = decode_complex_column(&buf);
     let paths: Vec<Vec<u8>> = cells.iter().map(|c| c.cell_path.clone()).collect();
@@ -507,7 +507,7 @@ fn the_real_complex_map_writer_reaches_the_gate_through_a_marshal_declaration() 
     let bad = column("m", &marshal_map_of("LongType", true));
     let mut buf = Vec::new();
     let err = writer
-        .write_complex_column(&mut buf, &bad, &value, 1_000, None, TEST_NOW_SECONDS)
+        .write_complex_column(&mut buf, &bad, &value, 1_000, 1_000, None, TEST_NOW_SECONDS)
         .expect_err("an Empty(int) key under MapType(LongType,…) must fail the write");
     assert!(
         err.to_string().contains("#3805"),
@@ -601,7 +601,7 @@ fn the_real_complex_map_writer_reaches_the_schema_aware_gate() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &col, &value, 1_000, None, TEST_NOW_SECONDS)
+        .write_complex_column(&mut buf, &col, &value, 1_000, 1_000, None, TEST_NOW_SECONDS)
         .expect("a map<int,int> with an Empty(int) key must write");
     let (_del_ts, _del_ldt, cells) = decode_complex_column(&buf);
     let paths: Vec<Vec<u8>> = cells.iter().map(|c| c.cell_path.clone()).collect();
@@ -623,7 +623,7 @@ fn the_real_complex_map_writer_reaches_the_schema_aware_gate() {
     let bad = column("m", "map<bigint, int>");
     let mut buf = Vec::new();
     let err = writer
-        .write_complex_column(&mut buf, &bad, &value, 1_000, None, TEST_NOW_SECONDS)
+        .write_complex_column(&mut buf, &bad, &value, 1_000, 1_000, None, TEST_NOW_SECONDS)
         .expect_err("an Empty(int) key under map<bigint,…> must fail the column write");
     assert!(
         err.to_string().contains("#3805"),

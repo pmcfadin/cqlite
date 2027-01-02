@@ -35,6 +35,7 @@ impl DataWriter {
         value: &Value,
         set_data_type: &str,
         timestamp_micros: i64,
+        row_ts: i64,
         ttl_seconds: Option<u32>,
         now_seconds: i32,
     ) -> Result<()> {
@@ -68,6 +69,7 @@ impl DataWriter {
                 buf,
                 CELL_HAS_EMPTY_VALUE,
                 timestamp_micros,
+                row_ts,
                 ttl_seconds,
                 now_seconds,
             )?;
@@ -98,6 +100,7 @@ impl DataWriter {
         value: &Value,
         map_data_type: &str,
         timestamp_micros: i64,
+        row_ts: i64,
         ttl_seconds: Option<u32>,
         now_seconds: i32,
     ) -> Result<()> {
@@ -131,7 +134,14 @@ impl DataWriter {
             }
 
             // Cell header: flags + optional TTL fields
-            self.write_complex_cell_header(buf, 0, timestamp_micros, ttl_seconds, now_seconds)?;
+            self.write_complex_cell_header(
+                buf,
+                0,
+                timestamp_micros,
+                row_ts,
+                ttl_seconds,
+                now_seconds,
+            )?;
 
             // Cell path: serialized key. SCHEMA-AWARE, because this is the one
             // position an empty-buffer sentinel may occupy (issue #3805) and its

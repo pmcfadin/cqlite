@@ -14,8 +14,8 @@ use super::delta_helpers::{
 };
 #[cfg(feature = "write-support")]
 use crate::cql::ast::{
-    CqlAssignmentOperator, CqlBatch, CqlDelete, CqlExpression, CqlInsert, CqlInsertValues,
-    CqlLiteral, CqlTable, CqlUpdate, CqlUsing,
+    CqlAssignmentOperator, CqlDelete, CqlExpression, CqlInsert, CqlInsertValues, CqlTable,
+    CqlUpdate, CqlUsing,
 };
 #[cfg(feature = "write-support")]
 use crate::schema::TableSchema;
@@ -145,20 +145,21 @@ pub(crate) fn insert_to_mutation(
     let ttl_seconds = extract_ttl(&insert.using)?;
 
     let table_id = TableId::new(schema.keyspace.clone(), schema.table.clone());
-    Ok(Mutation::new(
+    let mutation = Mutation::new(
         table_id,
         partition_key,
         clustering_key,
         operations,
         timestamp_micros,
         ttl_seconds,
-    ))
+    );
+    super::row_liveness::inserted(mutation, schema)
 }
 
 /// Convert a JSON string from `INSERT INTO ... JSON` into a `Mutation`.
 ///
 /// The JSON must be a top-level object whose keys are column names (matched
-/// case-insensitively). Null values are skipped (no write operation). The
+/// case-insensitively). A null deletes the column (issue #4746). The
 /// partition key columns must be present; clustering key and regular columns are
 /// optional.
 ///
@@ -193,9 +194,6 @@ fn insert_json_to_mutation(
     // Build column-value pairs, matching JSON keys to schema columns (case-insensitive)
     let mut col_values: Vec<(String, serde_json::Value)> = Vec::new();
     for (key, val) in obj {
-        if val.is_null() {
-            continue; // Skip null values (no write operation)
-        }
         let col_name_lc = key.to_lowercase();
         let _column = schema.get_column(&col_name_lc).ok_or_else(|| {
             Error::InvalidInput(format!("Unknown column '{}' in JSON INSERT", key))
@@ -203,43 +201,31 @@ fn insert_json_to_mutation(
         col_values.push((col_name_lc, val.clone()));
     }
 
-    // Extract partition key values (required)
+    // `cql3/statements/UpdateStatement.java` `ParsedInsertJson` restricts EVERY primary key
+    // column, so one the document omits is null and the statement is rejected, whatever it
+    // names and whatever its `DEFAULT`. A column list is how a statics-only write is made.
     let ordered_pk = schema.ordered_partition_keys();
-    let mut pk_columns: Vec<(String, Value)> = Vec::with_capacity(ordered_pk.len());
-    for pk_col in &ordered_pk {
-        let col_name_lc = pk_col.name.to_lowercase();
-        let json_val = col_values
-            .iter()
-            .find(|(n, _)| *n == col_name_lc)
-            .map(|(_, v)| v)
-            .ok_or_else(|| {
-                Error::InvalidInput(format!(
-                    "Partition key column '{}' is missing from JSON INSERT",
-                    pk_col.name
-                ))
-            })?;
-        let cql_type = super::type_cache::cached_parse(&pk_col.data_type)?;
-        let value = json_value_to_cql_value(json_val, &cql_type)?;
-        pk_columns.push((pk_col.name.clone(), value));
-    }
-    let partition_key = PartitionKey::new(pk_columns);
-
-    // Extract clustering key values (optional)
     let ordered_ck = schema.ordered_clustering_keys();
-    let mut ck_columns: Vec<(String, Value)> = Vec::with_capacity(ordered_ck.len());
-    for ck_col in &ordered_ck {
-        let col_name_lc = ck_col.name.to_lowercase();
-        if let Some((_, json_val)) = col_values.iter().find(|(n, _)| *n == col_name_lc) {
-            let cql_type = super::type_cache::cached_parse(&ck_col.data_type)?;
-            let value = json_value_to_cql_value(json_val, &cql_type)?;
-            ck_columns.push((ck_col.name.clone(), value));
-        }
-    }
-    let clustering_key = if ck_columns.is_empty() {
-        None
-    } else {
-        Some(ClusteringKey::new(ck_columns))
+    let key_value = |name: &str, data_type: &str| -> Result<(String, Value), Error> {
+        let name_lc = name.to_lowercase();
+        let value = match col_values.iter().find(|(n, _)| *n == name_lc) {
+            Some((_, json)) if !json.is_null() => {
+                json_value_to_cql_value(json, &super::type_cache::cached_parse(data_type)?)?
+            }
+            _ => return Err(super::row_liveness::null_key(name)),
+        };
+        Ok((name.to_string(), value))
     };
+    let pk_columns = ordered_pk
+        .iter()
+        .map(|c| key_value(&c.name, &c.data_type))
+        .collect::<Result<Vec<_>, _>>()?;
+    let partition_key = PartitionKey::new(pk_columns);
+    let ck_columns = ordered_ck
+        .iter()
+        .map(|c| key_value(&c.name, &c.data_type))
+        .collect::<Result<Vec<_>, _>>()?;
+    let clustering_key = (!ck_columns.is_empty()).then(|| ClusteringKey::new(ck_columns));
 
     // Build operations for regular columns
     let pk_names: Vec<String> = ordered_pk.iter().map(|c| c.name.to_lowercase()).collect();
@@ -254,7 +240,10 @@ fn insert_json_to_mutation(
             .get_column(col_name_lc)
             .ok_or_else(|| Error::InvalidInput(format!("Unknown column '{}'", col_name_lc)))?;
         let cql_type = super::type_cache::cached_parse(&column.data_type)?;
-        let value = json_value_to_cql_value(json_val, &cql_type)?;
+        let value = match json_val {
+            serde_json::Value::Null => Value::Null,
+            _ => json_value_to_cql_value(json_val, &cql_type)?,
+        };
         operations.push(CellOperation::Write {
             column: column.name.clone(),
             value,
@@ -265,14 +254,15 @@ fn insert_json_to_mutation(
     let ttl_seconds = extract_ttl(using)?;
     let table_id = TableId::new(schema.keyspace.clone(), schema.table.clone());
 
-    Ok(Mutation::new(
+    let mutation = Mutation::new(
         table_id,
         partition_key,
         clustering_key,
         operations,
         timestamp_micros,
         ttl_seconds,
-    ))
+    );
+    super::row_liveness::inserted(mutation, schema)
 }
 
 /// Convert a parsed `CqlUpdate` AST node into a `Mutation` using schema information.
@@ -363,14 +353,15 @@ pub(crate) fn update_to_mutation(
     let ttl_seconds = extract_ttl(&update.using)?;
 
     let table_id = TableId::new(schema.keyspace.clone(), schema.table.clone());
-    Ok(Mutation::new(
+    let mutation = Mutation::new(
         table_id,
         partition_key,
         clustering_key,
         operations,
         timestamp_micros,
         ttl_seconds,
-    ))
+    );
+    super::row_liveness::updated(mutation, schema)
 }
 
 /// Convert a parsed `CqlDelete` AST node into a `Mutation` using schema information.
@@ -486,74 +477,14 @@ pub(crate) fn delete_to_mutation(
     }
     mutation.partition_tombstone = partition_tombstone;
     mutation.range_tombstones = range_tombstones;
+    // A `DELETE` never writes primary-key liveness (#4740).
+    mutation.marker_mode = crate::storage::write_engine::mutation::MarkerMode::Explicit(None);
+    if delete.columns.is_empty() {
+        super::row_liveness::require_non_null_key(&mutation)?;
+    } else {
+        super::row_liveness::require_key(&mutation, schema)?;
+    }
     Ok(mutation)
-}
-
-/// Convert a parsed `CqlBatch` into a list of mutations.
-///
-/// If the batch has a `USING TIMESTAMP` clause and an inner statement does not
-/// have its own, the batch timestamp is applied to the inner mutation.
-#[cfg(feature = "write-support")]
-pub(crate) fn batch_to_mutations(
-    batch: &CqlBatch,
-    schema: &TableSchema,
-) -> Result<Vec<Mutation>, Error> {
-    use crate::cql::ast::{CqlBatchStatement, CqlBatchType};
-
-    if batch.batch_type == CqlBatchType::Counter {
-        return Err(Error::InvalidInput(
-            "COUNTER BATCH is not supported; CQLite uses last-write-wins semantics".to_string(),
-        ));
-    }
-
-    let batch_timestamp = batch
-        .using
-        .as_ref()
-        .and_then(|u| u.timestamp.as_ref())
-        .and_then(|expr| {
-            if let CqlExpression::Literal(CqlLiteral::Integer(ts)) = expr {
-                Some(*ts)
-            } else {
-                None
-            }
-        });
-
-    let mut mutations = Vec::with_capacity(batch.statements.len());
-    for stmt in &batch.statements {
-        let mut mutation = match stmt {
-            CqlBatchStatement::Insert(ins) => insert_to_mutation(ins, schema)?,
-            CqlBatchStatement::Update(upd) => update_to_mutation(upd, schema)?,
-            CqlBatchStatement::Delete(del) => delete_to_mutation(del, schema)?,
-        };
-
-        // Apply batch timestamp if inner statement didn't specify its own
-        if let Some(batch_ts) = batch_timestamp {
-            let inner_has_timestamp = match stmt {
-                CqlBatchStatement::Insert(ins) => ins
-                    .using
-                    .as_ref()
-                    .and_then(|u| u.timestamp.as_ref())
-                    .is_some(),
-                CqlBatchStatement::Update(upd) => upd
-                    .using
-                    .as_ref()
-                    .and_then(|u| u.timestamp.as_ref())
-                    .is_some(),
-                CqlBatchStatement::Delete(del) => del
-                    .using
-                    .as_ref()
-                    .and_then(|u| u.timestamp.as_ref())
-                    .is_some(),
-            };
-            if !inner_has_timestamp {
-                mutation.timestamp_micros = batch_ts;
-            }
-        }
-
-        mutations.push(mutation);
-    }
-
-    Ok(mutations)
 }
 
 #[cfg(all(test, feature = "write-support"))]
@@ -1265,7 +1196,7 @@ mod tests {
                 operator: CqlAssignmentOperator::AddAssign,
                 value: CqlExpression::Literal(CqlLiteral::Integer(1)),
             }],
-            where_clause: make_where_pk_only(),
+            where_clause: make_where_pk_and_ck(),
             if_condition: None,
         };
 

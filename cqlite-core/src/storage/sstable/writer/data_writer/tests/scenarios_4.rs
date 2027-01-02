@@ -104,7 +104,15 @@ fn test_write_set_complex_column() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     assert!(!buf.is_empty());
@@ -165,6 +173,7 @@ fn set_complex_column_uniform_ttl_shares_identical_ldt_across_elements() {
             &column,
             &value,
             1_001_000,
+            1_001_000,
             Some(3_600),
             TEST_NOW_SECONDS,
         )
@@ -213,7 +222,15 @@ fn test_write_map_complex_column() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     assert!(!buf.is_empty());
@@ -246,7 +263,15 @@ fn test_write_list_complex_column() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     assert!(!buf.is_empty());
@@ -568,7 +593,15 @@ fn test_set_canonical_ordering() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     // Extract cell paths from the binary output.
@@ -610,7 +643,15 @@ fn test_map_canonical_ordering() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     let buf_str = String::from_utf8_lossy(&buf);
@@ -641,8 +682,15 @@ fn test_set_rejects_list_value() {
     // Pass a List value to a SET column — should be rejected
     let value = Value::List(vec![Value::text("x".to_string())]);
     let mut buf = Vec::new();
-    let result =
-        writer.write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS);
+    let result = writer.write_complex_column(
+        &mut buf,
+        &column,
+        &value,
+        1001000,
+        1001000,
+        None,
+        TEST_NOW_SECONDS,
+    );
     assert!(result.is_err(), "SET column should reject Value::List");
 }
 
@@ -662,8 +710,15 @@ fn test_list_rejects_set_value() {
     // Pass a Set value to a LIST column — should be rejected
     let value = Value::Set(vec![Value::text("x".to_string())]);
     let mut buf = Vec::new();
-    let result =
-        writer.write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS);
+    let result = writer.write_complex_column(
+        &mut buf,
+        &column,
+        &value,
+        1001000,
+        1001000,
+        None,
+        TEST_NOW_SECONDS,
+    );
     assert!(result.is_err(), "LIST column should reject Value::Set");
 }
 
@@ -1013,66 +1068,6 @@ fn test_complex_deletion_far_future_row_size_vint_matches_body() {
 }
 
 #[test]
-fn test_write_with_ttl_complex_column() {
-    // WriteWithTtl on a complex column should use complex format, not simple cell
-    let schema = TableSchema {
-        keyspace: "test_ks".to_string(),
-        table: "test_table".to_string(),
-        partition_keys: vec![KeyColumn {
-            name: "id".to_string(),
-            data_type: "int".to_string(),
-            position: 0,
-        }],
-        clustering_keys: vec![],
-        columns: vec![Column {
-            name: "tags".to_string(),
-            data_type: "set<text>".to_string(),
-            nullable: true,
-            default: None,
-            is_static: false,
-        }],
-        comments: HashMap::new(),
-        dropped_columns: HashMap::new(),
-    };
-
-    let stats = create_test_stats();
-    let mut writer = DataWriter::new(stats);
-
-    let table_id = TableId::new("test_ks", "test_table");
-    let pk = PartitionKey::single("id", Value::Integer(1));
-    let mutation = Mutation::new(
-        table_id,
-        pk,
-        None,
-        vec![CellOperation::WriteWithTtl {
-            column: "tags".to_string(),
-            value: Value::Set(vec![
-                Value::text("a".to_string()),
-                Value::text("b".to_string()),
-            ]),
-            ttl_seconds: 3600,
-            local_deletion_time: None,
-        }],
-        1001000,
-        None,
-    );
-
-    // Should succeed without error — complex format should be used
-    writer.write_row(&mutation, &schema).unwrap();
-
-    let bytes = writer.finish().unwrap();
-    assert!(!bytes.is_empty());
-
-    // Should have HAS_COMPLEX_DELETION flag
-    let flags = bytes[0];
-    assert_eq!(
-        flags & ROW_HAS_COMPLEX_DELETION,
-        ROW_HAS_COMPLEX_DELETION,
-        "WriteWithTtl on SET should set HAS_COMPLEX_DELETION"
-    );
-}
-
-#[test]
 fn test_delete_complex_column() {
     // Delete on a complex column should write complex deletion, not simple tombstone
     let schema = TableSchema {
@@ -1177,65 +1172,6 @@ fn test_internal_type_string_complex_column() {
         flags & ROW_HAS_COMPLEX_DELETION,
         ROW_HAS_COMPLEX_DELETION,
         "Internal type string should be recognized as complex column"
-    );
-}
-
-#[test]
-fn test_set_complex_column_with_ttl() {
-    // SET with TTL should write IS_EXPIRING flag per cell, not USE_ROW_TIMESTAMP.
-    // Uses structural parsing to read cell flags at their exact byte positions,
-    // avoiding false positives from time-derived LDT bytes that can equal 0x02.
-    let stats = create_test_stats();
-    let writer = DataWriter::new(stats);
-
-    let column = Column {
-        name: "tags".to_string(),
-        data_type: "set<text>".to_string(),
-        nullable: true,
-        default: None,
-        is_static: false,
-    };
-
-    let value = Value::Set(vec![
-        Value::text("alpha".to_string()),
-        Value::text("beta".to_string()),
-    ]);
-
-    let mut buf = Vec::new();
-    writer
-        .write_complex_column(
-            &mut buf,
-            &column,
-            &value,
-            1001000,
-            Some(3600),
-            TEST_NOW_SECONDS,
-        )
-        .unwrap();
-
-    // Parse cell flags structurally so wall-clock LDT bytes in the header and
-    // per-cell TTL fields cannot be misidentified as flag bytes.
-    let cell_flags = parse_complex_cell_flags(&buf);
-    let expected_flags = CELL_IS_EXPIRING | CELL_HAS_EMPTY_VALUE; // 0x06
-
-    assert_eq!(
-        cell_flags.len(),
-        2,
-        "SET with 2 elements should produce 2 cells"
-    );
-    assert!(
-        cell_flags.iter().all(|&f| f == expected_flags),
-        "SET with TTL: all cells should have IS_EXPIRING | HAS_EMPTY_VALUE (0x06), got: {:?}",
-        cell_flags
-    );
-
-    // Confirm absence of USE_ROW_TIMESTAMP on all cells
-    assert!(
-        cell_flags
-            .iter()
-            .all(|&f| (f & CELL_USE_ROW_TIMESTAMP) == 0),
-        "SET with TTL should NOT have USE_ROW_TIMESTAMP on any cell, got: {:?}",
-        cell_flags
     );
 }
 
@@ -1410,7 +1346,15 @@ fn test_nonfrozen_set_int_negative_sorts_signed() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1_001_000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1_001_000,
+            1_001_000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     let (_, _, cells) = decode_complex_column(&buf);
@@ -1450,7 +1394,15 @@ fn test_nonfrozen_map_int_key_negative_sorts_signed() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1_001_000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1_001_000,
+            1_001_000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     let (_, _, cells) = decode_complex_column(&buf);

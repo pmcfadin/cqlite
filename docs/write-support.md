@@ -209,6 +209,21 @@ cargo run --package cqlite-cli -- \
   }'
 ```
 
+**Primary-key liveness.** CQL `INSERT` writes the row's primary-key liveness marker and `UPDATE`
+does not, as in Cassandra, so a row created only by `UPDATE` disappears when its cells are deleted
+or expire. The JSON format has no way to say which one a mutation is, so it keeps the historical
+rule: a mutation that writes a cell, or has no operations, gives the row a marker (`INSERT`-like).
+
+**Assigning `null`.** In CQL, `column = null` deletes the column. `INSERT JSON` also deletes every
+non-key column it does not name, unless the statement says `DEFAULT UNSET`. Setting a non-frozen
+collection or UDT to `null`, or omitting it from `INSERT JSON` without `DEFAULT UNSET`, is refused
+until #4748.
+
+**Rejected statements.** As in Cassandra, only static columns can be written without the full
+clustering key, key columns cannot be `null`, `INSERT JSON` must give every key column (static
+columns alone are written with a column list), and nothing may follow a statement except `;` and
+comments. A `BATCH` has one timestamp, shared by every statement without its own.
+
 For bulk imports, put one JSON object per line in a `.jsonl` file and pass it with
 `--mutations-file path/to/mutations.jsonl`.
 

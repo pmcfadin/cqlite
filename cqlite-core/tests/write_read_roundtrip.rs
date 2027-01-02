@@ -31,18 +31,34 @@
 
 #![cfg(feature = "write-support")]
 
+#[path = "write_read_roundtrip/batch_timestamps.rs"]
+mod batch_timestamps;
+#[path = "write_read_roundtrip/borrowed_liveness.rs"]
+mod borrowed_liveness;
+#[path = "write_read_roundtrip/collection_timestamps.rs"]
+mod collection_timestamps;
+#[path = "write_read_roundtrip/compaction_timestamps.rs"]
+mod compaction_timestamps;
 #[path = "write_read_roundtrip/data_multi.rs"]
 mod data_multi;
 #[path = "write_read_roundtrip/data_single.rs"]
 mod data_single;
 #[path = "write_read_roundtrip/edge_cases.rs"]
 mod edge_cases;
+#[path = "write_read_roundtrip/equal_timestamps.rs"]
+mod equal_timestamps;
 #[path = "write_read_roundtrip/filter.rs"]
 mod filter;
 #[path = "write_read_roundtrip/full_roundtrip.rs"]
 mod full_roundtrip;
 #[path = "write_read_roundtrip/index.rs"]
 mod index;
+#[path = "write_read_roundtrip/null_assignment.rs"]
+mod null_assignment;
+#[path = "write_read_roundtrip/row_liveness.rs"]
+mod row_liveness;
+#[path = "write_read_roundtrip/statement_strictness.rs"]
+mod statement_strictness;
 #[path = "write_read_roundtrip/statistics.rs"]
 mod statistics;
 #[path = "write_read_roundtrip/summary.rs"]

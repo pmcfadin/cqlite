@@ -22,21 +22,28 @@ pub struct RowMarker {
     pub local_expiration_time: Option<i32>,
 }
 
-/// Who decides a mutation's primary-key liveness marker (#4581).
+/// Who decides a mutation's primary-key liveness marker (#4581, #4740).
 ///
-/// A flush or WAL replay derives it from the cells it writes ([`MarkerMode::Derive`]). A
-/// compaction READS the reconciled marker off the inputs and re-emits exactly that, including
-/// "no marker": an UPDATE-created row, a marker purged by `purge_marker` or a marker shadowed by
-/// a deletion all serialize `LivenessInfo.EMPTY` (no `HAS_TIMESTAMP`), however new the surviving
-/// cells are (`UnfilteredSerializer.serializeRowBody` sets the flags only when
-/// `!pkLiveness.isEmpty()`; `BTreeRow.purge` replaces a purgeable marker with `EMPTY`).
+/// A CQL `INSERT` states its marker and an `UPDATE` states that there is none (Cassandra writes
+/// primary-key liveness for `INSERT` only, `UpdateStatement.addUpdateForKey`). A compaction READS
+/// the reconciled marker off the inputs and re-emits exactly that, including "no marker": an
+/// UPDATE-created row, a marker purged by `purge_marker` or a marker shadowed by a deletion all
+/// serialize `LivenessInfo.EMPTY` (no `HAS_TIMESTAMP`), however new the surviving cells are
+/// (`UnfilteredSerializer.serializeRowBody` sets the flags only when `!pkLiveness.isEmpty()`;
+/// `BTreeRow.purge` replaces a purgeable marker with `EMPTY`).
+///
+/// A caller that builds a `Mutation` itself and does not say ([`MarkerMode::Derive`], the default,
+/// which includes `--mutation` JSON) keeps the historical rule: the row gets a marker when the
+/// mutation writes a cell or has no operations at all. To write an `UPDATE`, set
+/// `Explicit(None)`. The WAL preserves an explicit decision; `Mutation`'s own serialized form
+/// (JSON) does not carry it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MarkerMode {
-    /// The writer derives liveness from the mutation's cells (flush / WAL).
+    /// The writer derives liveness from the mutation's cells (the caller did not say).
     #[default]
     Derive,
-    /// The compaction path's reconciled marker, `None` meaning the row has no marker. The writer
-    /// never derives liveness from cells for such a mutation.
+    /// The stated marker, `None` meaning this mutation gives the row none. The writer never
+    /// derives liveness from cells for such a mutation.
     Explicit(Option<RowMarker>),
 }
 
@@ -49,7 +56,7 @@ impl MarkerMode {
         }
     }
 
-    /// True when the compaction path decided the marker (possibly "none").
+    /// True when the marker was stated (possibly "none").
     pub fn is_explicit(self) -> bool {
         matches!(self, Self::Explicit(_))
     }
@@ -72,5 +79,16 @@ impl RowMarker {
                 .and(liveness.expires_at_seconds)
                 .map(|e| e as u32 as i32),
         })
+    }
+}
+
+impl super::Mutation {
+    /// Nothing to write: a stated "no marker", no operation and no deletion.
+    pub(crate) fn is_vacuous(&self) -> bool {
+        matches!(self.marker_mode, MarkerMode::Explicit(None))
+            && self.operations.is_empty()
+            && self.partition_tombstone.is_none()
+            && self.range_tombstones.is_empty()
+            && self.row_tombstone.is_none()
     }
 }

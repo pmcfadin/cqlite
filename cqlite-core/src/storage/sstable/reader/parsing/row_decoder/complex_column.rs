@@ -23,6 +23,9 @@ mod regression_4106_empty_set_member_tests;
 // UDT field loops in `udt.rs` / `raw_type_value.rs` (see that module's header for
 // why it lives here).
 mod component_len;
+mod meta;
+pub(crate) use meta::ComplexColumnMeta;
+use meta::ElementTimestamps;
 
 /// Issue #2038 (roborev Medium finding): the shape of ONE visible collection
 /// element's expiry, as input to [`ExpiryHomogeneity::fold`].
@@ -396,9 +399,8 @@ impl V5CompressedLegacyParser {
         // buffer. Guard-only: valid inputs allocate the same (declared) capacity.
         let prealloc_cap = cell_count_usize.min(data.len().saturating_sub(offset));
 
-        // DS4 (Issue #700): Track max element writetime and element tombstone count
-        // across all cells in this collection.
-        let mut max_element_writetime: i64 = 0;
+        // DS4 (#700): element timestamps and tombstone count across the collection.
+        let mut timestamps = ElementTimestamps::default();
         let mut element_tombstone_count: u64 = 0;
 
         // Issue #1741 (Finding 3): read-time TTL aggregate over LIVE elements.
@@ -428,16 +430,6 @@ impl V5CompressedLegacyParser {
         // `element_filter` is `None` (physical consumers), so their output is
         // byte-unchanged.
         let mut shadow_filtered_element_count: usize = 0;
-
-        /// Helper to update max_element_writetime from a parsed cell.
-        #[inline]
-        fn update_max_writetime(max: &mut i64, cell: &ComplexCellParse) {
-            if let Some(ts) = cell.element_writetime {
-                if ts > *max {
-                    *max = ts;
-                }
-            }
-        }
 
         /// Issue #1741 (Finding 3): fold ONE live (non-deleted) element's TTL into
         /// the collection aggregate. A non-expiring element is live-forever (keeps
@@ -505,6 +497,7 @@ impl V5CompressedLegacyParser {
                 let cell =
                     self.parse_complex_cell_value(data, offset, &element_type, column, i as u64)?;
                 offset = cell.next_offset;
+                timestamps.observe(cell.element_writetime, cell.is_deleted);
 
                 // Issue #493: element-level tombstones (IS_DELETED 0x01) are not live
                 // values and must not be surfaced. Skip them regardless of their path.
@@ -523,13 +516,6 @@ impl V5CompressedLegacyParser {
                     continue;
                 }
 
-                // DS4: Track element timestamp for live elements only (roborev Finding 2).
-                // Tombstoned elements are skipped above; their timestamps must not
-                // inflate the max_element_writetime reported for the collection.
-                // ALWAYS folded (even for a shadow-dropped element) so a wholly-
-                // shadowed collection still contributes its element ts to the row
-                // aggregate and is recognised as shadowed.
-                update_max_writetime(&mut max_element_writetime, &cell);
                 // Issue #1741 (per-element): is THIS element shadowed by the covering
                 // deletion or TTL-expired at the read clock? Always `false` when the
                 // filter is `None` (physical consumers) — byte-unchanged.
@@ -581,6 +567,7 @@ impl V5CompressedLegacyParser {
                 let cell =
                     self.parse_complex_cell_value(data, offset, &element_type, column, i as u64)?;
                 offset = cell.next_offset;
+                timestamps.observe(cell.element_writetime, cell.is_deleted);
 
                 // Issue #493: element-level tombstones must not surface as live members.
                 // For a set, both a live element and a tombstoned element produce
@@ -604,12 +591,6 @@ impl V5CompressedLegacyParser {
                     continue;
                 }
 
-                // DS4: Track element timestamp for live elements only (roborev Finding 2).
-                // Tombstoned elements are skipped above; their timestamps must not
-                // inflate the max_element_writetime reported for the collection.
-                // ALWAYS folded (even for a shadow-dropped element) so the row
-                // aggregate still sees a wholly-shadowed collection as shadowed.
-                update_max_writetime(&mut max_element_writetime, &cell);
                 // Issue #1741 (per-element): shadow/TTL filter for THIS set member.
                 let dropped = Self::element_dropped(element_filter, &cell);
                 // Issue #1741 (Finding 3): fold the live element's TTL/expiry
@@ -731,6 +712,7 @@ impl V5CompressedLegacyParser {
                 let cell =
                     self.parse_complex_cell_value(data, offset, &value_type, column, i as u64)?;
                 offset = cell.next_offset;
+                timestamps.observe(cell.element_writetime, cell.is_deleted);
 
                 // For maps, the cell path IS the key
                 // Parse the path as the key using the key type
@@ -753,10 +735,6 @@ impl V5CompressedLegacyParser {
                         continue;
                     }
                 } else {
-                    // DS4: Track element timestamp for live map entries only.
-                    // ALWAYS folded (even for a shadow-dropped entry) so the row
-                    // aggregate sees a wholly-shadowed map as shadowed.
-                    update_max_writetime(&mut max_element_writetime, &cell);
                     // Issue #1741 (per-element): shadow/TTL filter for THIS entry —
                     // drop the WHOLE (key, value) entry when its own cell is shadowed
                     // by the covering deletion or TTL-expired. `false` when the filter
@@ -868,6 +846,7 @@ impl V5CompressedLegacyParser {
                     i as u64,
                 )?;
                 offset = cell.next_offset;
+                timestamps.observe(cell.element_writetime, cell.is_deleted);
 
                 // Resolve the declared field index from the 2-byte signed-short
                 // cell_path. A path that is not exactly 2 bytes, or that names a
@@ -889,7 +868,6 @@ impl V5CompressedLegacyParser {
                     record_element(&mut elements_out, &cell, None, None, row_timestamp);
                     continue;
                 }
-                update_max_writetime(&mut max_element_writetime, &cell);
                 // Issue #1741 (per-element): shadow/TTL filter for THIS UDT field —
                 // a shadowed/expired field is left absent (its `field_values` slot
                 // stays `None`). `false` when the filter is `None` (byte-unchanged).
@@ -976,7 +954,7 @@ impl V5CompressedLegacyParser {
             column.name,
             offset,
             has_collection_tombstone,
-            max_element_writetime,
+            timestamps.newest_own(),
             element_tombstone_count
         );
 
@@ -990,7 +968,7 @@ impl V5CompressedLegacyParser {
             offset,
             ComplexColumnMeta {
                 has_collection_tombstone,
-                max_element_writetime,
+                timestamps,
                 element_tombstone_count,
                 complex_deletion,
                 has_live_forever_element,
@@ -1995,7 +1973,7 @@ mod tests {
         );
         // The shadowed elements STILL fold their write ts into the aggregate so the
         // row is recognised as shadowed (max 20 <= covering 100).
-        assert_eq!(meta.max_element_writetime, 20);
+        assert_eq!(meta.max_element_writetime(), 20);
 
         // Revert-verify: with NO filter the container keeps both elements.
         let (value_unfiltered, _off, meta_unfiltered) = parser
@@ -2816,7 +2794,8 @@ mod tests {
         );
         // No element writetimes when there are no cells.
         assert_eq!(
-            meta.max_element_writetime, 0,
+            meta.max_element_writetime(),
+            0,
             "empty collection must have max_element_writetime=0"
         );
     }

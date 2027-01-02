@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `BATCH` now has one timestamp. A batched `DELETE` under `USING TIMESTAMP` stamped its partition
+  and range tombstones with the current time, removing newer data, and an untimed batch gave each
+  statement its own time (#4752).
+- At equal timestamps the expiring row marker and the static tombstone now win, as in Cassandra.
+  Statements that write nothing no longer produce an empty partition.
+- A row, range or partition `DELETE` with a `null` key value is now rejected, as in Cassandra.
+- Elements of a non-frozen set, list, map or UDT were always written as sharing the row's timestamp.
+  A later write that moved the row marker re-dated them, and without a marker (every `UPDATE` row)
+  they read back at timestamp 0 and compaction could drop them. Each now keeps its own.
+  `WRITETIME` of such a column reports its newest element, not 0 or a newer row marker.
+  An expiring element written at the row's timestamp now shares it, as in Cassandra.
+- A cell that borrows its row's timestamp where the row has none is now a corruption error, not
+  timestamp 0. Cassandra never writes one.
+- Assigning `null` to a scalar column declared by its marshal class name is no longer refused as a
+  UDT delete.
+- CQL `UPDATE` wrote primary-key liveness, which Cassandra writes only for `INSERT` (#4740), so an
+  `UPDATE`-created row survived the deletion of its cells. `UPDATE ... SET col = null` now writes a
+  cell tombstone. `--mutation` JSON keeps its old behaviour. WAL records of CQL mutations carry a
+  small trailer that older binaries ignore.
+- Rewriting a clustered row with no primary-key marker (every `UPDATE`-created row) through
+  compaction, salvage or `rebuild` wrote a `Statistics.db` minimum timestamp of 0, so every
+  timestamp in the output read back near 1970 (#4745).
+- Assigning `null` in a CQL `INSERT` or `UPDATE` now writes a cell tombstone, so an older value no
+  longer stays visible; `null` for a frozen collection no longer writes an undecodable cell.
+  Deleting a non-frozen collection or UDT this way is refused until #4748 (#4746, #4739).
+- `INSERT JSON` follows Cassandra's defaults: under `DEFAULT NULL` (the default) every non-key
+  column the document omits, static columns included, is deleted; `DEFAULT UNSET` leaves them. The
+  clause used to be ignored together with any `USING` after it. `parse_insert_statement` and
+  `parse_batch_statement` now return an error for `DEFAULT UNSET`, which their result type cannot
+  record (#4746).
+
+### Changed
+
+Until #4748 adds the complex deletion, these are refused with nothing applied, a `BATCH` included.
+They used to succeed and leave the old elements in place:
+
+- `column = null` on a non-frozen collection or UDT, by `UPDATE`, `INSERT` or `INSERT JSON`;
+- `INSERT JSON` that omits such a column without `DEFAULT UNSET`, which means the same delete.
+
+CQL write statements that Cassandra rejects are now rejected. These were accepted before:
+
+- `TTL` on `BEGIN BATCH`, which was silently ignored;
+- an operation on a regular column without the full clustering key (including a primary-key-only
+  `INSERT`), which could write a corrupt SSTable;
+- a `null` key column, including `"ck": null` in `INSERT JSON`;
+- `INSERT JSON` that omits any primary key column, under `DEFAULT NULL` or `DEFAULT UNSET`, even
+  when it names only static columns. `INSERT INTO t (pk, s) VALUES (...)` remains the way to write
+  statics alone;
+- text left after a statement, such as `USING` before `DEFAULT` or an unterminated comment
+  (comments themselves are ignored as in Cassandra);
+- `DEFAULT UNSET` through the public `parse_insert_statement` / `parse_batch_statement`, whose
+  result cannot record it. Executing the CQL text supports it.
+
 ## [v0.19.1] - 2026-11-28
 
 A patch release: v0.19.0 plus one data-loss fix and one release-workflow fix, nothing else. Page:

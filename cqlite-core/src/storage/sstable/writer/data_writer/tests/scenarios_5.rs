@@ -12,59 +12,6 @@ use crate::types::UdtValue;
 use std::collections::HashMap;
 
 #[test]
-fn test_map_complex_column_with_ttl() {
-    // MAP with TTL should write IS_EXPIRING flag per cell.
-    // Uses structural parsing to read cell flags at their exact byte positions,
-    // avoiding false positives from time-derived LDT bytes that can equal 0x02.
-    let stats = create_test_stats();
-    let writer = DataWriter::new(stats);
-
-    let column = Column {
-        name: "props".to_string(),
-        data_type: "map<text, int>".to_string(),
-        nullable: true,
-        default: None,
-        is_static: false,
-    };
-
-    let value = Value::Map(vec![(Value::text("key1".to_string()), Value::Integer(100))]);
-
-    let mut buf = Vec::new();
-    writer
-        .write_complex_column(
-            &mut buf,
-            &column,
-            &value,
-            1001000,
-            Some(7200),
-            TEST_NOW_SECONDS,
-        )
-        .unwrap();
-
-    // Parse cell flags structurally so wall-clock LDT bytes cannot be
-    // misidentified as IS_EXPIRING (0x02) flag bytes.
-    let cell_flags = parse_complex_cell_flags(&buf);
-
-    assert_eq!(
-        cell_flags.len(),
-        1,
-        "MAP with 1 entry should produce 1 cell"
-    );
-    assert_eq!(
-        cell_flags[0] & CELL_IS_EXPIRING,
-        CELL_IS_EXPIRING,
-        "MAP with TTL: cell should have IS_EXPIRING flag set, got flags byte: 0x{:02X}",
-        cell_flags[0]
-    );
-    assert_eq!(
-        cell_flags[0] & CELL_HAS_EMPTY_VALUE,
-        0,
-        "MAP with TTL: cell should NOT have HAS_EMPTY_VALUE, got flags byte: 0x{:02X}",
-        cell_flags[0]
-    );
-}
-
-#[test]
 fn test_list_complex_column_with_ttl() {
     // LIST with TTL should write IS_EXPIRING per cell, producing a larger
     // output than without TTL (extra timestamp/LDT/TTL delta fields).
@@ -95,6 +42,7 @@ fn test_list_complex_column_with_ttl() {
             &column,
             &value,
             1001000,
+            i64::MIN,
             Some(1800),
             TEST_NOW_SECONDS,
         )
@@ -106,6 +54,7 @@ fn test_list_complex_column_with_ttl() {
             &mut buf_no_ttl,
             &column,
             &value,
+            1001000,
             1001000,
             None,
             TEST_NOW_SECONDS,
@@ -164,7 +113,15 @@ fn test_complex_column_no_ttl_uses_row_timestamp() {
 
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &column, &value, 1001000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &column,
+            &value,
+            1001000,
+            1001000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap();
 
     // Without TTL: USE_ROW_TIMESTAMP | HAS_EMPTY_VALUE = 0x0C.
@@ -1291,7 +1248,7 @@ fn udt_whole_write_roundtrips_sparse_out_of_order() {
     let row_ts = 1_005_000i64;
     let mut buf = Vec::new();
     writer
-        .write_complex_column(&mut buf, &col, &udt, row_ts, None, TEST_NOW_SECONDS)
+        .write_complex_column(&mut buf, &col, &udt, row_ts, row_ts, None, TEST_NOW_SECONDS)
         .unwrap();
 
     // Decode the raw bytes: two cells (name idx 0, email idx 2), ascending
@@ -1367,6 +1324,7 @@ fn udt_whole_write_propagates_row_ttl() {
             &col,
             &udt,
             1_005_000,
+            1_005_000,
             Some(3_600),
             TEST_NOW_SECONDS,
         )
@@ -1406,7 +1364,15 @@ fn udt_whole_write_rejects_unknown_field() {
     }));
     let mut buf = Vec::new();
     let err = writer
-        .write_complex_column(&mut buf, &col, &udt, 1_005_000, None, TEST_NOW_SECONDS)
+        .write_complex_column(
+            &mut buf,
+            &col,
+            &udt,
+            1_005_000,
+            1_005_000,
+            None,
+            TEST_NOW_SECONDS,
+        )
         .unwrap_err();
     assert!(
         matches!(err, Error::InvalidInput(_)),
