@@ -11,17 +11,19 @@
 set -u
 
 self_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || exit 127
+# Re-entry: an `exec` chain keeps its PID, so finding our own PID here means something we exec'd came back.
+if [ "${OFFLINE_BASELINE_SHIM_PID:-}" = "$$" ]; then
+  echo "offline-baseline git shim: re-entered by the git it exec'd; refusing to loop (#4620)" >&2
+  exit 127
+fi
+export OFFLINE_BASELINE_SHIM_PID=$$
+# The real git comes from fixed system locations, NEVER from PATH order: the next `git` on PATH may be a test's
+# stub that calls back into this file.
 real=""
-IFS=: read -r -a path_dirs <<<"${PATH:-/usr/bin:/bin}"
-for d in "${path_dirs[@]}"; do
-  [ -n "$d" ] && [ -x "$d/git" ] || continue
-  [ "$(cd "$d" 2>/dev/null && pwd -P)" != "$self_dir" ] || continue
-  # another checkout's copy of this shim (a fixture, a sibling worktree) is not the real git either
-  case "$d" in */scripts/tests/lib/offline-baseline-bin) continue ;; esac
-  real="$d/git"
-  break
+for g in /usr/bin/git /bin/git /usr/local/bin/git /opt/homebrew/bin/git; do
+  [ -x "$g" ] && { real=$g; break; }
 done
-[ -n "$real" ] || { echo "offline-baseline git shim: no real git on PATH" >&2; exit 127; }
+[ -n "$real" ] || { echo "offline-baseline git shim: no system git found" >&2; exit 127; }
 
 dir="" verb="" args=("$@")
 i=0

@@ -448,6 +448,31 @@ else
   bad "#4620: a rewritten baseline URL did not reach the real git (want $ob_local_sha, got '$ob_got')"
 fi
 
+# A stub that calls back into the shim must finish, not loop. Each run is bounded: a loop burns CPU forever.
+ob_bin="$SCRIPT_DIR/lib/offline-baseline-bin"; ob_stub="$tmp/ob-stub"; mkdir -p "$ob_stub"
+# a stub ahead of the shim that recorded `command -v git` (the shim) as its real git
+printf '#!/usr/bin/env bash\nexec "%s/git" "$@"\n' "$ob_bin" >"$ob_stub/git"; chmod +x "$ob_stub/git"
+PATH="$ob_stub:$ob_bin:/usr/bin:/bin" timeout 5 git --version >/dev/null 2>&1; ob_rc=$?
+if [ "$ob_rc" -eq 0 ]; then
+  ok "#4620: a stub whose real git is the shim completes"
+else
+  bad "#4620: a stub whose real git is the shim did not complete (rc=$ob_rc)"
+fi
+# a stub behind the shim that calls `git` by name
+printf '#!/usr/bin/env bash\nexec git "$@"\n' >"$ob_stub/git"
+PATH="$ob_bin:$ob_stub:/usr/bin:/bin" timeout 5 git --version >/dev/null 2>&1; ob_rc=$?
+if [ "$ob_rc" -eq 0 ]; then
+  ok "#4620: a stub behind the shim that calls git by name does not loop with it"
+else
+  bad "#4620: a stub behind the shim that calls git by name did not complete (rc=$ob_rc)"
+fi
+ob_got=$(timeout 5 bash -c 'OFFLINE_BASELINE_SHIM_PID=$$ exec "$0" version' "$ob_bin/git" 2>&1); ob_rc=$?
+if [ "$ob_rc" -eq 127 ] && [[ "$ob_got" == *'refusing to loop'* ]]; then
+  ok "#4620: the shim refuses re-entry with a named error"
+else
+  bad "#4620: the shim did not refuse re-entry (rc=$ob_rc, '$ob_got')"
+fi
+
 echo "----"
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

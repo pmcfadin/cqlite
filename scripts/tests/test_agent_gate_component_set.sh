@@ -88,7 +88,6 @@
 # Run standalone:   bash scripts/tests/test_agent_gate_component_set.sh
 # Or via the gate:  scripts/agent-gate.sh runs it inside the `tooling-tests` component.
 set -uo pipefail
-. "$(dirname "${BASH_SOURCE[0]}")/lib/offline-baseline.bash"   # nested gates read main from this checkout (#4620)
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 GATE="$SCRIPT_DIR/../agent-gate.sh"
@@ -4768,7 +4767,10 @@ rw_ctl=$(GIT_CONFIG_GLOBAL="$rw_dir/gitconfig" git -C "$rw_dir/ctl" fetch --quie
 if ! grep -q 'evil-redirect' <<<"$rw_ctl"; then
   bad "3544-rewrite-immune: the POSITIVE CONTROL did not redirect — the rewrite is not effective in this environment, so this case cannot discriminate (control said: $(head -1 <<<"$rw_ctl" | cut -c1-80))"
 else
-  rw_out=$(GIT_CONFIG_GLOBAL="$rw_dir/gitconfig" bash "$GATE" --component-set-line full 2>/dev/null)
+  # The one run here against this checkout's own origin: its baseline read is answered locally (#4620). Only
+  # here, because this file brings its own git stubs.
+  rw_out=$(GIT_CONFIG_GLOBAL="$rw_dir/gitconfig" PATH="$SCRIPT_DIR/lib/offline-baseline-bin:$PATH" \
+    bash "$GATE" --component-set-line full 2>/dev/null)
   if [ "$(field KIND "$rw_out")" = ok ]; then
     ok "3544-rewrite-immune: a hostile url.*.insteadOf redirects a plain fetch (control) yet the pre-flight is unaffected — capture and fetch both ignore rewrites"
   else
