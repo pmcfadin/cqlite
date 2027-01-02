@@ -44,10 +44,10 @@
 //! (out of scope for this fix round, which must not touch `cqlite-cli/`).
 
 use super::recover_helpers::component_unreadable_refusal;
-use super::{ComponentFinding, Refusal};
+use super::{ComponentFinding, Refusal, RefusalReason};
 use crate::schema::TableSchema;
 use crate::storage::write_engine::merge::{
-    apply_udt_marshals_from_inputs, effective_compaction_schema,
+    apply_udt_marshals_from_inputs, effective_compaction_schema, require_header_columns, InputStats,
 };
 use std::path::PathBuf;
 
@@ -100,6 +100,16 @@ pub(super) fn effective_salvage_schema(
             "reading the input's serialization header (Statistics.db)",
             &e,
         ));
+    }
+    // #4753: a regular column the schema lacks would be skipped by the decoder and lost.
+    let inputs = InputStats::resolve(input_paths);
+    if let Err(e) = require_header_columns(schema, &inputs, true) {
+        // Nothing is damaged, so not `component_unreadable_refusal` and its `verify` advice. The
+        // reason stays: the manifest's set of reasons is a contract (#4793).
+        return Err(Refusal {
+            reason: RefusalReason::ComponentUnreadable,
+            remedy: format!("the schema does not fit this input: {e}"),
+        });
     }
     let mut effective = effective_compaction_schema(schema, input_paths);
     if let Err(e) = apply_udt_marshals_from_inputs(&mut effective, input_paths, None) {

@@ -384,12 +384,15 @@ async fn absent_column_in_older_input_does_not_veto_normalization() {
     );
 
     // Compact both with the registry: `addr` must be normalized so A's complex
-    // cells survive into the output (header advertises UserType).
+    // cells survive into the output (header advertises UserType). The table
+    // declares B's `note` too: compaction refuses to drop an input column (#4753).
+    let mut evolved = full_schema.clone();
+    evolved.columns.push(older_schema.columns[1].clone());
     let out_dir = tempfile::TempDir::new().expect("out dir");
     let report = compact_sstables(
         vec![input_a.data_path.clone(), input_b.data_path.clone()],
         out_dir.path(),
-        &full_schema,
+        &evolved,
         2,
         None,
         None,

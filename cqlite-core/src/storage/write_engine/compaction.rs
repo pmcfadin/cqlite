@@ -140,6 +140,7 @@ impl WriteEngine {
 
         // G7: a compaction output obeys the same Java-int id limit as a flush.
         super::next_generation::ensure_flushable(self.generation)?;
+        merge::require_header_columns(&self.config.schema, &inputs, true)?; // #4753
         let output_generation = self.generation;
 
         // Final SSTable directory: data_dir/keyspace/table/
@@ -176,6 +177,9 @@ impl WriteEngine {
         // no such column exists.
         let mut effective_schema =
             merge::effective_compaction_schema_in(&self.config.schema, &inputs);
+        let registry = self.config.udt_registry.as_ref();
+        merge::apply_udt_key_marshals(&mut effective_schema, &inputs, registry)?; // #4753
+
         // #929: normalize bare-name UDT columns to their UserType(...) marshal on
         // the EFFECTIVE (decode) schema by copying each column's exact UserType
         // marshal from the input headers. The compaction reader decides complex-

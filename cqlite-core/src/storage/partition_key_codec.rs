@@ -48,7 +48,7 @@ pub fn decode_partition_key_columns(
     if schema.partition_keys.len() == 1 {
         // Single-component: the whole buffer is the raw value (no length prefix).
         let key_col = &schema.partition_keys[0];
-        let comparator = ComparatorType::from_data_type(&key_col.data_type)?;
+        let comparator = key_comparator(&key_col.data_type)?;
         let value = deserialize_value_bytes(data, &comparator)?;
         columns.push((key_col.name.clone(), value));
     } else {
@@ -73,7 +73,7 @@ pub fn decode_partition_key_columns(
                 )));
             }
 
-            let comparator = ComparatorType::from_data_type(&key_col.data_type)?;
+            let comparator = key_comparator(&key_col.data_type)?;
             let value = deserialize_value_bytes(&data[offset..offset + len], &comparator)?;
             columns.push((key_col.name.clone(), value));
             offset += len;
@@ -86,6 +86,17 @@ pub fn decode_partition_key_columns(
     }
 
     Ok(columns)
+}
+
+/// How a partition-key component of `data_type` is decoded and encoded. A UDT spelled as a
+/// header's `UserType(..)` marshal is carried as its raw bytes: compaction writes a key back
+/// unchanged and never looks inside it (#4753).
+pub(crate) fn key_comparator(data_type: &str) -> Result<ComparatorType> {
+    if data_type.starts_with("org.apache.cassandra.db.marshal.") && data_type.contains(".UserType(")
+    {
+        return Ok(ComparatorType::Blob);
+    }
+    ComparatorType::from_data_type(data_type)
 }
 
 /// Encode partition-key column values into the raw on-disk partition-key bytes.

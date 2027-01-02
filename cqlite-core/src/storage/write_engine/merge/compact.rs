@@ -163,6 +163,7 @@ pub async fn compact_sstables_with_registry(
     // Merge only the drop-filtered `merge_inputs`; dropped ones are reclaimed after publish.
     let input_paths = merge_inputs;
     let inputs = all_inputs.subset(&input_paths);
+    header_columns::require_header_columns(schema, &inputs, true)?; // #4753
 
     // #850: read static-row presence from the input SSTable headers. If a static
     // column is absent from the current schema but an input SSTable still declares
@@ -174,6 +175,8 @@ pub async fn compact_sstables_with_registry(
     // `dropped_columns` map, so the retained-dropped pre-pass and write-schema
     // derivation operate on it unchanged.
     let mut effective_schema = effective_compaction_schema_in(schema, &inputs);
+    super::key_types::apply_udt_key_marshals(&mut effective_schema, &inputs, udt_registry)?; // #4753
+
     // #929: copy each UDT column's exact UserType(...) marshal from the input
     // headers onto the EFFECTIVE (decode) schema so the compaction reader treats
     // it as complex (is_complex_column) and round-trips the per-field UDT cells

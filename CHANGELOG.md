@@ -73,6 +73,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A collection written as a whole no longer takes a later write's timestamp when another column of
   the row is written afterwards.
 - An empty append writes nothing, and a repeated map key keeps its last value.
+- `cqlite compact` took the first table of the `--schema` file, whatever the inputs were, and dropped
+  every column that table lacked (#4753). It now uses the table whose types and columns match each
+  input's serialization header (the `<table>-<id>` directory name decides between several), and
+  otherwise refuses before writing. Compaction (library and write-engine maintenance), `salvage` and
+  `rebuild --components statistics` refuse a schema that lacks a column the input holds.
+- A serialization header's `IntegerType` is read as `varint` (it was `int`) and the legacy
+  `DateType` as `timestamp` (it was `date`), so reads without a schema no longer fail or return
+  wrong values for those columns (#4753).
+
+- `compact` compares a UDT column with the header's `UserType` by keyspace, type name and field
+  types in order, and compacts a table with a UDT in its partition key (#4753). Fields renamed with
+  `ALTER TYPE .. RENAME` still match, and inputs from both sides of a rename compact under the
+  schema's names. `ALTER TYPE` statements in a `--schema` file are not read: declare every field in
+  `CREATE TYPE`.
+- Unquoted names in a `--schema` file are lowercased, as Cassandra stores them, and quoted names
+  keep their case (`compact`, `salvage`, `rebuild`, `diff`, `explain`). Output is published under
+  the folded keyspace and table names (#4753).
 
 ### Changed
 
@@ -89,6 +106,28 @@ CQL write statements that Cassandra rejects are now rejected. These were accepte
   (comments themselves are ignored as in Cassandra);
 - `DEFAULT UNSET` through the public `parse_insert_statement` / `parse_batch_statement`, whose
   result cannot record it. Executing the CQL text supports it.
+Inputs that `compact` accepted before and now refuses:
+
+- no table of the schema file matches the inputs, or several do and the directory name does not
+  decide, or the directory names another table;
+- a column of the inputs is not declared (for a dropped column, use a JSON schema with
+  `dropped_columns`);
+- a type change other than `ascii` to `text` or `blob`, `text` to `blob`, and, outside the primary
+  key, `timeuuid` to `uuid` and between `timestamp` and `bigint` (for example `inet` or `varint` as
+  `blob`, `timeuuid` as `uuid` inside a collection or a key);
+- a UDT inside a tuple (the output could not be read back);
+- a schema file whose `CREATE TYPE`s refer to themselves or expand without bound;
+- inputs whose partition key has another number of columns than the schema's, in library compaction
+  too;
+- a type name the CQL file does not declare with `CREATE TYPE`, on a column the input holds as
+  `blob`;
+- inputs whose partition keys are typed differently (a UDT field type or count; renamed fields
+  are accepted);
+- a `LexicalUUIDType` clustering column or collection element declared as `uuid` (it does not
+  sort as one);
+- a `DESC` clustering column or a static column described by a JSON schema;
+- a CQL file with a `CREATE TABLE` that does not parse, for inputs outside a `<table>-<id>`
+  directory.
 
 - `column = null` on a non-frozen UDT whose definition the engine lacks
   (`WriteEngineConfig::udt_registry`) is refused with nothing applied.

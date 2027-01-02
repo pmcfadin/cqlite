@@ -1,0 +1,2 @@
+TABLE: CREATE TABLE ro.t (pk ascii, ck ascii, a ascii, b text, u timeuuid, ts timestamp, n bigint, l list<ascii>, s set<ascii>, m map<ascii, ascii>, fl frozen<list<ascii>>, PRIMARY KEY (pk, ck))
+INSERT INTO ro.t (pk, ck, a, b, u, ts, n, l, s, m, fl) VALUES ('p', 'c', 'plain', 'héllo', 5132b130-ae79-11ee-9be4-bd3ccb1b3bd6, '2020-01-02 03:04:05+0000', 1577934245000, ['x','y'], {'s1','s2'}, {'k':'v'}, ['f']) USING TIMESTAMP ?

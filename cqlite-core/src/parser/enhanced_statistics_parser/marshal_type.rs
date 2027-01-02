@@ -82,7 +82,7 @@ pub(super) fn split_type_arguments(input: &str) -> Vec<&str> {
 /// form Cassandra wrote. (Its reader, `getTypeParameters`/`skipBlankAndComma`, is
 /// more tolerant, which is why strictness is chosen here rather than inherited.)
 /// `Map`/`UDT` callers keep the lenient splitter: they are untouched by this issue.
-fn split_tuple_arguments(input: &str) -> crate::error::Result<Vec<&str>> {
+pub(super) fn split_tuple_arguments(input: &str) -> crate::error::Result<Vec<&str>> {
     let mut slots: Vec<&str> = Vec::new();
     let mut depth = 0usize;
     let mut start = 0;
@@ -152,81 +152,8 @@ pub(super) fn convert_marshal_type_to_cql_checked(
     marshal_type: &str,
 ) -> crate::error::Result<String> {
     validate_marshal_frozen(marshal_type)?;
-    validate_marshal_tuples(marshal_type)?;
+    super::marshal_tuple_validate::validate_marshal_tuples(marshal_type)?;
     Ok(convert_marshal_type_to_cql(marshal_type))
-}
-
-/// Fail-closed structural check of every `TupleType(..)` claim in a header type
-/// (issue #4627, roborev round 1). A string that claims to be a tuple but whose
-/// parentheses do not balance, or that has text after the matching `)`, is refused
-/// with a schema error: the converter is infallible and would otherwise fall into
-/// the scalar fallback and pick a framing (#28). Recurses through the wrappers and
-/// collections the converter recurses through; `UserType(..)` is preserved verbatim
-/// by the converter and is not descended into here.
-fn validate_marshal_tuples(marshal_type: &str) -> crate::error::Result<()> {
-    const TUPLE: [&str; 2] = ["org.apache.cassandra.db.marshal.TupleType(", "TupleType("];
-    const WRAP: [&str; 10] = [
-        "org.apache.cassandra.db.marshal.ReversedType(",
-        "ReversedType(",
-        "org.apache.cassandra.db.marshal.FrozenType(",
-        "FrozenType(",
-        "org.apache.cassandra.db.marshal.ListType(",
-        "ListType(",
-        "org.apache.cassandra.db.marshal.SetType(",
-        "SetType(",
-        "org.apache.cassandra.db.marshal.MapType(",
-        "MapType(",
-    ];
-    let mut value = marshal_type.trim().trim_start_matches('[').trim_start();
-    while value.starts_with('(') && value.ends_with(')') && value.len() > 2 {
-        value = value[1..value.len() - 1].trim();
-    }
-    let malformed = |why: &str| {
-        crate::error::Error::schema(format!(
-            "malformed TupleType in SerializationHeader type '{marshal_type}': {why}"
-        ))
-    };
-    for prefix in TUPLE {
-        if let Some(rest) = value.strip_prefix(prefix) {
-            let inner =
-                extract_inner_type(rest).ok_or_else(|| malformed("unbalanced parentheses"))?;
-            if rest.len() != inner.len() + 1 {
-                return Err(malformed("trailing text after the closing parenthesis"));
-            }
-            return split_tuple_arguments(inner)?
-                .into_iter()
-                .try_for_each(validate_marshal_tuples);
-        }
-    }
-    // Same container set the converter recurses through: Vector (element) ...
-    match crate::schema::vector_type::marshal_vector_kind(value).into_args(value) {
-        Ok(Some(args)) => return validate_marshal_tuples(args.element),
-        Ok(None) => {}
-        // A malformed vector is spelled fail-closed by the converter itself; only a
-        // tuple claim inside it is refused here (it can no longer be located).
-        Err(_) if value.contains("TupleType(") => {
-            return Err(malformed(
-                "unterminated or malformed VectorType around a tuple",
-            ));
-        }
-        Err(_) => {}
-    }
-    // ... and the single-parameter / map wrappers. A recognised wrapper whose
-    // parameter list does not close, or that has text after the matching `)`,
-    // fails closed: it can hide a tuple claim.
-    for prefix in WRAP {
-        if let Some(rest) = value.strip_prefix(prefix) {
-            let inner =
-                extract_inner_type(rest).ok_or_else(|| malformed("unbalanced parentheses"))?;
-            if rest.len() != inner.len() + 1 {
-                return Err(malformed("trailing text after the closing parenthesis"));
-            }
-            return split_type_arguments(inner)
-                .into_iter()
-                .try_for_each(validate_marshal_tuples);
-        }
-    }
-    Ok(())
 }
 
 // REMOVED with #4104's job-119 fix: `convert_marshal_type_to_cql_logged`, which
@@ -276,7 +203,16 @@ fn convert_marshal_type_to_cql(marshal_type: &str) -> String {
     // so a tuple with a UDT element converts element by element (the UDT element
     // keeps its definition verbatim via the recursion). A malformed tuple never
     // reaches here: `validate_marshal_tuples` (gate 2) refuses it first.
-    for prefix in ["org.apache.cassandra.db.marshal.TupleType(", "TupleType("] {
+    // A composite partition key keeps every component, as `composite<a, b>` (issue #4753).
+    for (prefix, kind) in [
+        ("org.apache.cassandra.db.marshal.TupleType(", "tuple"),
+        ("TupleType(", "tuple"),
+        (
+            "org.apache.cassandra.db.marshal.CompositeType(",
+            "composite",
+        ),
+        ("CompositeType(", "composite"),
+    ] {
         if let Some(params_with_close) = cleaned.strip_prefix(prefix) {
             if let Some(inner) = extract_inner_type(params_with_close) {
                 let elements: Vec<String> = split_tuple_arguments(inner)
@@ -284,7 +220,7 @@ fn convert_marshal_type_to_cql(marshal_type: &str) -> String {
                     .into_iter()
                     .map(convert_marshal_type_to_cql)
                     .collect();
-                return format!("tuple<{}>", elements.join(", "));
+                return format!("{kind}<{}>", elements.join(", "));
             }
         }
     }
@@ -410,12 +346,12 @@ fn convert_marshal_type_to_cql(marshal_type: &str) -> String {
     match base {
         "UTF8" => "text".to_string(),
         "Int32" => "int".to_string(),
-        "Integer" => "int".to_string(),
+        "Integer" => "varint".to_string(),
         "Long" => "bigint".to_string(),
         "Short" => "smallint".to_string(),
         "Byte" => "tinyint".to_string(),
         "SimpleDate" => "date".to_string(),
-        "Timestamp" => "timestamp".to_string(),
+        "Timestamp" | "Date" => "timestamp".to_string(),
         "Boolean" => "boolean".to_string(),
         "Decimal" => "decimal".to_string(),
         "Float" => "float".to_string(),
@@ -424,7 +360,7 @@ fn convert_marshal_type_to_cql(marshal_type: &str) -> String {
         "Ascii" => "ascii".to_string(),
         "InetAddress" => "inet".to_string(),
         "UUID" => "uuid".to_string(),
-        "TimeUUID" => "timeuuid".to_string(),
+        "TimeUUID" | "LegacyTimeUUID" => "timeuuid".to_string(),
         "Duration" => "duration".to_string(),
         "Time" => "time".to_string(),
         "Counter" | "CounterColumn" => "counter".to_string(),

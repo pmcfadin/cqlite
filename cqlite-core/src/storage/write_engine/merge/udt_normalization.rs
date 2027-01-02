@@ -67,12 +67,15 @@ pub struct UdtNormalizationPlan {
 /// Conservative: if any input's header is missing or unparseable, returns an
 /// empty plan (normalize nothing), since the inputs' forms cannot be confirmed.
 pub fn udt_columns_eligible_for_normalization(input_paths: &[PathBuf]) -> UdtNormalizationPlan {
-    udt_columns_eligible_for_normalization_in(&InputStats::resolve(input_paths))
+    udt_columns_eligible_for_normalization_in(&InputStats::resolve(input_paths), None)
 }
 
 /// [`udt_columns_eligible_for_normalization`] over inputs already resolved to generations (G11).
+/// With a `registry`, marshals that differ only in UDT field names (`ALTER TYPE .. RENAME` between
+/// the inputs) are one definition, under the declared names.
 pub(crate) fn udt_columns_eligible_for_normalization_in(
     inputs: &InputStats,
+    registry: Option<&crate::schema::UdtRegistry>,
 ) -> UdtNormalizationPlan {
     use std::collections::{HashMap, HashSet};
     // A column header is "UDT-bearing" when its marshal mentions `UserType(`
@@ -115,7 +118,13 @@ pub(crate) fn udt_columns_eligible_for_normalization_in(
     };
     plan.observed.extend(vetoed.iter().cloned());
     plan.observed.extend(usertype_marshals.keys().cloned());
-    for (column, marshals) in usertype_marshals {
+    for (column, mut marshals) in usertype_marshals {
+        if let (true, Some(registry)) = (marshals.len() > 1, registry) {
+            marshals = marshals
+                .iter()
+                .map(|m| key_types::with_declared_names(m, registry))
+                .collect();
+        }
         if vetoed.contains(&column) || marshals.len() != 1 {
             // Mixed complex/simple, or disagreeing UDT definitions -> conflict.
             plan.conflicts.insert(column);
@@ -147,7 +156,7 @@ pub(crate) fn apply_udt_marshals_from_inputs_in(
     inputs: &InputStats,
     registry: Option<&crate::schema::UdtRegistry>,
 ) -> Result<()> {
-    let plan = udt_columns_eligible_for_normalization_in(inputs);
+    let plan = udt_columns_eligible_for_normalization_in(inputs, registry);
     if !plan.conflicts.is_empty() {
         let mut cols: Vec<&String> = plan.conflicts.iter().collect();
         cols.sort();

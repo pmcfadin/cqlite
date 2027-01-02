@@ -822,6 +822,31 @@ cargo run --package cqlite-cli -- \
   --schema test-data/schemas/basic-types.cql
 ```
 
+## Compact a table directory (issue #4753)
+
+`cqlite compact <dir> --output <out> --schema <file>` writes the table of the schema file that the
+inputs belong to. It is never chosen by its position in the file.
+
+- A table fits when every input's serialization header agrees with it: the same types, or
+  compatible ones. Compatible: `ascii` read as `text` (also inside lists, sets and maps), `ascii`
+  or `text` as `blob`, and, outside the primary key, `timeuuid` as `uuid` and `timestamp` and
+  `bigint` as each other.
+- The header names no table. When several tables fit, even if one matches the types exactly (an
+  input can predate a type change), only a Cassandra directory (`<keyspace>/<table>-<32 hex id>/`,
+  table name in the same case) picks one; otherwise the run is refused.
+- A column the inputs hold must be declared. A CQL schema file cannot say a column was dropped: use
+  a JSON schema that keeps it in `columns` and lists its drop time in microseconds.
+
+```json
+{"keyspace": "ks", "table": "t",
+ "columns": {"id": {"type": "int", "kind": "PartitionKey"},
+             "old": {"type": "int", "kind": "Regular"}},
+ "dropped_columns": {"old": 1700000000000000}}
+```
+
+A JSON schema cannot declare a `DESC` clustering column or a static column; such a table needs a CQL
+schema file.
+
 ## Salvage a damaged SSTable (issue #4196, epic #4192)
 
 ```bash
