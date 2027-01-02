@@ -186,6 +186,37 @@ impl StaticOpsTracker {
     }
 }
 
+impl DataWriter {
+    /// A multi-cell column is stored as element cells only. Writing a whole
+    /// value or tombstone for a static one as a simple cell leaves a file that
+    /// nothing reads (#4799), so it is an error to get this far with one.
+    pub(super) fn refuse_whole_multicell_write(
+        &self,
+        static_ops: &[StaticMergedOp],
+        schema: &TableSchema,
+    ) -> Result<()> {
+        for mop in static_ops {
+            let column = match &mop.op {
+                CellOperation::Write { column, value }
+                | CellOperation::WriteWithTtl { column, value, .. }
+                    if !matches!(value, Value::Null) =>
+                {
+                    column
+                }
+                CellOperation::Delete { column, .. } => column,
+                _ => continue,
+            };
+            if self.column_is_complex(schema, column) {
+                return Err(Error::InvalidInput(format!(
+                    "static multi-cell column '{column}' reached the writer as a whole write; \
+                     it must be a complex deletion and element cells"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,5 +396,57 @@ mod tests {
         let incremental = tracker.finish();
         assert!(whole_slice.is_empty());
         assert!(incremental.is_empty());
+    }
+
+    /// #4799: a whole write of a static multi-cell column is refused, not
+    /// written as a simple cell. A `NULL` write, which emits no cell, is not.
+    #[test]
+    fn a_whole_write_of_a_static_multicell_column_is_refused() {
+        let mut schema = schema_with_static();
+        schema.columns.push(Column {
+            name: "tags".to_string(),
+            data_type: "set<int>".to_string(),
+            nullable: true,
+            default: None,
+            is_static: true,
+        });
+        let column = || "tags".to_string();
+        let value = || Value::Set(vec![Value::Integer(7)]);
+        let write = |op: CellOperation| {
+            let mut mutation = static_write("region", Value::Null, 2_000_000);
+            mutation.operations = vec![op];
+            let mut stats = StatisticsMetadata::new();
+            stats.min_timestamp = 1_000_000;
+            stats.min_ttl = 0;
+            stats.min_local_deletion_time = 0;
+            DataWriter::new(stats).write_static_row(&mutation, &schema)
+        };
+        for op in [
+            CellOperation::Write {
+                column: column(),
+                value: value(),
+            },
+            CellOperation::WriteWithTtl {
+                column: column(),
+                value: value(),
+                ttl_seconds: 60,
+                local_deletion_time: None,
+            },
+            CellOperation::Delete {
+                column: column(),
+                local_deletion_time: None,
+            },
+        ] {
+            let result = write(op.clone());
+            assert!(
+                matches!(&result, Err(Error::InvalidInput(m)) if m.contains("'tags'")),
+                "{op:?}: {result:?}"
+            );
+        }
+        let null = write(CellOperation::Write {
+            column: column(),
+            value: Value::Null,
+        });
+        assert!(null.is_ok(), "{null:?}");
     }
 }

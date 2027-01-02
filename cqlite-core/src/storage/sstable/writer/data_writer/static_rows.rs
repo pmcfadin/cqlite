@@ -397,6 +397,8 @@ impl DataWriter {
         schema: &TableSchema,
         now_seconds: i32,
     ) -> Result<u64> {
+        self.refuse_whole_multicell_write(static_ops, schema)?;
+
         // Get set of static column names for validation
         let static_column_names: std::collections::HashSet<_> = schema
             .columns

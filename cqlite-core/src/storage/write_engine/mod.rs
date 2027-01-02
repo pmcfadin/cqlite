@@ -96,6 +96,7 @@ pub use wal::{RecoveryReport, WriteAheadLog};
 
 #[cfg(feature = "write-support")]
 mod accept;
+#[cfg(feature = "write-support")]
 mod compaction;
 #[cfg(feature = "write-support")]
 mod compaction_publish;
@@ -1141,7 +1142,8 @@ impl WriteEngine {
     }
 
     /// Parse + write a CQL statement into the memtable, returning the number of
-    /// mutations applied (N for a BATCH, else 1).
+    /// mutations the statement holds (N for a BATCH, else 1). One that writes
+    /// nothing, such as `s += {}`, is still counted.
     ///
     /// This is the shared core of the sync `execute` path and the async
     /// `execute_flushing` path (issue #1620). It is *unrecorded* (no
