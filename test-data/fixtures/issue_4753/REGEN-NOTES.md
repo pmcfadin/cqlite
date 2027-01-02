@@ -35,3 +35,7 @@ were generated the same way on a Freeside cluster.
 
 `cpk_renamed`, `cpk_retyped` and `cpk_extra` are `cpk`'s table with another `ro.addr` (a renamed
 field, another field type, one field more); `lexical` has a `LexicalUUIDType` clustering column.
+
+`udt_before_rename` and `udt_after_rename` are one table before and after
+`ALTER TYPE ro.addr RENAME s TO label`, with the UDT in a static, a regular frozen, a collection and a
+multicell column; generated on Freeside.

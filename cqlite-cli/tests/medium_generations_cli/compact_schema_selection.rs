@@ -546,3 +546,72 @@ fn a_fully_expired_inputs_columns_do_not_veto_a_major_compaction() {
         .expect("spawn cqlite");
     assert!(o.status.success(), "{}", text(&o));
 }
+
+/// One generation of `dir` holding only a partition deletion long past `--gc-before`.
+fn expired_input(root: &Path, dir: &Path, schema: TableSchema, generation: i32) {
+    let data = root.join(format!("expired{generation}"));
+    let wal = root.join(format!("expired-wal{generation}"));
+    let config = WriteEngineConfig::new(data.clone(), wal, schema);
+    let mut engine = WriteEngine::new(config).expect("engine");
+    let key = PartitionKey::single("pk", Value::Integer(generation));
+    let mut deletion = Mutation::new(TableId::new("ro", "t"), key, None, vec![], 0, None);
+    deletion.partition_tombstone = Some(PartitionTombstone {
+        deletion_time: 0,
+        local_deletion_time: 1,
+    });
+    engine.write(deletion).expect("write");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    rt.block_on(engine.flush()).expect("flush").expect("info");
+    rt.block_on(engine.close()).expect("close");
+    for entry in std::fs::read_dir(data.join("ro").join("t"))
+        .expect("flushed dir")
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(rest) = name.strip_prefix("nb-1-big-") {
+            std::fs::rename(
+                entry.path(),
+                dir.join(format!("nb-{generation}-big-{rest}")),
+            )
+            .expect("move component");
+        }
+    }
+}
+
+/// When every input expired, core still merges the first, so only its columns must fit.
+#[test]
+fn only_the_first_of_all_expired_inputs_must_fit_a_major_compaction() {
+    let tmp = TempDir::new().expect("tmp");
+    let mut wider = writer_schema();
+    wider.columns.push(column("gone", "text"));
+    for (name, first, second, succeeds) in [
+        ("later", writer_schema(), wider.clone(), true),
+        ("first", wider.clone(), writer_schema(), false),
+    ] {
+        let root = tmp.path().join(name);
+        let input = root.join("data/ro/t");
+        std::fs::create_dir_all(&input).expect("mkdir inputs");
+        expired_input(&root, &input, first, 1);
+        expired_input(&root, &input, second, 2);
+        let out = root.join("out");
+        let schema_path = root.join("t.cql");
+        std::fs::write(&schema_path, T).expect("write schema");
+        let o = Command::new(env!("CARGO_BIN_EXE_cqlite"))
+            .arg("compact")
+            .arg(&input)
+            .arg("--output")
+            .arg(&out)
+            .arg("--schema")
+            .arg(&schema_path)
+            .args(["--generation", "3", "--major", "--gc-before", "2000000000"])
+            .output()
+            .expect("spawn cqlite");
+        assert_eq!(o.status.success(), succeeds, "{name}: {}", text(&o));
+        if !succeeds {
+            assert!(text(&o).contains("'gone'"), "{}", text(&o));
+        }
+    }
+}

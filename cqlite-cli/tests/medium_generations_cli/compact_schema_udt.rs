@@ -1,12 +1,15 @@
 //! `cqlite compact` table selection where a UDT is involved (issue #4753): the header's
-//! `UserType(..)` must be the declared type, by keyspace, name, field names and field types.
+//! `UserType(..)` must be the declared type, by keyspace, name and field types in order. Field names may
+//! differ: `ALTER TYPE .. RENAME` changes them and no byte.
 //! Cassandra 5.0.8-written fixtures in `test-data/fixtures/issue_4753/`.
 
 #![cfg(feature = "write-support")]
 
 use tempfile::TempDir;
 
-use crate::compact_schema_types::{assert_compacts, assert_refused, compact, copied, inputs, text};
+use crate::compact_schema_types::{
+    assert_compacts, assert_refused, compact, copied, inputs, rows, text,
+};
 
 const ADDR: &str = "CREATE TYPE ro.addr (n int, s text);";
 const WRAPPER: &str = "CREATE TYPE ro.wrapper (a frozen<addr>, n int);";
@@ -71,7 +74,6 @@ fn a_udt_that_differs_from_the_headers_is_refused() {
     let tmp = TempDir::new().expect("tmp");
     let table = containers("t", "home_addr", "text");
     for (name, fields) in [
-        ("field-name.cql", "n int, street text"),
         ("field-type.cql", "n bigint, s text"),
         ("field-order.cql", "s text, n int"),
         ("field-missing.cql", "n int"),
@@ -89,6 +91,11 @@ fn a_udt_that_differs_from_the_headers_is_refused() {
     );
     let key = format!("{HOME}\n{}\n", containers("t", "home_addr", "int"));
     assert_refused(tmp.path(), &inputs("containers"), "key.cql", &key, &["'m'"]);
+    // A renamed field is the same field.
+    let renamed = format!("CREATE TYPE ro.home_addr (n int, street text);\n{table}\n");
+    let out = tmp.path().join("out-renamed.cql");
+    let o = compact(&inputs("containers"), &out, "renamed.cql", &renamed);
+    assert!(o.status.success(), "{}", text(&o));
     // A field added to the type after the inputs were written is ordinary evolution.
     let added = format!("CREATE TYPE ro.home_addr (n int, s text, extra int);\n{table}\n");
     assert_compacts(tmp.path(), &inputs("containers"), "t", "added.cql", &added);
@@ -164,5 +171,79 @@ fn a_lexical_uuid_is_not_ordered_as_a_uuid() {
         "lexical.cql",
         cql,
         &["'ck'", "lexicaluuid"],
+    );
+}
+
+/// `udt_before_rename` and `udt_after_rename`'s table, with `ro.addr`'s second field as `field`.
+fn renamed_schema(field: &str) -> String {
+    format!(
+        "CREATE TYPE ro.addr (n int, {field} text);\n\
+         CREATE TABLE ro.t (pk int, ck int, st frozen<addr> static, f frozen<addr>, \
+         l list<frozen<addr>>, u addr, PRIMARY KEY (pk, ck));\n"
+    )
+}
+
+/// `ALTER TYPE .. RENAME` changes no byte, so a schema on either side of it fits an input from
+/// either side.
+#[test]
+fn a_renamed_field_in_a_column_udt_compacts_with_either_name() {
+    let tmp = TempDir::new().expect("tmp");
+    for (name, input, field) in [
+        ("old-input-new-name.cql", "udt_before_rename", "label"),
+        ("new-input-old-name.cql", "udt_after_rename", "s"),
+    ] {
+        let out = tmp.path().join(format!("out-{name}"));
+        let o = compact(&inputs(input), &out, name, &renamed_schema(field));
+        assert!(o.status.success(), "{name}: {}", text(&o));
+    }
+}
+
+#[test]
+fn inputs_from_both_sides_of_a_rename_compact_together() {
+    let tmp = TempDir::new().expect("tmp");
+    for (first, second) in [
+        ("udt_before_rename", "udt_after_rename"),
+        ("udt_after_rename", "udt_before_rename"),
+    ] {
+        let dir = two_inputs(tmp.path(), first, second);
+        for field in ["s", "label"] {
+            let name = format!("{first}-{field}.cql");
+            let schema = renamed_schema(field);
+            let out = tmp.path().join(format!("out-{name}"));
+            let o = compact(&dir, &out, &name, &schema);
+            assert!(o.status.success(), "{name}: {}", text(&o));
+            let path = tmp.path().join(format!("read-{name}"));
+            std::fs::write(&path, &schema).expect("write read schema");
+            // Each output partition reads as its own input does.
+            let written = rows(&out, &path);
+            let written = written.as_array().expect("rows");
+            let mut expected = 0;
+            for source in [first, second] {
+                let source = rows(&inputs(source), &path);
+                for row in source.as_array().expect("rows") {
+                    assert!(written.contains(row), "{name}: {row} not in {written:?}");
+                    expected += 1;
+                }
+            }
+            assert_eq!(written.len(), expected, "{name}");
+        }
+    }
+}
+
+/// `ALTER TYPE` is not applied to the file's `CREATE TYPE`s, and the refusal says so.
+#[test]
+fn a_field_added_by_alter_type_is_named_as_unread() {
+    let tmp = TempDir::new().expect("tmp");
+    let schema = format!(
+        "CREATE TYPE ro.addr (n int);\n-- added later\nALTER TYPE ro.addr ADD s text;\n{WRAPPER}\n{}\n",
+        nested("t", "wrapper")
+    );
+    let needles = ["'v'", "ALTER TYPE", "CREATE TYPE"];
+    assert_refused(
+        tmp.path(),
+        &inputs("nested"),
+        "alter.cql",
+        &schema,
+        &needles,
     );
 }
