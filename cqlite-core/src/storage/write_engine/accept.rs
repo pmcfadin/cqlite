@@ -20,6 +20,12 @@ use crate::storage::write_engine::mutation::{CellOperation, MarkerMode, Mutation
 use super::wal::{record::payload_len, MAX_ENTRY_LENGTH};
 use super::{Durability, Memtable, WriteEngine, WriteEngineConfig};
 
+// Nothing makes the upgrade fail today, so its test injects the failure.
+#[cfg(test)]
+thread_local! {
+    static FAIL_UPGRADE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[derive(Debug)]
 pub(super) struct Acceptor {
     /// The table schema with bare UDT names resolved, as the writer sees it.
@@ -91,6 +97,10 @@ impl Acceptor {
 
     /// The replayed memtable, with the whole writes of older records upgraded.
     pub(super) fn upgrade_replayed(&self, memtable: Memtable) -> Result<Memtable> {
+        #[cfg(test)]
+        if FAIL_UPGRADE.with(std::cell::Cell::get) {
+            return Err(Error::Storage("injected upgrade failure".to_string()));
+        }
         if self.multicell.is_empty()
             || !memtable
                 .iter()
@@ -152,5 +162,88 @@ impl WriteEngine {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    use super::*;
+    use crate::schema::{Column, KeyColumn};
+    use crate::storage::write_engine::mutation::{PartitionKey, TableId};
+    use crate::storage::write_engine::wal::WriteAheadLog;
+    use crate::types::Value;
+
+    /// A corrupt tail is preserved aside, and the live log reset, before a
+    /// failure to upgrade the replayed writes is returned.
+    #[test]
+    fn a_failed_upgrade_still_preserves_a_corrupt_wal_tail() {
+        let column = |name: &str, data_type: &str| Column {
+            name: name.to_string(),
+            data_type: data_type.to_string(),
+            nullable: name != "id",
+            default: None,
+            is_static: false,
+        };
+        let schema = TableSchema {
+            keyspace: "ks".to_string(),
+            table: "t".to_string(),
+            partition_keys: vec![KeyColumn {
+                name: "id".to_string(),
+                data_type: "int".to_string(),
+                position: 0,
+            }],
+            clustering_keys: vec![],
+            columns: vec![column("id", "int"), column("s", "set<int>")],
+            comments: Default::default(),
+            dropped_columns: Default::default(),
+        };
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let config =
+            WriteEngineConfig::new(dir.path().join("data"), dir.path().join("wal"), schema);
+        let mutation = |id: i32| {
+            let write = CellOperation::Write {
+                column: "s".to_string(),
+                value: Value::Set(vec![Value::Integer(id)]),
+            };
+            let key = PartitionKey::single("id", Value::Integer(id));
+            Mutation::new(TableId::new("ks", "t"), key, None, vec![write], 1, None)
+        };
+        std::fs::create_dir_all(&config.wal_dir).expect("wal dir");
+        let mut wal = WriteAheadLog::create(&config.wal_dir).expect("wal");
+        wal.append(&mutation(1)).expect("append");
+        let valid = wal.size();
+        wal.append(&mutation(2)).expect("append");
+        wal.sync().expect("sync");
+        drop(wal);
+
+        // Flip a bit in the second entry's payload, past its 8-byte header.
+        let path = config.wal_dir.join(WriteAheadLog::WAL_FILENAME);
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("open");
+        file.seek(SeekFrom::Start(valid + 8)).expect("seek");
+        let mut byte = [0u8; 1];
+        file.read_exact(&mut byte).expect("read");
+        file.seek(SeekFrom::Start(valid + 8)).expect("seek");
+        file.write_all(&[byte[0] ^ 0x01]).expect("write");
+        file.sync_all().expect("sync");
+        drop(file);
+
+        FAIL_UPGRADE.with(|fail| fail.set(true));
+        let result = WriteEngine::new(config.clone());
+        FAIL_UPGRADE.with(|fail| fail.set(false));
+
+        assert!(result.is_err(), "the injected failure must surface");
+        let preserved = std::fs::read_dir(&config.wal_dir)
+            .expect("wal dir")
+            .filter_map(|entry| entry.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".corrupt."))
+            .count();
+        assert_eq!(preserved, 1, "the corrupt segment is preserved aside");
+        assert_eq!(std::fs::metadata(&path).expect("wal").len(), valid);
     }
 }

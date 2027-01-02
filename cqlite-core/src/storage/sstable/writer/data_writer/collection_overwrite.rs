@@ -233,7 +233,12 @@ pub(crate) fn prepend_element_ops(
     }
     let ttl = ttl_seconds.filter(|t| *t != 0);
     let expires = ttl.map(|t| wall_clock_seconds().saturating_add(t as i32));
-    let count = match value {
+    // Reserve one path per element `element_ops` will write.
+    let list = match value {
+        Value::Frozen(inner) => inner.as_ref(),
+        other => other,
+    };
+    let count = match list {
         Value::List(elements) => elements.len() as u64,
         _ => 0,
     };
@@ -741,5 +746,37 @@ mod tests {
                 lowered[0].operations
             );
         }
+    }
+
+    /// A frozen wrapper reserves as many paths as the list inside it writes, so
+    /// a later prepend never reuses one.
+    #[test]
+    fn a_frozen_wrapped_prepend_reserves_a_path_for_each_element() {
+        let column = Column {
+            name: "l".to_string(),
+            data_type: "list<int>".to_string(),
+            nullable: true,
+            default: None,
+            is_static: false,
+        };
+        let list = || Value::List(vec![Value::Integer(1), Value::Integer(2)]);
+        let paths = |value: Value| -> Vec<Vec<u8>> {
+            let ops = prepend_element_ops(&column, &value, 1, None);
+            let ops = ops.and_then(|ops| ops.ok()).unwrap_or_default();
+            ops.iter()
+                .filter_map(|op| match op {
+                    CellOperation::WriteComplexElement { cell_path, .. } => Some(cell_path.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let earlier = paths(list());
+        let later = paths(Value::Frozen(Box::new(list())));
+        let mut ordered: Vec<_> = later.iter().chain(&earlier).cloned().collect();
+        assert_eq!(ordered.len(), 4);
+        let expected = ordered.clone();
+        ordered.sort_by(|a, b| crate::uuid_order::timeuuid_path_cmp(a, b));
+        ordered.dedup();
+        assert_eq!(ordered, expected);
     }
 }

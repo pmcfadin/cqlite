@@ -655,3 +655,62 @@ async fn an_empty_static_write_in_an_old_wal_adds_and_removes_nothing() {
     assert_eq!(written(&table, 2), ["l@10", "s@10"]);
     assert_eq!(deletions(&table), Vec::new());
 }
+
+/// #4799: a static collection an older writer stored as a simple tombstone cell
+/// loses its partition in salvage, and the run goes on.
+// `salvage` is compiled out under `tombstones`.
+#[cfg(not(feature = "tombstones"))]
+#[tokio::test]
+async fn salvage_of_a_static_collection_stored_as_a_simple_tombstone() {
+    use cqlite_core::schema::{ClusteringColumn, ClusteringOrder, Column, KeyColumn};
+    use cqlite_core::storage::write_engine::salvage::{salvage_sstable, SalvageOptions};
+
+    let column = |name: String, data_type: &str, is_static| Column {
+        nullable: name != "pk" && name != "ck",
+        name,
+        data_type: data_type.to_string(),
+        default: None,
+        is_static,
+    };
+    let mut columns = vec![
+        column("pk".to_string(), "int", false),
+        column("ck".to_string(), "int", false),
+    ];
+    for (prefix, is_static) in [("", false), ("s", true)] {
+        for (name, data_type) in [
+            ("m", "map<text, int>"),
+            ("s", "set<text>"),
+            ("l", "list<int>"),
+            ("u", "address"),
+            ("v", "text"),
+        ] {
+            columns.push(column(format!("{prefix}{name}"), data_type, is_static));
+        }
+    }
+    let schema = TableSchema {
+        keyspace: "ro".to_string(),
+        table: "mx".to_string(),
+        partition_keys: vec![KeyColumn {
+            name: "pk".to_string(),
+            data_type: "int".to_string(),
+            position: 0,
+        }],
+        clustering_keys: vec![ClusteringColumn {
+            name: "ck".to_string(),
+            data_type: "int".to_string(),
+            position: 0,
+            order: ClusteringOrder::Asc,
+        }],
+        columns,
+        comments: Default::default(),
+        dropped_columns: Default::default(),
+    };
+    let input = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/issue_4799_static_delete/nb-1-big-Data.db");
+    let out = tempfile::TempDir::new().expect("tempdir");
+    let report = salvage_sstable(&input, out.path(), &schema, SalvageOptions::default()).await;
+    assert!(report.is_ok(), "salvage must not abort: {:?}", report.err());
+    let Ok(report) = report else { return };
+    assert_eq!(report.partitions.recovered, 2, "{:?}", report.losses);
+    assert_eq!(report.losses.len(), 1, "{:?}", report.losses);
+}

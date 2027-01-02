@@ -327,6 +327,8 @@ pub(crate) use row_groups::{
     clustering_row_mutations, for_each_clustering_row_group, resolve_shadow_floor,
 };
 pub(crate) use schema_helpers::*;
+#[cfg(not(feature = "tombstones"))]
+pub(crate) use static_ops::static_multicell_simple_cell;
 pub(crate) use static_ops::StaticOpsTracker;
 pub(crate) use streaming_partition::StreamingPartitionSession;
 pub(crate) use types::*;

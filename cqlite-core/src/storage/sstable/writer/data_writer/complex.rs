@@ -571,9 +571,6 @@ impl DataWriter {
     ///    round-trips, NOT regenerated).
     ///
     /// Element ORDER is decided by `collection_overwrite::order_elements` alone.
-    ///
-    /// PHASE B: exercised by unit tests only; `merge_entry_to_mutation` does NOT
-    /// yet emit the ops that reach here (Phase C).
     pub(super) fn write_complex_column_per_element(
         &self,
         buf: &mut Vec<u8>,

@@ -186,26 +186,51 @@ impl StaticOpsTracker {
     }
 }
 
+/// The column `op` would write a simple cell for: a live value, a
+/// `Value::Tombstone` or a column delete. A `NULL` write emits no cell.
+fn simple_cell_column(op: &CellOperation) -> Option<&str> {
+    match op {
+        CellOperation::Write { column, value }
+        | CellOperation::WriteWithTtl { column, value, .. }
+            if !matches!(value, Value::Null) =>
+        {
+            Some(column)
+        }
+        CellOperation::Delete { column, .. } => Some(column),
+        _ => None,
+    }
+}
+
+/// The static multi-cell column `op` would store as a simple cell, if any.
+/// Salvage loses such a partition instead of handing it to the writer.
+#[cfg(not(feature = "tombstones"))]
+pub(crate) fn static_multicell_simple_cell<'o>(
+    op: &'o CellOperation,
+    schema: &TableSchema,
+) -> Option<&'o str> {
+    simple_cell_column(op).filter(|name| {
+        schema
+            .columns
+            .iter()
+            .any(|c| &c.name == name && c.is_static && is_complex_column(&c.data_type))
+    })
+}
+
 impl DataWriter {
     /// A multi-cell column is stored as element cells only. Writing a whole
     /// value or tombstone for a static one as a simple cell leaves a file that
-    /// nothing reads (#4799), so it is an error to get this far with one.
+    /// nothing reads (#4799), so it is an error to get this far with one. That
+    /// includes a `Value::Tombstone`: Cassandra 5.0.8 `UnfilteredSerializer`
+    /// writes a multi-cell column as `ComplexColumnData` only, never as a cell.
     pub(super) fn refuse_whole_multicell_write(
         &self,
         static_ops: &[StaticMergedOp],
         schema: &TableSchema,
     ) -> Result<()> {
-        for mop in static_ops {
-            let column = match &mop.op {
-                CellOperation::Write { column, value }
-                | CellOperation::WriteWithTtl { column, value, .. }
-                    if !matches!(value, Value::Null) =>
-                {
-                    column
-                }
-                CellOperation::Delete { column, .. } => column,
-                _ => continue,
-            };
+        for column in static_ops
+            .iter()
+            .filter_map(|mop| simple_cell_column(&mop.op))
+        {
             if self.column_is_complex(schema, column) {
                 return Err(Error::InvalidInput(format!(
                     "static multi-cell column '{column}' reached the writer as a whole write; \
@@ -435,6 +460,17 @@ mod tests {
             CellOperation::Delete {
                 column: column(),
                 local_deletion_time: None,
+            },
+            CellOperation::Write {
+                column: column(),
+                value: Value::Tombstone(Box::new(crate::types::TombstoneInfo {
+                    deletion_time: 2_000_000,
+                    tombstone_type: crate::types::TombstoneType::CellTombstone,
+                    ttl: None,
+                    local_deletion_time: 1,
+                    range_start: None,
+                    range_end: None,
+                })),
             },
         ] {
             let result = write(op.clone());

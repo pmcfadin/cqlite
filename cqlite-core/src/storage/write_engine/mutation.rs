@@ -349,7 +349,7 @@ pub enum CellOperation {
     DeleteRow,
     /// Write (or tombstone) a single element of a non-frozen complex column
     /// (a list/set member or a map entry), carrying its OWN write metadata and
-    /// its preserved source cell path (epic #899, Phase B).
+    /// its preserved source cell path (epic #899).
     ///
     /// Unlike [`Write`](Self::Write)/[`WriteWithTtl`](Self::WriteWithTtl) — which
     /// describe a whole-column value at one row timestamp — this op preserves the
@@ -358,11 +358,6 @@ pub enum CellOperation {
     /// timestamps (explicit deltas, not one promoted row timestamp), round-trip a
     /// LIST element's 16-byte TimeUUID cell path byte-for-byte, and emit an
     /// element-level tombstone (`value == None`, IS_DELETED).
-    ///
-    /// PHASE B SCOPE: this variant is plumbing + writer capability only. The real
-    /// compaction pipeline (`merge_entry_to_mutation`) does NOT yet emit it — that
-    /// flip (and differential byte-parity verification) is Phase C. In Phase B it
-    /// is exercised by unit tests that hand-construct mutations.
     WriteComplexElement {
         /// Complex column name.
         column: String,
@@ -402,14 +397,11 @@ pub enum CellOperation {
     /// A per-column complex deletion marker (the `markedForDeleteAt` +
     /// `localDeletionTime` tombstone Cassandra writes ahead of a multi-cell
     /// column's elements) covering elements written at or before
-    /// `marked_for_delete_at` (epic #899, Phase B).
+    /// `marked_for_delete_at` (epic #899).
     ///
     /// When present for a complex column, the writer emits a REAL complex
     /// deletion marker (replacing the hardcoded `DeletionTime.LIVE` sentinel)
     /// followed by the surviving per-element cells.
-    ///
-    /// PHASE B SCOPE: plumbing + writer capability only; not yet emitted by
-    /// `merge_entry_to_mutation` (Phase C).
     ComplexDeletion {
         /// Complex column name.
         column: String,

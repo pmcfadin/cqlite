@@ -647,9 +647,6 @@ impl WriteEngine {
             }
             Ok(())
         })?;
-        if apply_error.is_none() {
-            memtable = acceptor.upgrade_replayed(memtable)?;
-        }
         // Emitted UNCONDITIONALLY, including the 0-entry case: a fresh WAL with
         // nothing to recover genuinely took ~0s, and that IS a measurement (the
         // #2314 rule forbids inventing a value nobody took, not reporting a real one
@@ -702,6 +699,8 @@ impl WriteEngine {
         if let Some(e) = apply_error {
             return Err(e);
         }
+        // Fallible, so it runs only once a corrupt tail is preserved aside.
+        memtable = acceptor.upgrade_replayed(memtable)?;
 
         // OPENING SIZE GAUGE (issue #1707, roborev job 145). Recovery emitted its
         // DURATION above; without this, a process that recovers a non-empty WAL and
