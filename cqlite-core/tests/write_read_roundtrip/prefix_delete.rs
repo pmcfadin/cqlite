@@ -255,3 +255,101 @@ async fn the_writer_drops_a_lone_empty_range() {
     let seen = seen.join("\n");
     assert!(!seen.contains("Exclusive"), "{seen}");
 }
+
+/// Only corrupt input holds a null bound; compaction must not write it on.
+#[test]
+fn the_writer_refuses_a_null_range_bound() {
+    let schema = schema(PLAIN_DDL);
+    let dir = TempDir::new().expect("tempdir");
+    let mut writer = SSTableWriter::new(dir.path().to_path_buf(), 1, &schema).expect("writer");
+    let null = ClusteringKey::new(vec![("a".to_string(), Value::Null)]);
+    let m = range_of(ClusteringBound::Exclusive(null), ClusteringBound::Top);
+    let key = m.decorated_key(&schema).expect("key");
+    let error = writer.write_partition(key, vec![m]).expect_err("refused");
+    assert!(
+        error.to_string().contains("null clustering bound"),
+        "{error}"
+    );
+}
+
+/// A record written now replays to what flushing it directly writes: its marker mode, `Derive`
+/// included, is unchanged (audit of #4761: no row or newer liveness appears on replay).
+#[tokio::test]
+async fn replaying_a_new_record_writes_what_a_direct_flush_writes() {
+    const DDL: &str = "CREATE TABLE ro.t (pk int, a int, v text, w text, s text static, \
+         m map<text,text>, PRIMARY KEY (pk, a))";
+    let table = cqlite_core::schema::cql_parser::parse_cql_schema(DDL).expect("DDL");
+    let schema = TableSchema {
+        keyspace: "ro".to_string(),
+        ..table
+    };
+    let ck = r#"{"columns":[["a",{"Integer":1}]]}"#;
+    let range = r#"{"start":{"Inclusive":{"columns":[["a",{"Integer":1}]]}},"end":{"Inclusive":{"columns":[["a",{"Integer":1}]]}},"deletion_time":150,"local_deletion_time":1700000000}"#;
+    let parttomb = r#"{"deletion_time":150,"local_deletion_time":1700000000}"#;
+    let write = |c: &str| format!(r#"{{"Write":{{"column":"{c}","value":{{"Text":"x"}}}}}}"#);
+    let delete = |c: &str| format!(r#"{{"Delete":{{"column":"{c}"}}}}"#);
+    let element = r#"{"ComplexDeletion":{"column":"m","marked_for_delete_at":150,"local_deletion_time":1700000000}},{"WriteComplexElement":{"column":"m","cell_path":[107],"value":null,"timestamp_micros":200,"ttl_seconds":null,"is_deleted":true,"local_deletion_time":1700000000}}"#;
+    let mutation = |ops: String, clustering: &str, ranges: &str, partition: &str| -> Mutation {
+        serde_json::from_str(&format!(
+            r#"{{"table":{{"keyspace":"ro","table":"t"}},"partition_key":{{"columns":[["pk",{{"Integer":1}}]]}},"clustering_key":{clustering},"operations":[{ops}],"timestamp_micros":200,"ttl_seconds":null,"partition_tombstone":{partition},"range_tombstones":[{ranges}]}}"#
+        ))
+        .expect("mutation JSON")
+    };
+    let mut timed = mutation(format!("{},{}", write("v"), delete("w")), ck, "", "null");
+    timed.cell_write_timestamps = Some([("v".to_string(), 100)].into_iter().collect());
+    let c2 = r#"{"columns":[["a",{"Integer":2}]]}"#;
+    let cases = [
+        (
+            "static write, regular delete",
+            mutation(format!("{},{}", write("s"), delete("v")), ck, "", "null"),
+        ),
+        (
+            "element deletes",
+            mutation(element.to_string(), ck, "", "null"),
+        ),
+        ("timed write, delete", timed),
+        ("row and range", mutation(String::new(), c2, range, "null")),
+        (
+            "row and partition",
+            mutation(String::new(), c2, "", parttomb),
+        ),
+        (
+            "static write, range",
+            mutation(write("s"), "null", range, "null"),
+        ),
+        ("static delete", mutation(delete("s"), "null", "", "null")),
+        (
+            "write, delete",
+            mutation(format!("{},{}", write("v"), delete("w")), ck, "", "null"),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, m) in cases {
+        let mut written = Vec::new();
+        for replay in [false, true] {
+            let dir = TempDir::new().expect("tempdir");
+            let mut engine = open(dir.path(), &schema).expect("open");
+            engine.write(m.clone()).expect("write");
+            if replay {
+                drop(engine);
+                engine = open(dir.path(), &schema).expect("replay");
+            }
+            let data = engine
+                .flush()
+                .await
+                .expect("flush")
+                .expect("SSTable")
+                .data_path;
+            let mut merger = KWayMerger::new(vec![data], &schema).expect("merger");
+            let mut seen = Vec::new();
+            while let MergeStep::Partition { rows, .. } = merger.step().expect("step") {
+                seen.push(format!("{rows:?}"));
+            }
+            written.push(seen);
+        }
+        if written[0] != written[1] {
+            failures.push(format!("{name}:\n {:?}\n {:?}", written[0], written[1]));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

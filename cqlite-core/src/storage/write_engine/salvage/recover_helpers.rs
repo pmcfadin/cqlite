@@ -278,6 +278,29 @@ pub(super) fn build_loss(
     }
 }
 
+/// Why a decoded partition must not reach the writer, if it must not.
+pub(super) fn refusal(
+    mutations: &[Mutation],
+    last_written: Option<i64>,
+    token: i64,
+) -> Option<(LossClass, String)> {
+    if mutations.iter().any(Mutation::has_null_bound) {
+        return Some((
+            LossClass::Decode,
+            "a range tombstone has a null clustering bound, which no reader accepts".to_string(),
+        ));
+    }
+    // The boundary source and the data disagree on ordering, which `write_partition` rejects.
+    let last = last_written.filter(|&last| token_out_of_order(Some(last), token))?;
+    Some((
+        LossClass::KeyMismatch,
+        format!(
+            "decoded key's token {token} does not sort after the last partition actually written \
+             (token {last}); the boundary source and the data disagree on ordering"
+        ),
+    ))
+}
+
 /// `true` when `candidate` does not token-sort strictly after
 /// `last_written` — mirrors `SSTableWriter::write_partition`'s own ordering
 /// check (`writer/mod.rs`: `key.token <= last_token`) so the SAME violation

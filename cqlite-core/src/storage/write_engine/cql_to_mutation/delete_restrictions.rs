@@ -7,7 +7,7 @@
 use super::codec::expression_to_value;
 use super::delta_helpers::{DeletePredicates, RangePredicate};
 use super::type_cache::cached_parse;
-use crate::cql::ast::CqlBinaryOperator;
+use crate::cql::ast::{CqlBinaryOperator, CqlIdentifier};
 use crate::schema::{ClusteringOrder, TableSchema};
 use crate::storage::write_engine::mutation::{ClusteringBound, ClusteringKey};
 use crate::types::Value;
@@ -57,6 +57,33 @@ fn slice_sides(
         }
     }
     Ok((lower, upper))
+}
+
+/// What a column list allows: static columns take no clustering restriction, no column a range.
+pub(super) fn check_delete_columns(
+    columns: &[CqlIdentifier],
+    target: &DeleteTarget,
+    schema: &TableSchema,
+) -> crate::Result<()> {
+    if columns.is_empty() {
+        return Ok(());
+    }
+    let only_static = columns
+        .iter()
+        .all(|c| schema.get_column(&c.name).is_some_and(|c| c.is_static));
+    if only_static && !matches!(target, DeleteTarget::Partition) {
+        return Err(Error::InvalidInput(
+            "Invalid restrictions on clustering columns since the DELETE statement modifies \
+             only static columns"
+                .to_string(),
+        ));
+    }
+    if matches!(target, DeleteTarget::Range(..) | DeleteTarget::Nothing) {
+        return Err(Error::InvalidInput(
+            "Range deletions are not supported for specific columns".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn delete_target(

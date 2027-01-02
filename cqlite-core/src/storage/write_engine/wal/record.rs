@@ -1,16 +1,21 @@
 //! One WAL record's payload: the bincode `Mutation`, plus (#4740) an optional marker trailer.
 //!
-//! `Mutation::marker_mode` is not part of the serialized `Mutation`. When a mutation STATES its
-//! primary-key liveness (`MarkerMode::Explicit`), the payload ends with:
+//! `Mutation::marker_mode` is not part of the serialized `Mutation`, so it rides in a trailer:
 //!
 //! ```text
-//! [bincode Option<RowMarker>] [u8 its length] [u8 version = 1] ["CQLMARK\xF1"]
+//! [body] [u8 its length] [u8 version] ["CQLMARK\xF1"]
 //! ```
 //!
-//! A record without the trailer (every record written before #4740, and every `Derive`
-//! mutation since) is byte-identical to before and replays with `Derive`. A binary older than
-//! the trailer ignores it (`bincode::deserialize` allows trailing bytes) and replays the
-//! mutation with its old `Derive` meaning rather than dropping it.
+//! - Version 2 (#4754): every record holding a range or a delete. The body is a bincode
+//!   `Option<Option<RowMarker>>`, the mode UNCHANGED (`None` is `Derive`). Its range bounds are in
+//!   clustering order.
+//! - Version 1 (#4740): other records whose mode is explicit; the body is `Option<RowMarker>`.
+//! - No trailer: other `Derive` records, byte-identical to before.
+//!
+//! A version 1 record holding a range or a delete, and any such record without a trailer, was
+//! written before #4754: its bounds are in the old layout (`mutation/replay.rs`). A binary older
+//! than #4740 ignores the trailer; a later one without #4754 rejects version 2 rather than
+//! misread it, so a log is flushed before a downgrade (`docs/write-support.md`).
 
 use super::{
     LegacyMutation, LegacyMutationWithLdt, PreCellLdtWriteTtlMutation,
@@ -20,87 +25,78 @@ use crate::error::{Error, Result};
 use crate::storage::write_engine::mutation::{MarkerMode, Mutation, RowMarker};
 
 const MARKER_MAGIC: &[u8; 8] = b"CQLMARK\xF1";
+/// The trailer holds an explicit marker.
 const MARKER_VERSION: u8 = 1;
+/// The trailer holds the whole mode, and the record is in the #4754 bound layout.
+const MODE_VERSION: u8 = 2;
 
-/// Append the marker trailer to a serialized `Mutation` whose `mode` is explicit.
+/// Append the record's trailer, if it needs one.
 pub(super) fn append_trailer(payload: &mut Vec<u8>, mutation: &Mutation) -> Result<()> {
-    append_marker(payload, stated_mode(mutation))
-}
-
-/// The mode to record. A range or a delete always states one, so that replay can tell it from a
-/// record written before #4754; stating it changes no meaning (`Derive` gives a marker to a
-/// mutation that writes a cell, or that has a clustering and no operation).
-fn stated_mode(mutation: &Mutation) -> MarkerMode {
     use crate::storage::write_engine::mutation::CellOperation as Op;
     let deletes = !mutation.range_tombstones.is_empty()
         || mutation.partition_tombstone.is_some()
+        || mutation.row_tombstone.is_some()
         || mutation.operations.iter().any(|op| {
             matches!(
                 op,
                 Op::Delete { .. } | Op::DeleteRow | Op::ComplexDeletion { .. }
             )
         });
-    if mutation.marker_mode != MarkerMode::Derive || !deletes {
-        return mutation.marker_mode;
+    match mutation.marker_mode {
+        mode if deletes => {
+            let mode = match mode {
+                MarkerMode::Derive => None,
+                MarkerMode::Explicit(marker) => Some(marker),
+            };
+            append_body(payload, &mode, MODE_VERSION)
+        }
+        MarkerMode::Explicit(marker) => append_body(payload, &marker, MARKER_VERSION),
+        MarkerMode::Derive => Ok(()),
     }
-    let writes = mutation.operations.iter().any(|op| {
-        matches!(
-            op,
-            Op::Write { .. } | Op::WriteWithTtl { .. } | Op::WriteComplexElement { .. }
-        )
-    });
-    let marker_only = mutation.operations.is_empty() && mutation.clustering_key.is_some();
-    MarkerMode::Explicit((writes || marker_only).then_some(RowMarker {
-        timestamp_micros: mutation.timestamp_micros,
-        ttl_seconds: mutation.ttl_seconds,
-        local_expiration_time: None,
-    }))
 }
 
-fn append_marker(payload: &mut Vec<u8>, mode: MarkerMode) -> Result<()> {
-    let MarkerMode::Explicit(marker) = mode else {
-        return Ok(());
-    };
+fn append_body<T: serde::Serialize>(payload: &mut Vec<u8>, body: &T, version: u8) -> Result<()> {
     let start = payload.len();
-    bincode::serialize_into(&mut *payload, &marker)
+    bincode::serialize_into(&mut *payload, body)
         .map_err(|e| Error::Storage(format!("Failed to serialize row marker: {e}")))?;
     let len = u8::try_from(payload.len() - start)
         .map_err(|_| Error::Storage("row marker exceeds its trailer".to_string()))?;
-    payload.extend_from_slice(&[len, MARKER_VERSION]);
+    payload.extend_from_slice(&[len, version]);
     payload.extend_from_slice(MARKER_MAGIC);
     Ok(())
 }
 
-/// The payload length [`append_marker`] and the `Mutation` make, without building it.
+/// The payload length the `Mutation` and [`append_trailer`] make, without building the payload.
 pub(in crate::storage::write_engine) fn payload_len(mutation: &Mutation) -> Result<u64> {
-    let size = |e| Error::Storage(format!("Failed to size mutation: {e}"));
-    let mut len = bincode::serialized_size(mutation).map_err(size)?;
-    if let MarkerMode::Explicit(marker) = mutation.marker_mode {
-        let trailer = 2 + MARKER_MAGIC.len() as u64;
-        len = len.saturating_add(bincode::serialized_size(&marker).map_err(size)? + trailer);
-    }
-    Ok(len)
+    let len = bincode::serialized_size(mutation)
+        .map_err(|e| Error::Storage(format!("Failed to size mutation: {e}")))?;
+    let mut trailer = Vec::new();
+    append_trailer(&mut trailer, mutation)?;
+    Ok(len.saturating_add(trailer.len() as u64))
 }
+
+/// A decoded record: the mutation, and whether its bounds are in the #4754 layout.
+pub(super) type Decoded = (Mutation, bool);
 
 /// Split a payload into its `Mutation` and stated marker, `None` when it does not end in the
 /// trailer's magic.
 ///
 /// A record that does is never decoded as if it had no trailer: that would replay an `UPDATE`
 /// as `Derive` and give its row a marker.
-fn decode_marked(bytes: &[u8]) -> Option<std::result::Result<Mutation, bincode::Error>> {
+fn decode_marked(bytes: &[u8]) -> Option<std::result::Result<Decoded, bincode::Error>> {
     bytes
         .strip_suffix(MARKER_MAGIC.as_slice())
         .map(decode_trailer)
 }
 
 /// `rest` is a marked record without its magic: `body | marker | marker length | version`.
-fn decode_trailer(rest: &[u8]) -> std::result::Result<Mutation, bincode::Error> {
+fn decode_trailer(rest: &[u8]) -> std::result::Result<Decoded, bincode::Error> {
     use bincode::Options;
     let invalid = |what: &str| Box::new(bincode::ErrorKind::Custom(what.to_string()));
     let (&version, rest) = rest
         .split_last()
         .ok_or_else(|| invalid("no trailer version"))?;
-    if version != MARKER_VERSION {
+    if version != MARKER_VERSION && version != MODE_VERSION {
         return Err(invalid("unknown row marker trailer version"));
     }
     let (&len, rest) = rest
@@ -113,15 +109,21 @@ fn decode_trailer(rest: &[u8]) -> std::result::Result<Mutation, bincode::Error> 
         .ok_or_else(|| invalid("row marker longer than its record"))?;
     // Strict (no trailing bytes), with `bincode::serialize`'s integer encoding.
     let strict = || bincode::options().with_fixint_encoding();
-    let marker: Option<RowMarker> = strict().deserialize(marker)?;
+    let current = version == MODE_VERSION;
+    let mode = if current {
+        let mode: Option<Option<RowMarker>> = strict().deserialize(marker)?;
+        mode.map_or(MarkerMode::Derive, MarkerMode::Explicit)
+    } else {
+        MarkerMode::Explicit(strict().deserialize(marker)?)
+    };
     let mut mutation: Mutation = strict().deserialize(body)?;
-    mutation.marker_mode = MarkerMode::Explicit(marker);
-    Ok(mutation)
+    mutation.marker_mode = mode;
+    Ok((mutation, current))
 }
 
 /// Decode one record payload.
-pub(super) fn decode_mutation(bytes: &[u8]) -> std::result::Result<Mutation, bincode::Error> {
-    decode_marked(bytes).unwrap_or_else(|| decode_layouts(bytes))
+pub(super) fn decode_mutation(bytes: &[u8]) -> std::result::Result<Decoded, bincode::Error> {
+    decode_marked(bytes).unwrap_or_else(|| decode_layouts(bytes).map(|m| (m, false)))
 }
 
 /// Deserialize a `Mutation` from WAL bytes, tolerating records written by an
@@ -213,7 +215,7 @@ mod tests {
         m.marker_mode = mode;
         let plain = bincode::serialize(&m).expect("serialize");
         let mut record = plain.clone();
-        append_marker(&mut record, mode).expect("trailer");
+        append_trailer(&mut record, &m).expect("trailer");
         (plain, record)
     }
 
@@ -230,7 +232,7 @@ mod tests {
             MarkerMode::Explicit(Some(marker)),
         ] {
             let (_, record) = payload(mode);
-            let decoded = decode_mutation(&record).expect("decode");
+            let decoded = decode_mutation(&record).expect("decode").0;
             assert_eq!(decoded.marker_mode, mode);
             assert_eq!(decoded.timestamp_micros, 1000);
         }
@@ -256,7 +258,7 @@ mod tests {
         assert!(bincode::deserialize::<Mutation>(&bad_body).is_ok());
         let mut unknown_version = record.clone();
         let at = unknown_version.len() - MARKER_MAGIC.len() - 1;
-        unknown_version[at] = MARKER_VERSION + 1;
+        unknown_version[at] = MODE_VERSION + 1;
         for bytes in [bad_body, unknown_version] {
             let decoded = decode_mutation(&bytes);
             assert!(decoded.is_err(), "replayed as {decoded:?}");

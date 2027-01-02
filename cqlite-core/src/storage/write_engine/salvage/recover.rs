@@ -9,7 +9,7 @@ use super::chunks::{chunks_for_range, compressed_chunk_preflight, uncompressed_c
 use super::effective_schema::effective_salvage_schema;
 use super::recover_helpers::{
     build_loss, component_unreadable_refusal, open_reader, reader_data_path, recover_one_partition,
-    token_out_of_order,
+    refusal,
 };
 use super::{
     ComponentFinding, Loss, LossClass, PartitionTotals, Refusal, RefusalReason, SalvageOptions,
@@ -611,43 +611,16 @@ pub async fn salvage_sstable(
 
         match recover_one_partition(&reader, entry, end_bound, schema, &scan_cancel).await {
             Ok(Some((key, mutations))) => {
-                // roborev, issue #4196, round-9 Low finding: bind `last`
-                // via `if let` rather than re-`expect()`ing
-                // `last_written_token` inside the branch — no `unwrap()`/
-                // `expect()` in library code (project standard), and this
-                // way the value used in the message is the SAME one
-                // `token_out_of_order` compared against, not re-derived.
-                if let Some(last) = last_written_token {
-                    if token_out_of_order(Some(last), key.token) {
-                        // Decoded cleanly, but this slot's key does not
-                        // token-sort after the last partition actually
-                        // written — the boundary source and the data
-                        // disagree on ordering, which `write_partition`
-                        // would otherwise reject as a hard `Err`.
-                        // Classified here instead, as a loss, never
-                        // reaching the writer.
-                        if losses.len() < MAX_RESIDENT_LOSSES {
-                            let (chunks_for_loss, message) = finalize_loss_chunks(
-                                touched_chunks,
-                                format!(
-                                    "decoded key's token {} does not sort after the last \
-                                     partition actually written (token {last}); the boundary \
-                                     source and the data disagree on ordering",
-                                    key.token
-                                ),
-                            );
-                            losses.push(build_loss(
-                                entry,
-                                schema,
-                                chunks_for_loss,
-                                LossClass::KeyMismatch,
-                                message,
-                            ));
-                        } else {
-                            losses_truncated += 1;
-                        }
-                        continue;
+                // Decided HERE, before the writer: a hard `Err` from it would discard every loss.
+                if let Some((class, message)) = refusal(&mutations, last_written_token, key.token) {
+                    if losses.len() < MAX_RESIDENT_LOSSES {
+                        let (chunks_for_loss, message) =
+                            finalize_loss_chunks(touched_chunks, message);
+                        losses.push(build_loss(entry, schema, chunks_for_loss, class, message));
+                    } else {
+                        losses_truncated += 1;
                     }
+                    continue;
                 }
                 let token = key.token;
                 writer.write_reconciled_partition(key, mutations)?;

@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sweep, so flushing many range deletes of one partition is no longer quadratic. When a WAL
   written by an older build cannot be replayed, the error names the record; see
   "Recovering from a WAL record that cannot be replayed" in `docs/write-support.md`.
+  WAL records holding a range or a delete now carry a version 2 trailer; a build without it
+  rejects them instead of replaying them. Compaction refuses, and salvage reports as a loss, an
+  input with a null range bound.
 - Compacting `test_deltas.range_tombstones` dropped three live rows; it now keeps them.
 - A `BATCH` now has one timestamp. A batched `DELETE` under `USING TIMESTAMP` stamped its partition
   and range tombstones with the current time, removing newer data, and an untimed batch gave each

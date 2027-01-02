@@ -11,8 +11,8 @@
 //! - `cql3/restrictions/StatementRestrictions.java`: no non-key column in `WHERE`, no specific
 //!   columns under a range, no clustering restriction when only static columns are deleted.
 //!
-//! Every SSTable written is read with `sstabledump` 5.0.8 when it is installed (`CASSANDRA_HOME`,
-//! or `~/.local/opt/apache-cassandra-5.0.8`).
+//! With `CQLITE_SSTABLEDUMP` set to Cassandra 5.0.8's `sstabledump`, every SSTable written is also
+//! read with it. Unset, no Java tool is started.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -177,19 +177,11 @@ fn data_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// `sstabledump`'s JSON for every SSTable under `dir`, or nothing when Cassandra is not installed.
+/// `sstabledump`'s JSON for every SSTable under `dir`, or nothing without `CQLITE_SSTABLEDUMP`.
 fn sstabledump(dir: &Path) -> Vec<String> {
-    let home = std::env::var("CASSANDRA_HOME").unwrap_or_else(|_| {
-        format!(
-            "{}/.local/opt/apache-cassandra-5.0.8",
-            std::env::var("HOME").unwrap_or_default()
-        )
-    });
-    let tool = Path::new(&home).join("tools/bin/sstabledump");
-    if !tool.exists() {
-        eprintln!("sstabledump not installed; skipping the Cassandra read");
+    let Some(tool) = std::env::var_os("CQLITE_SSTABLEDUMP") else {
         return Vec::new();
-    }
+    };
     data_files(dir)
         .iter()
         .map(|file| {
@@ -393,4 +385,59 @@ fn a_delete_by_partition_key_removes_the_partition() {
         t.selected(&t.write_dir().join("data")),
         BTreeSet::from([(2, 1, 1, 1)])
     );
+}
+
+/// A main build wrote `tests/fixtures/null_range_bound` from `--mutation` with the bound
+/// `a > null`, which no reader accepts. Neither compaction nor salvage writes it on.
+#[test]
+fn a_null_range_bound_in_the_input_is_not_written_on() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/null_range_bound");
+    let dir = TempDir::new().expect("tempdir");
+    let table = dir.path().join("ro/t");
+    std::fs::create_dir_all(&table).expect("table dir");
+    for entry in std::fs::read_dir(&fixture).expect("fixture") {
+        let from = entry.expect("entry").path();
+        let name = from.file_name().expect("name");
+        if name != "schema.cql" {
+            std::fs::copy(&from, table.join(name)).expect("copy");
+        }
+    }
+    assert_eq!(data_files(&table).len(), 1, "fixture Data.db");
+    let schema = fixture.join("schema.cql");
+    let schema = schema.to_str().expect("utf-8");
+    let table = table.to_str().expect("utf-8");
+    let run = |args: &[&str]| {
+        let out = run_write_cli(args);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), text)
+    };
+
+    let compacted = dir.path().join("compacted");
+    let (ok, text) = run(&[
+        "compact",
+        table,
+        "--output",
+        compacted.to_str().expect("utf-8"),
+        "--schema",
+        schema,
+    ]);
+    assert!(!ok && text.contains("null clustering bound"), "{text}");
+
+    let salvaged = dir.path().join("salvaged");
+    let (_, text) = run(&[
+        "--schema",
+        schema,
+        "salvage",
+        table,
+        "--out",
+        salvaged.to_str().expect("utf-8"),
+        "--out-format",
+        "json",
+    ]);
+    assert!(text.contains("null clustering bound"), "{text}");
+    assert_eq!(data_files(&salvaged), Vec::<PathBuf>::new(), "{text}");
 }

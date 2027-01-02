@@ -248,18 +248,26 @@ like this, and leaves the log unchanged:
 Cannot replay the WAL: record 7 at byte 930 (118 bytes), table ro.two, partition pk=1: ...
 ```
 
-To recover every other write, stop all writers, back up the log and remove that one frame. With
-`OFFSET` and `LENGTH` taken from the message:
+To recover every other write, stop all writers and remove that one frame. With `OFFSET` and
+`LENGTH` taken from the message:
 
+<!-- wal-recovery: tested by write_read_roundtrip/prefix_delete_wal.rs -->
 ```bash
 cd <write-dir>/wal
-cp commitlog.wal commitlog.wal.bak
-{ head -c OFFSET commitlog.wal.bak; tail -c +$((OFFSET + LENGTH + 1)) commitlog.wal.bak; } > commitlog.wal
+cp -n commitlog.wal commitlog.wal.orig    # the untouched original; never overwritten
+cp commitlog.wal commitlog.wal.work
+{ head -c OFFSET commitlog.wal.work; tail -c +$((OFFSET + LENGTH + 1)) commitlog.wal.work; } > commitlog.wal
 ```
 
-Open again; if another record is refused, repeat with the offset from the new message. The removed
-statement is lost, so re-issue what it meant (for a delete, with its original `USING TIMESTAMP` if
-you know it).
+Open again. If another record is refused, run the same commands with the offset and length from
+the new message; `commitlog.wal.orig` still holds the log as it was. Each removed statement is
+lost, so re-issue what it meant (for a delete, with its original `USING TIMESTAMP` if you know
+it).
+
+Refusing a range on a `DESC` column is not always about a broken statement. A `--mutation` range
+written in clustering order by an older build, with one bound or with two, has the same shape as a
+CQL slice whose bounds were stored in value order, including a contradictory one such as
+`a > 3 AND a < 1`. The log does not say which it was, so neither is guessed.
 
 ## Cassandra Export Workflow
 

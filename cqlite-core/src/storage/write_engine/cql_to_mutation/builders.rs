@@ -8,7 +8,7 @@
 #[cfg(feature = "write-support")]
 use super::codec::{expression_to_value, json_value_to_cql_value};
 #[cfg(feature = "write-support")]
-use super::delete_restrictions::{delete_target, DeleteTarget};
+use super::delete_restrictions::{check_delete_columns, delete_target, DeleteTarget};
 #[cfg(feature = "write-support")]
 use super::delta_helpers::{
     extract_delete_predicates, extract_timestamp, extract_ttl, extract_where_bindings,
@@ -27,8 +27,8 @@ use crate::storage::sstable::writer::data_writer::{
 };
 #[cfg(feature = "write-support")]
 use crate::storage::write_engine::mutation::{
-    CellOperation, ClusteringKey, Mutation, PartitionKey, PartitionTombstone,
-    RangeTombstone, TableId,
+    CellOperation, ClusteringKey, Mutation, PartitionKey, PartitionTombstone, RangeTombstone,
+    TableId,
 };
 #[cfg(feature = "write-support")]
 use crate::types::Value;
@@ -425,22 +425,7 @@ pub(crate) fn delete_to_mutation(
     let timestamp_micros = extract_timestamp(&delete.using)?;
 
     let columns = &delete.columns;
-    let static_columns = !columns.is_empty()
-        && columns
-            .iter()
-            .all(|c| schema.get_column(&c.name).is_some_and(|c| c.is_static));
-    if static_columns && !matches!(target, DeleteTarget::Partition) {
-        return Err(Error::InvalidInput(
-            "Invalid restrictions on clustering columns since the DELETE statement modifies \
-             only static columns"
-                .to_string(),
-        ));
-    }
-    if !columns.is_empty() && matches!(target, DeleteTarget::Range(..) | DeleteTarget::Nothing) {
-        return Err(Error::InvalidInput(
-            "Range deletions are not supported for specific columns".to_string(),
-        ));
-    }
+    check_delete_columns(columns, &target, schema)?;
 
     let mut clustering_key = None;
     let mut operations: Vec<CellOperation> = columns

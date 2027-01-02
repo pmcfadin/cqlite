@@ -2,8 +2,9 @@
 
 use super::DataWriter;
 use crate::schema::TableSchema;
-use crate::storage::write_engine::mutation::clustering_shape::incomplete_row;
+use crate::storage::write_engine::mutation::clustering_shape::{incomplete_row, null_bound};
 use crate::storage::write_engine::mutation::ClusteringKey;
+use crate::types::Value;
 use crate::Result;
 
 impl DataWriter {
@@ -32,6 +33,9 @@ impl DataWriter {
     ) -> Result<()> {
         if key.columns.is_empty() || key.columns.len() > schema.clustering_keys.len() {
             return Err(incomplete_row(schema, key.columns.len()));
+        }
+        if key.columns.iter().any(|(_, v)| matches!(v, Value::Null)) {
+            return Err(null_bound(schema));
         }
         self.write_clustering_prefix(key, schema)
     }

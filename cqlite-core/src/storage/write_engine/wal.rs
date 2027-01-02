@@ -1423,19 +1423,9 @@ impl WriteAheadLog {
         Ok(report)
     }
 
-    /// [`replay`](Self::replay), one mutation at a time (issue #1661).
-    ///
-    /// Control flow — decode/skip/stop/error semantics and the on-disk framing —
-    /// is byte-for-byte identical to [`replay`](Self::replay); this is a pure
-    /// memory refactor. The two differences are internal:
-    ///
-    /// 1. A single payload buffer is reused across entries (its capacity grows to
-    ///    the largest entry seen and is retained), so the peak read buffer is
-    ///    bounded by the largest single entry rather than allocated fresh per
-    ///    entry.
-    /// 2. Each successfully decoded mutation is passed to `f` rather than pushed
-    ///    onto a `Vec`, so the caller (e.g. crash recovery) can insert it into the
-    ///    memtable immediately and never hold the whole log resident.
+    /// [`replay`](Self::replay), one mutation at a time (issue #1661): the same
+    /// decode, skip, stop and error behavior, with one reused payload buffer and
+    /// each mutation passed to `f` instead of collected.
     ///
     /// The returned [`RecoveryReport`] carries the same corruption metadata
     /// ([`corrupt_entries`](RecoveryReport::corrupt_entries),
@@ -1582,20 +1572,10 @@ impl WriteAheadLog {
             // format skew our compat layers do not cover; because the boundary
             // is trustworthy we skip just this entry and continue.
             number += 1;
-            let length = 8 + entry_length as u64;
             match decode_mutation(&mutation_bytes) {
-                Ok(mutation) => {
-                    // Stream the mutation to the caller instead of accumulating a
-                    // whole-log Vec (issue #1661). An `f` error propagates
-                    // unchanged.
-                    f(
-                        Frame {
-                            number,
-                            offset,
-                            length,
-                        },
-                        mutation,
-                    )?;
+                // An `f` error propagates unchanged.
+                Ok((mutation, current)) => {
+                    f(Frame::new(number, offset, entry_length, current), mutation)?
                 }
                 Err(e) => {
                     tracing::error!(
@@ -1871,6 +1851,9 @@ impl WriteAheadLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn decode_mutation(bytes: &[u8]) -> std::result::Result<Mutation, bincode::Error> {
+        super::decode_mutation(bytes).map(|decoded| decoded.0)
+    }
     use crate::storage::write_engine::mutation::{
         CellOperation, ClusteringKey, Mutation, PartitionKey, TableId,
     };

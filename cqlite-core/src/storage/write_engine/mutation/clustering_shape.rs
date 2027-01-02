@@ -49,6 +49,10 @@ pub(crate) fn partition_range_tombstones(
     schema: &TableSchema,
 ) -> Result<Vec<RangeTombstone>> {
     for mutation in mutations {
+        // Before coalescing, which could drop such a range without saying so.
+        if mutation.has_null_bound() {
+            return Err(null_bound(schema));
+        }
         mutation.check_clustering(schema)?;
     }
     let ranges = mutations.iter().flat_map(|m| m.range_tombstones.iter());
@@ -64,6 +68,19 @@ pub(crate) fn incomplete_row(schema: &TableSchema, found: usize) -> Error {
         "Incomplete clustering for table '{}': a row has {found} of {} clustering columns",
         schema.table,
         schema.clustering_keys.len()
+    ))
+}
+
+fn has_null(key: &ClusteringKey) -> bool {
+    key.columns.iter().any(|(_, v)| matches!(v, Value::Null))
+}
+
+/// The error for a null range bound. Neither CQLite's readers nor Cassandra's accept the bytes.
+pub(crate) fn null_bound(schema: &TableSchema) -> Error {
+    Error::InvalidInput(format!(
+        "Refusing to write a range tombstone with a null clustering bound for table '{}': the \
+         input is corrupt",
+        schema.table
     ))
 }
 
@@ -128,18 +145,19 @@ impl Mutation {
     }
 
     pub(super) fn has_null_clustering(&self) -> bool {
-        let bounds = self
-            .range_tombstones
+        let null_row = self.clustering_key.iter().any(has_null);
+        null_row || self.has_null_bound()
+    }
+
+    /// A range bound with a null component, which only corrupt input holds.
+    pub(crate) fn has_null_bound(&self) -> bool {
+        self.range_tombstones
             .iter()
-            .flat_map(|rt| [&rt.start, &rt.end]);
-        let bound_keys = bounds.filter_map(|bound| match bound {
-            ClusteringBound::Inclusive(key) | ClusteringBound::Exclusive(key) => Some(key),
-            ClusteringBound::Bottom | ClusteringBound::Top => None,
-        });
-        self.clustering_key
-            .iter()
-            .chain(bound_keys)
-            .any(|key| key.columns.iter().any(|(_, v)| matches!(v, Value::Null)))
+            .flat_map(|rt| [&rt.start, &rt.end])
+            .any(|bound| match bound {
+                ClusteringBound::Inclusive(key) | ClusteringBound::Exclusive(key) => has_null(key),
+                ClusteringBound::Bottom | ClusteringBound::Top => false,
+            })
     }
 
     /// Refuse a row, or a range bound, whose clustering cannot be serialized for this table.
