@@ -157,6 +157,13 @@ fn declared_name(
         .map_or_else(|| field_hex.to_string(), |field| hex::encode(&field.name))
 }
 
+/// `marshal` with the field names the registry declares for its UDTs.
+pub(super) fn with_declared_names(marshal: &str, registry: &UdtRegistry) -> String {
+    map_field_names(marshal, &|ks, udt, count, position, field| {
+        declared_name(registry, ks, udt, count, position, field)
+    })
+}
+
 /// Give each partition-key column holding a UDT the exact `UserType(..)` marshal of the inputs'
 /// headers, as the regular UDT columns get (#929): the output header is rendered from the schema,
 /// and a UDT name alone does not render to the type the key bytes are. Refuses inputs that type
@@ -169,15 +176,9 @@ pub(crate) fn apply_udt_key_marshals(
     let held = key_types(inputs);
     require_one_layout(&held)?;
     let rendered = |k: &KeyTypes| -> Vec<String> {
-        let rename = |ks: &str, udt: &str, count: usize, position: usize, field: &str| {
-            registry.map_or_else(
-                || field.to_string(),
-                |r| declared_name(r, ks, udt, count, position, field),
-            )
-        };
         k.types
             .iter()
-            .map(|t| map_field_names(t, &rename))
+            .map(|t| registry.map_or_else(|| t.clone(), |r| with_declared_names(t, r)))
             .collect()
     };
     // The least input, so the result does not depend on the order they are given in.
