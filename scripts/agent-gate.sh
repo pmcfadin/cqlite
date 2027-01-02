@@ -24345,6 +24345,15 @@ run_tooling_tests() {
   # itself is not called by the gate until phase 4; only its self-test runs here.
   _tt_add P 'run-tier.sh self-test #4259' 'bash "$REPO_ROOT/scripts/tests/test_run_tier.sh"'
 
+  # cutover-record completeness self-test (#4259, task 5.1): the guard reads YAML, so without
+  # python3 + PyYAML its subject cannot run and this SKIPs loudly, like test-tiers above.
+  if python3 -c 'import yaml' >/dev/null 2>&1; then
+    _tt_add P 'cutover-record completeness #4259' 'bash "$REPO_ROOT/scripts/tests/test_check_cutover_record.sh"'
+  else
+    _tt_note ">>> [$name] SKIP scripts/tests/test_check_cutover_record.sh (no python3/PyYAML --"
+    _tt_note "    its subject cannot run)"
+  fi
+
   # nested/concurrent-gate isolation regression self-test (#2874): the concurrency
   # phase is python3-SKIP-aware internally; the nested-clobber, explicit-wins, and
   # mid-run summary-integrity phases need no python3 and always run. Proves a nested
