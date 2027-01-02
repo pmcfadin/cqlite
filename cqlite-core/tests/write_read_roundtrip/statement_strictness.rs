@@ -8,7 +8,7 @@
 
 #![cfg(all(feature = "write-support", feature = "state_machine"))]
 
-use super::row_liveness::{row, Table, DDL};
+use super::row_liveness::{row, Table};
 
 fn execute(t: &mut Table, statement: &str) -> Result<(), String> {
     t.engine
@@ -192,6 +192,7 @@ fn insert_json_needs_every_key_column() {
 #[cfg(feature = "cli-helpers")]
 #[tokio::test]
 async fn a_static_only_insert_keeps_the_other_static_columns() {
+    use super::row_liveness::DDL;
     use cqlite_core::ingestion::{ingest, IngestionConfig};
     use cqlite_core::types::Value;
 

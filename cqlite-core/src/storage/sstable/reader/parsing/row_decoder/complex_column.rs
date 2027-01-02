@@ -968,7 +968,6 @@ impl V5CompressedLegacyParser {
             offset,
             ComplexColumnMeta {
                 has_collection_tombstone,
-                max_element_writetime: timestamps.newest_own(),
                 timestamps,
                 element_tombstone_count,
                 complex_deletion,
@@ -1974,7 +1973,7 @@ mod tests {
         );
         // The shadowed elements STILL fold their write ts into the aggregate so the
         // row is recognised as shadowed (max 20 <= covering 100).
-        assert_eq!(meta.max_element_writetime, 20);
+        assert_eq!(meta.max_element_writetime(), 20);
 
         // Revert-verify: with NO filter the container keeps both elements.
         let (value_unfiltered, _off, meta_unfiltered) = parser
@@ -2795,7 +2794,8 @@ mod tests {
         );
         // No element writetimes when there are no cells.
         assert_eq!(
-            meta.max_element_writetime, 0,
+            meta.max_element_writetime(),
+            0,
             "empty collection must have max_element_writetime=0"
         );
     }

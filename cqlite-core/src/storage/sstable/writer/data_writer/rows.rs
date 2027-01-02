@@ -10,6 +10,7 @@
 //! reconciliation logic); a further responsibility split of this over-threshold
 //! file is tracked by epic #1116 rather than done inline here.
 
+use super::row_liveness::newest_liveness;
 use super::*;
 
 // Shared reconcile rules (issue #947); `ReconcileCell` in scope for `.is_tombstone()`.
@@ -495,16 +496,9 @@ impl DataWriter {
                         CellOperation::Write { .. } | CellOperation::WriteWithTtl { .. }
                     )
                 {
-                    match whole_col_liveness.entry(column) {
-                        std::collections::hash_map::Entry::Vacant(entry) => {
-                            entry.insert((cell_ts, m_ttl));
-                        }
-                        std::collections::hash_map::Entry::Occupied(mut entry) => {
-                            if cell_ts >= entry.get().0 {
-                                entry.insert((cell_ts, m_ttl));
-                            }
-                        }
-                    }
+                    let new = (cell_ts, m_ttl);
+                    let slot = whole_col_liveness.entry(column).or_insert(new);
+                    *slot = newest_liveness(*slot, new, now_seconds);
                 }
 
                 let candidate = MergedOp {
@@ -549,9 +543,8 @@ impl DataWriter {
                 None
             });
             if let Some(pk_ts) = pk_liveness_ts.filter(|_| derives) {
-                if liveness.is_none_or(|cur| (pk_ts, m_ttl) >= cur) {
-                    liveness = Some((pk_ts, m_ttl));
-                }
+                let new = (pk_ts, m_ttl);
+                liveness = Some(liveness.map_or(new, |cur| newest_liveness(cur, new, now_seconds)));
             }
         }
 

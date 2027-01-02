@@ -36,6 +36,29 @@ fn supersedence(now: i32) -> impl Fn(&RowMarker) -> (i64, Option<(i32, Reverse<u
     }
 }
 
+/// The superseding of two derived candidates, by the same [`supersedence`] a stated marker uses.
+pub(super) fn newest_liveness(
+    current: (i64, Option<u32>),
+    candidate: (i64, Option<u32>),
+    now: i32,
+) -> (i64, Option<u32>) {
+    let key = supersedence(now);
+    if key(&derived(candidate)) >= key(&derived(current)) {
+        candidate
+    } else {
+        current
+    }
+}
+
+/// A derived candidate as a marker: it states no expiry, so it expires `ttl` after `now`.
+fn derived((timestamp_micros, ttl_seconds): (i64, Option<u32>)) -> RowMarker {
+    RowMarker {
+        timestamp_micros,
+        ttl_seconds,
+        local_expiration_time: None,
+    }
+}
+
 impl super::DataWriter {
     /// The group's stated marker: the superseding explicit [`RowMarker`] strictly newer than
     /// `deletion_ts`. A marker at or below the covering deletion is shadowed
@@ -67,10 +90,8 @@ impl super::DataWriter {
     ) -> (Liveness, Option<i32>) {
         let mut liveness = cell_less;
         let fold = |ts: i64, ttl: Option<u32>, liveness: &mut Liveness| {
-            // `None < Some(ttl)`: the expiring candidate wins an equal-timestamp tie.
-            if liveness.is_none_or(|cur| (ts, ttl) >= cur) {
-                *liveness = Some((ts, ttl));
-            }
+            let new = (ts, ttl);
+            *liveness = Some(liveness.map_or(new, |cur| newest_liveness(cur, new, now_seconds)));
         };
         for &(ts, ttl) in whole_col.values() {
             fold(ts, ttl, &mut liveness);
@@ -95,10 +116,9 @@ impl super::DataWriter {
         }
         match Self::explicit_row_marker(group, deletion_ts, now_seconds) {
             Some(mk)
-                if liveness.is_none_or(|(cur, ttl)| {
-                    mk.timestamp_micros > cur
-                        || (mk.timestamp_micros == cur
-                            && (mk.ttl_seconds.is_some() || ttl.is_none()))
+                if liveness.is_none_or(|cur| {
+                    let key = supersedence(now_seconds);
+                    key(&mk) >= key(&derived(cur))
                 }) =>
             {
                 (

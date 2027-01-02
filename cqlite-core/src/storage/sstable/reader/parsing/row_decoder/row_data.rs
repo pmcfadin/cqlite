@@ -558,7 +558,7 @@ impl V5CompressedLegacyParser {
                             // (including shadow-dropped ones), so a wholly-shadowed
                             // collection still contributes its element ts here.
                             let coll_eff_ts = col_meta
-                                .max_element_writetime
+                                .max_element_writetime()
                                 .max(row_header.timestamp.unwrap_or(i64::MIN));
                             // Absent (null) when no element survives: the #1741 filter EMPTIED it
                             // (`shadow_filtered_element_count > 0`), or (#4645) this is the SELECT

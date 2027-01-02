@@ -339,8 +339,8 @@ async fn run_scan_delta(
                     // writetime from ComplexColumnMeta when it is non-zero (roborev Finding 1).
                     let (replaced, writetime) = match col_complex_meta.get(col_name.as_str()) {
                         Some(ccm) => {
-                            let effective_wt = if ccm.max_element_writetime != 0 {
-                                ccm.max_element_writetime
+                            let effective_wt = if ccm.max_element_writetime() != 0 {
+                                ccm.max_element_writetime()
                             } else {
                                 writetime
                             };

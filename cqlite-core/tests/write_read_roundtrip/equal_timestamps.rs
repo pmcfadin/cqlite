@@ -8,7 +8,7 @@
 #![cfg(all(feature = "write-support", feature = "state_machine"))]
 
 use cqlite_core::storage::write_engine::mutation::{
-    ClusteringKey, MarkerMode, Mutation, PartitionKey, TableId,
+    CellOperation, ClusteringKey, MarkerMode, Mutation, PartitionKey, RowMarker, TableId,
 };
 use cqlite_core::types::Value;
 
@@ -49,6 +49,58 @@ async fn the_expiring_marker_wins_an_equal_timestamp_tie() {
         |got| got == std::slice::from_ref(&want),
     )
     .await;
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// `supersedes` at equal timestamps between two expiring markers: the later expiry wins,
+/// whether a mutation states its marker or the writer derives it from the cells.
+#[tokio::test]
+async fn the_later_expiry_wins_an_equal_timestamp_tie() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let now = i32::try_from(now).expect("before 2038");
+    let write = |marker_mode, ttl| Mutation {
+        marker_mode,
+        ..Mutation::new(
+            TableId::new("liv", "t"),
+            PartitionKey::single("pk", Value::Integer(1)),
+            Some(ClusteringKey::single("ck", Value::Integer(1))),
+            vec![CellOperation::Write {
+                column: "v".to_string(),
+                value: Value::text("a".to_string()),
+            }],
+            100,
+            Some(ttl),
+        )
+    };
+    let stated = |expires_in: i32| {
+        MarkerMode::Explicit(Some(RowMarker {
+            timestamp_micros: 100,
+            ttl_seconds: Some(600),
+            local_expiration_time: Some(now + expires_in),
+        }))
+    };
+    let derived = || write(MarkerMode::Derive, 900);
+    let mut failures = Vec::new();
+    for (other, want) in [
+        (write(stated(100), 600), 900),
+        (write(stated(5000), 600), 600),
+        (write(MarkerMode::Derive, 600), 900),
+    ] {
+        for pair in [[derived(), other.clone()], [other.clone(), derived()]] {
+            let mut t = Table::new();
+            for m in pair.clone() {
+                t.engine.as_mut().expect("engine").write(m).expect("write");
+            }
+            t.flush().await;
+            let got = t.disk(&t.flushed);
+            if got.len() != 1 || got[0].marker != Some((100, Some(want))) {
+                failures.push(format!("want ttl {want} from {pair:?}: {got:?}"));
+            }
+        }
+    }
     assert!(failures.is_empty(), "{failures:#?}");
 }
 

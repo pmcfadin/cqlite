@@ -17,10 +17,6 @@ pub(crate) struct ComplexColumnMeta {
     /// (`s = {...}` overwrite), meaning the consumer must **replace** rather than
     /// merge the prior collection state.
     pub has_collection_tombstone: bool,
-    /// Maximum element writetime seen across all cells in this collection, in µs
-    /// since Unix epoch.  `0` when no element had its own explicit timestamp
-    /// (all inherited the row timestamp).
-    pub max_element_writetime: i64,
     /// Number of element-level tombstones detected (`is_deleted` flag) in this
     /// collection cell (Issue #493 territory).  v1 does not represent them; callers
     /// must count and warn.
@@ -106,6 +102,13 @@ impl ComplexColumnMeta {
     /// Whether any element, live or deleted, borrows the row's timestamp.
     pub(crate) fn borrows_row_timestamp(&self) -> bool {
         self.timestamps.live_borrows || self.timestamps.deleted_borrows
+    }
+
+    /// Maximum element writetime seen across all cells in this collection, in µs
+    /// since Unix epoch.  `0` when no element had its own explicit timestamp
+    /// (all inherited the row timestamp).
+    pub(crate) fn max_element_writetime(&self) -> i64 {
+        self.timestamps.newest_own()
     }
 
     /// `WRITETIME` of the column: its newest live element, or the row's timestamp when there
