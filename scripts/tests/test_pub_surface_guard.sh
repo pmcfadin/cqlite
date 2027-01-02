@@ -147,6 +147,7 @@
 # all — so every case is a sub-second awk/bash run over a scratch worktree. Only case
 # 26, which drives a nested `agent-gate.sh --only pub-surface`, takes seconds.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/offline-baseline.bash"   # nested gates read main from this checkout (#4620)
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 GUARD_REL="scripts/ci/check-pub-surface.sh"

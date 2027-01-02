@@ -1246,7 +1246,7 @@ else
   # FIXTURE PROVENANCE FIRST: without a real rc 2 carrying real strerror text, everything
   # below would be measuring nothing.
   if [ "${e_rc:-}" = 2 ] && [ "${e_sig:-0}" -ge 1 ]; then
-    ok "18a-enospc-real: the shipped _tree_identity returned rc 2 against /dev/full and its rc-2 channel carried the platform's REAL 'No space left on device' text"
+    ok "18a-enospc-real: the shipped _tree_identity returned rc 2 against /dev/full and its rc-2 channel carried the platform's REAL ENOSPC text"
   else
     bad "18a-enospc-real: expected rc 2 with real ENOSPC text on the rc-2 channel; rc='${e_rc:-<none>}' signature-lines='${e_sig:-<none>}'"
   fi

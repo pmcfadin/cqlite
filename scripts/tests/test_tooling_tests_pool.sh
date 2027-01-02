@@ -343,7 +343,7 @@ scc_server_tmpdir() { # TMPDIR of the sccache server carrying our port ("" when 
   local e f
   for e in /proc/[0-9]*/environ; do
     [ -r "$e" ] || continue
-    f=$(tr '\0' '\n' <"$e" 2>/dev/null) || continue
+    f=$(tr '\0' '\n' 2>/dev/null <"$e") || continue
     grep -qx "SCCACHE_SERVER_PORT=$scc_port" <<<"$f" || continue
     grep -qx 'SCCACHE_START_SERVER=1' <<<"$f" || continue
     grep '^TMPDIR=' <<<"$f" | head -1 | cut -d= -f2-

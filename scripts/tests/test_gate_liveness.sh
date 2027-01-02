@@ -23,6 +23,7 @@
 # gate invocation is `--only file-size` (~2s, self-exempt from the #1825 slot, and
 # --only file-size can never select tooling-tests, so it cannot recurse).
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib/offline-baseline.bash"   # nested gates read main from this checkout (#4620)
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 READER="$REPO_ROOT/scripts/gate-liveness.sh"
