@@ -237,12 +237,10 @@ fn the_map_cell_path_refuses_when_the_declared_key_type_is_unavailable() {
 /// (`TypeParser` resolves it to `UTF8Type`). `counter` is absent because CQL
 /// forbids a `counter` collection element (`cql3/CQL3Type.java:827-828`).
 ///
-/// `varint`/`IntegerType` is the row that decides WHICH parser this gate may
-/// reuse: Cassandra binds `IntegerType` to `varint`, and the string->string
-/// `convert_marshal_type_to_cql` in `parser::enhanced_statistics_parser` maps it
-/// to `int` — so a gate reusing that converter would admit an `Empty(int)` tag
-/// for a `varint` column and refuse the correct `Empty(varint)` one. This table
-/// pins the pairing so that substitution reds instead of shipping.
+/// The gate does not reuse the string->string `convert_marshal_type_to_cql` in
+/// `parser::enhanced_statistics_parser`, which maps a one-argument `MapType(V)`
+/// to `map<text, V>` and an unknown class to its lowercased name. Cassandra binds
+/// `IntegerType` to `varint`, and this table pins that pairing.
 const MARSHAL_KEY_SPELLINGS: &[(&str, &str)] = &[
     ("int", "Int32Type"),
     ("bigint", "LongType"),

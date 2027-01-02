@@ -267,10 +267,11 @@ fn a_type_change_cassandra_cannot_read_is_refused() {
     let tmp = TempDir::new().expect("tmp");
     let input = inputs("compat");
     for (name, column, declared) in [
-        // `UUIDType` orders differently from `TimeUUIDType`; `ck` is ascii, not a uuid.
+        // `text` is not valid `ascii`, and neither a `timeuuid` as `int` nor a list as `blob`
+        // reads the header's cells.
         ("narrow.cql", "b", "ascii"),
         ("uuid.cql", "u", "int"),
-        ("blobkey.cql", "l", "blob"),
+        ("list-as-blob.cql", "l", "blob"),
     ] {
         let needle = format!("'{column}'");
         assert_refused(

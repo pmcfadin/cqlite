@@ -135,3 +135,17 @@ async fn a_renamed_field_takes_the_declared_name_in_either_order() {
         assert!(err.to_string().contains("field names differ"), "{err}");
     }
 }
+
+#[test]
+fn a_renamed_udt_in_a_vector_keeps_cassandras_separator() {
+    const M: &str = "org.apache.cassandra.db.marshal.";
+    // `ro.addr (n int, s text)` as a header spells it, and the same under `label`.
+    let vector = |field: &str| {
+        format!("{M}VectorType({M}UserType(ro,61646472,6e:{M}Int32Type,{field}:{M}UTF8Type) , 3)")
+    };
+    let registry = udt_registry_from_cql(RENAMED, "ro");
+    assert_eq!(
+        with_declared_names(&vector("73"), &registry),
+        vector("6c6162656c")
+    );
+}

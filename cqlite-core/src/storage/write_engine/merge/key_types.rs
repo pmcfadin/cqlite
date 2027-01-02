@@ -93,7 +93,13 @@ fn map_field_names(
             }
             all => all.iter().map(|a| map_field_names(a, rename)).collect(),
         };
-    format!("{head}({})", mapped.join(","))
+    // Cassandra prints a vector's parameters as `<type> , <n>`.
+    let separator = if head.ends_with("VectorType") {
+        " , "
+    } else {
+        ","
+    };
+    format!("{head}({})", mapped.join(separator))
 }
 
 /// What decides how the bytes of a component are read: UDT field names do not, and `ascii`,

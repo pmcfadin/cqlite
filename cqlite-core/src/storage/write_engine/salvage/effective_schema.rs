@@ -105,7 +105,7 @@ pub(super) fn effective_salvage_schema(
     let inputs = InputStats::resolve(input_paths);
     if let Err(e) = require_header_columns(schema, &inputs, true) {
         // Nothing is damaged, so not `component_unreadable_refusal` and its `verify` advice. The
-        // reason stays: the manifest's set of reasons is a contract.
+        // reason stays: the manifest's set of reasons is a contract (#4793).
         return Err(Refusal {
             reason: RefusalReason::ComponentUnreadable,
             remedy: format!("the schema does not fit this input: {e}"),
