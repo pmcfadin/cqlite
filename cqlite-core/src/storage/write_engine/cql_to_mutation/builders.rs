@@ -20,6 +20,10 @@ use crate::cql::ast::{
 #[cfg(feature = "write-support")]
 use crate::schema::TableSchema;
 #[cfg(feature = "write-support")]
+use crate::storage::sstable::writer::data_writer::{
+    append_element_ops, assignment_ops, prepend_element_ops,
+};
+#[cfg(feature = "write-support")]
 use crate::storage::write_engine::mutation::{
     CellOperation, ClusteringKey, Mutation, PartitionKey, PartitionTombstone, TableId,
 };
@@ -299,7 +303,9 @@ pub(crate) fn update_to_mutation(
         Some(ClusteringKey::new(keys.clustering))
     };
 
-    // Convert SET assignments to CellOperation::Write
+    // Convert SET assignments to cell operations
+    let timestamp_micros = extract_timestamp(&update.using)?;
+    let ttl_seconds = extract_ttl(&update.using)?;
     let mut operations: Vec<CellOperation> = Vec::with_capacity(update.assignments.len());
     for assignment in &update.assignments {
         match &assignment.operator {
@@ -310,28 +316,39 @@ pub(crate) fn update_to_mutation(
                     .ok_or_else(|| Error::InvalidInput(format!("Unknown column '{}'", col_name)))?;
                 let cql_type = super::type_cache::cached_parse(&column.data_type)?;
                 let value = expression_to_value(&assignment.value, &cql_type)?;
-                operations.push(CellOperation::Write {
-                    column: column.name.clone(),
-                    value,
-                });
+                // Expanded here, not at acceptance: a batch's list cell paths
+                // must follow its statements (#4739).
+                match assignment_ops(column, &value, timestamp_micros, ttl_seconds) {
+                    Some(cells) => operations.extend(cells?),
+                    None => operations.push(CellOperation::Write {
+                        column: column.name.clone(),
+                        value,
+                    }),
+                }
             }
-            CqlAssignmentOperator::AddAssign
+            operator @ (CqlAssignmentOperator::AddAssign
             | CqlAssignmentOperator::ListAppend
             | CqlAssignmentOperator::SetAdd
-            | CqlAssignmentOperator::ListPrepend => {
-                // Last-write-wins SSTable semantics: write RHS as full cell value.
-                // CQLite does not perform read-modify-write; the caller is expected
-                // to supply the complete replacement collection.
+            | CqlAssignmentOperator::ListPrepend) => {
+                // An append or prepend to a multi-cell column adds cells and
+                // deletes nothing (#4739); elsewhere the RHS is the whole value.
                 let col_name = assignment.column.name.to_lowercase();
                 let column = schema
                     .get_column(&col_name)
                     .ok_or_else(|| Error::InvalidInput(format!("Unknown column '{}'", col_name)))?;
                 let cql_type = super::type_cache::cached_parse(&column.data_type)?;
                 let value = expression_to_value(&assignment.value, &cql_type)?;
-                operations.push(CellOperation::Write {
-                    column: column.name.clone(),
-                    value,
-                });
+                let add = match operator {
+                    CqlAssignmentOperator::ListPrepend => prepend_element_ops,
+                    _ => append_element_ops,
+                };
+                match add(column, &value, timestamp_micros, ttl_seconds) {
+                    Some(cells) => operations.extend(cells?),
+                    None => operations.push(CellOperation::Write {
+                        column: column.name.clone(),
+                        value,
+                    }),
+                }
             }
             CqlAssignmentOperator::SubAssign | CqlAssignmentOperator::SetRemove => {
                 return Err(Error::InvalidInput(
@@ -349,9 +366,6 @@ pub(crate) fn update_to_mutation(
         }
     }
 
-    let timestamp_micros = extract_timestamp(&update.using)?;
-    let ttl_seconds = extract_ttl(&update.using)?;
-
     let table_id = TableId::new(schema.keyspace.clone(), schema.table.clone());
     let mutation = Mutation::new(
         table_id,
@@ -361,7 +375,13 @@ pub(crate) fn update_to_mutation(
         timestamp_micros,
         ttl_seconds,
     );
-    super::row_liveness::updated(mutation, schema)
+    let statics_only = !update.assignments.is_empty()
+        && update.assignments.iter().all(|a| {
+            schema
+                .get_column(&a.column.name.to_lowercase())
+                .is_some_and(|c| c.is_static)
+        });
+    super::row_liveness::updated(mutation, schema, statics_only)
 }
 
 /// Convert a parsed `CqlDelete` AST node into a `Mutation` using schema information.
@@ -491,9 +511,8 @@ pub(crate) fn delete_to_mutation(
 mod tests {
     use super::*;
     use crate::cql::ast::{
-        CqlAssignment, CqlAssignmentOperator, CqlBinaryOperator, CqlCollectionLiteral, CqlDelete,
-        CqlExpression, CqlIdentifier, CqlInsert, CqlInsertValues, CqlLiteral, CqlTable, CqlUpdate,
-        CqlUsing,
+        CqlAssignment, CqlAssignmentOperator, CqlBinaryOperator, CqlDelete, CqlExpression,
+        CqlIdentifier, CqlInsert, CqlInsertValues, CqlLiteral, CqlTable, CqlUpdate, CqlUsing,
     };
     use crate::storage::write_engine::cql_to_mutation::convert_cql_to_mutation;
     use crate::storage::write_engine::mutation::{CellOperation, ClusteringBound};
@@ -742,6 +761,23 @@ mod tests {
     }
 
     // ── insert_to_mutation tests ──────────────────────────────────────────────
+
+    /// The element values of an assignment to a multi-cell list, after its deletion.
+    fn assigned_list(mutation: &Mutation, name: &str) -> Vec<Value> {
+        let mut ops = mutation.operations.iter().filter(|op| {
+            matches!(op, CellOperation::ComplexDeletion { column, .. }
+                | CellOperation::WriteComplexElement { column, .. } if column == name)
+        });
+        assert!(matches!(
+            ops.next(),
+            Some(CellOperation::ComplexDeletion { .. })
+        ));
+        ops.map(|op| match op {
+            CellOperation::WriteComplexElement { value: Some(v), .. } => v.clone(),
+            other => panic!("expected an element cell, got {other:?}"),
+        })
+        .collect()
+    }
 
     #[test]
     fn test_insert_to_mutation() {
@@ -1024,20 +1060,10 @@ mod tests {
             using: None,
         };
         let mutation = insert_to_mutation(&insert, &schema).unwrap();
-        let list_op = mutation.operations.iter().find_map(|op| {
-            if let CellOperation::Write { column, value } = op {
-                if column == "tags" {
-                    return Some(value.clone());
-                }
-            }
-            None
-        });
+        // `cql3/Lists.java` `Setter.execute`: the deletion, then one cell per element.
         assert_eq!(
-            list_op,
-            Some(Value::List(vec![
-                Value::text("alpha".to_string()),
-                Value::text("beta".to_string()),
-            ]))
+            assigned_list(&mutation, "tags"),
+            ["alpha", "beta"].map(|v| Value::text(v.to_string()))
         );
     }
 
@@ -1176,8 +1202,8 @@ mod tests {
 
     #[test]
     fn test_update_add_assign_on_scalar_column() {
-        // AddAssign on a scalar (int) column is treated as a plain Write under
-        // last-write-wins semantics — the RHS value is stored directly.
+        // Only a multi-cell column has elements to append to; on a scalar (int)
+        // column the RHS is stored as a plain Write.
         let schema = test_schema();
         let update = CqlUpdate {
             table: CqlTable {
@@ -1281,58 +1307,6 @@ mod tests {
     // ── Collection assignment operator tests ──────────────────────────────────
 
     #[test]
-    fn test_update_add_assign_list() {
-        let schema = test_collection_schema();
-        let sql = "UPDATE test_ks.test_table SET list_col += ['hello'] WHERE id = 1";
-        let result = convert_cql_to_mutation(sql, &schema);
-        assert!(result.is_ok(), "Failed: {:?}", result.err());
-        let mutation = result.unwrap();
-        assert_eq!(mutation.operations.len(), 1);
-        match &mutation.operations[0] {
-            CellOperation::Write { column, value } => {
-                assert_eq!(column, "list_col");
-                assert_eq!(*value, Value::List(vec![Value::Text("hello".into())]));
-            }
-            _ => panic!("expected Write operation"),
-        }
-    }
-
-    #[test]
-    fn test_update_add_assign_set() {
-        let schema = test_collection_schema();
-        let sql = "UPDATE test_ks.test_table SET set_col += {42} WHERE id = 1";
-        let result = convert_cql_to_mutation(sql, &schema);
-        assert!(result.is_ok(), "Failed: {:?}", result.err());
-        let mutation = result.unwrap();
-        match &mutation.operations[0] {
-            CellOperation::Write { column, value } => {
-                assert_eq!(column, "set_col");
-                assert_eq!(*value, Value::Set(vec![Value::Integer(42)]));
-            }
-            _ => panic!("expected Write operation"),
-        }
-    }
-
-    #[test]
-    fn test_update_add_assign_map() {
-        let schema = test_collection_schema();
-        let sql = "UPDATE test_ks.test_table SET map_col += {'key': 1} WHERE id = 1";
-        let result = convert_cql_to_mutation(sql, &schema);
-        assert!(result.is_ok(), "Failed: {:?}", result.err());
-        let mutation = result.unwrap();
-        match &mutation.operations[0] {
-            CellOperation::Write { column, value } => {
-                assert_eq!(column, "map_col");
-                assert_eq!(
-                    *value,
-                    Value::Map(vec![(Value::Text("key".into()), Value::Integer(1))])
-                );
-            }
-            _ => panic!("expected Write operation"),
-        }
-    }
-
-    #[test]
     fn test_update_sub_assign_rejected() {
         let schema = test_collection_schema();
         let sql = "UPDATE test_ks.test_table SET set_col -= {42} WHERE id = 1";
@@ -1365,48 +1339,15 @@ mod tests {
     }
 
     #[test]
-    fn test_update_list_prepend() {
-        let schema = test_collection_schema();
-        let update = CqlUpdate {
-            table: CqlTable::with_keyspace("test_ks", "test_table"),
-            using: None,
-            assignments: vec![CqlAssignment {
-                column: CqlIdentifier::new("list_col"),
-                operator: CqlAssignmentOperator::ListPrepend,
-                value: CqlExpression::Literal(CqlLiteral::Collection(CqlCollectionLiteral::List(
-                    vec![CqlLiteral::String("first".into())],
-                ))),
-            }],
-            where_clause: make_where_pk_int(1),
-            if_condition: None,
-        };
-        let result = update_to_mutation(&update, &schema);
-        assert!(result.is_ok(), "Failed: {:?}", result.err());
-        match &result.unwrap().operations[0] {
-            CellOperation::Write { column, value } => {
-                assert_eq!(column, "list_col");
-                assert_eq!(*value, Value::List(vec![Value::Text("first".into())]));
-            }
-            _ => panic!("expected Write operation"),
-        }
-    }
-
-    #[test]
     fn test_update_assign_still_works() {
         let schema = test_collection_schema();
         let sql = "UPDATE test_ks.test_table SET list_col = ['a', 'b'] WHERE id = 1";
         let result = convert_cql_to_mutation(sql, &schema);
         assert!(result.is_ok(), "Failed: {:?}", result.err());
-        match &result.unwrap().operations[0] {
-            CellOperation::Write { column, value } => {
-                assert_eq!(column, "list_col");
-                assert_eq!(
-                    *value,
-                    Value::List(vec![Value::Text("a".into()), Value::Text("b".into())])
-                );
-            }
-            _ => panic!("expected Write operation"),
-        }
+        assert_eq!(
+            assigned_list(&result.unwrap(), "list_col"),
+            [Value::Text("a".into()), Value::Text("b".into())]
+        );
     }
 
     // ── delete_to_mutation tests ──────────────────────────────────────────────

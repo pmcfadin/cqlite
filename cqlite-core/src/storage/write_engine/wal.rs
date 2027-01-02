@@ -37,7 +37,7 @@ use crate::storage::write_engine::mutation::{
     TableId,
 };
 use crc32fast::Hasher;
-mod record;
+pub(super) mod record;
 use record::decode_mutation;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
@@ -48,7 +48,7 @@ use std::path::{Path, PathBuf};
 /// A declared length larger than this signals a torn/garbage tail rather than a
 /// real entry. Used both when scanning for the last valid boundary on open and
 /// as the replay-time sanity bound.
-const MAX_ENTRY_LENGTH: u32 = 16 * 1024 * 1024;
+pub(super) const MAX_ENTRY_LENGTH: u32 = 16 * 1024 * 1024;
 
 /// Outcome of a WAL crash-recovery replay (issue #1391).
 ///

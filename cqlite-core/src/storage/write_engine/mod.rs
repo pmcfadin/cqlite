@@ -95,6 +95,8 @@ pub use mutation::{
 pub use wal::{RecoveryReport, WriteAheadLog};
 
 #[cfg(feature = "write-support")]
+mod accept;
+#[cfg(feature = "write-support")]
 mod compaction;
 #[cfg(feature = "write-support")]
 mod compaction_publish;
@@ -365,6 +367,8 @@ impl WriteEngineConfig {
 pub struct WriteEngine {
     /// Configuration
     config: WriteEngineConfig,
+    /// Expands collection assignments as writes are accepted
+    acceptor: accept::Acceptor,
     /// Write-ahead log for durability
     wal: WriteAheadLog,
     /// In-memory write buffer
@@ -627,6 +631,7 @@ impl WriteEngine {
         // full RecoveryReport; the error is surfaced only after preserve/reset
         // below. The streaming memory win is unaffected — no whole-log Vec.
         let mut apply_error: Option<Error> = None;
+        let acceptor = accept::Acceptor::new(&config);
         let wal_recovery = wal.replay_each(|mutation| {
             if apply_error.is_some() {
                 // An earlier mutation already failed; keep scanning to reach any
@@ -694,6 +699,8 @@ impl WriteEngine {
         if let Some(e) = apply_error {
             return Err(e);
         }
+        // Fallible, so it runs only once a corrupt tail is preserved aside.
+        memtable = acceptor.upgrade_replayed(memtable)?;
 
         // OPENING SIZE GAUGE (issue #1707, roborev job 145). Recovery emitted its
         // DURATION above; without this, a process that recovers a non-empty WAL and
@@ -743,6 +750,7 @@ impl WriteEngine {
 
         Ok(Self {
             config,
+            acceptor,
             wal,
             memtable,
             wal_recovery,
@@ -857,7 +865,10 @@ impl WriteEngine {
     fn write_inner(&mut self, mutation: Mutation) -> Result<()> {
         // Insert into WAL + memtable, then handle sync-context auto-flush.
         self.write_into_memtable(mutation)?;
+        self.flush_if_due()
+    }
 
+    fn flush_if_due(&mut self) -> Result<()> {
         // Check if memtable should be flushed (sync callers only). The binding
         // write path runs inside a Tokio runtime and does NOT reach here — it
         // uses `execute_flushing`, which owns its own real async flush and
@@ -897,6 +908,14 @@ impl WriteEngine {
     /// owns its own real async flush and must NOT emit the sync "call flush()
     /// manually in async context" warning) (issue #1620, roborev job 2879).
     fn write_into_memtable(&mut self, mutation: Mutation) -> Result<()> {
+        match self.prepare(mutation)? {
+            Some(mutation) => self.apply(mutation),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuse an invalid mutation or expand it; `None` writes nothing.
+    fn prepare(&self, mutation: Mutation) -> Result<Option<Mutation>> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(Error::InvalidInput(
                 "WriteEngine has been closed".to_string(),
@@ -905,9 +924,14 @@ impl WriteEngine {
 
         reject_counter_cells(&mutation)?;
 
+        self.acceptor.accept(mutation)
+    }
+
+    /// Log a prepared mutation and put it in the memtable.
+    fn apply(&mut self, mutation: Mutation) -> Result<()> {
         // Honest hard-limit admission: gate on current size + the INCOMING
         // mutation's estimated size, and reject a lone jumbo write (issue #1625).
-        self.check_admission(&mutation)?;
+        self.check_admission(&mutation, self.memtable.size_bytes())?;
 
         // 1. Append to WAL (durability) — skipped when Durability::Disabled
         if self.config.durability == Durability::SyncEachWrite {
@@ -960,7 +984,7 @@ impl WriteEngine {
     ///    distinct error, so a lone jumbo write can never be admitted.
     /// 2. Rejects the write when `current_size + incoming` would exceed the hard
     ///    limit (`saturating_add`, so the sum can never overflow `usize`).
-    fn check_admission(&self, mutation: &Mutation) -> Result<()> {
+    fn check_admission(&self, mutation: &Mutation, held: usize) -> Result<()> {
         let hard_limit = self.config.memtable_hard_limit;
         let incoming = self.memtable.estimate_mutation_size(mutation);
 
@@ -989,11 +1013,11 @@ impl WriteEngine {
 
         // (2) Projected sum: never admit a write that would push the memtable
         // over the hard limit.
-        let projected = self.memtable.size_bytes().saturating_add(incoming);
+        let projected = held.saturating_add(incoming);
         if projected > hard_limit {
             return Err(Error::Storage(format!(
                 "Write rejected: memtable {} + mutation {incoming} would exceed hard limit {hard_limit}",
-                self.memtable.size_bytes()
+                held
             )));
         }
 
@@ -1026,52 +1050,9 @@ impl WriteEngine {
     }
 
     async fn write_async_inner(&mut self, mutation: Mutation) -> Result<()> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(Error::InvalidInput(
-                "WriteEngine has been closed".to_string(),
-            ));
-        }
+        self.write_into_memtable(mutation)?;
 
-        reject_counter_cells(&mutation)?;
-
-        // Honest hard-limit admission: gate on current size + the INCOMING
-        // mutation's estimated size, and reject a lone jumbo write (issue #1625).
-        self.check_admission(&mutation)?;
-
-        // 1. Append to WAL (durability) — skipped when Durability::Disabled
-        if self.config.durability == Durability::SyncEachWrite {
-            self.wal.append(&mutation)?;
-            // The append ALREADY GREW the WAL (`append` advances the tracked size
-            // before returning), so the gauge is published HERE, immediately, and
-            // not only at the end of a fully successful mutation (issue #1707,
-            // roborev job 149). Everything after this line can fail — the `sync`
-            // below, the decorated-key computation, the memtable insert — and every
-            // one of those returns EARLY, leaving the bytes on disk and, before
-            // this call, the gauge frozen at its pre-append value for as long as
-            // the failure persisted. That is precisely the moment an operator is
-            // looking at it: a full disk or a failing fsync makes the WAL grow
-            // while `cqlite.wal.size` reports it flat. This emission does NOT
-            // replace the post-mutation `record_size_gauges()` below (which pairs
-            // WAL and memtable readings at one instant), the post-flush truncate
-            // emission, or the open-time one — all four sites are needed; see
-            // [`wal_gauges`].
-            self.record_wal_gauges();
-            self.wal.sync()?;
-        }
-
-        // 2. Compute decorated key from partition key
-        let decorated_key = mutation.decorated_key(&self.config.schema)?;
-
-        // 3. Insert into memtable
-        self.memtable.insert_with_key(decorated_key, mutation)?;
-
-        // 4. Increment the cumulative rows-written counter (Issue #486).
-        //    Done after a successful insert so that failed writes are not counted.
-        self.rows_written += 1;
-        crate::observability::add_counter(crate::observability::catalog::WRITE_MUTATIONS, 1, &[]);
-        self.record_size_gauges();
-
-        // 5. Check if memtable should be flushed
+        // Check if memtable should be flushed
         if self
             .memtable
             .should_flush(self.config.memtable_flush_threshold)
@@ -1160,7 +1141,8 @@ impl WriteEngine {
     }
 
     /// Parse + write a CQL statement into the memtable, returning the number of
-    /// mutations applied (N for a BATCH, else 1).
+    /// mutations the statement holds (N for a BATCH, else 1). One that writes
+    /// nothing, such as `s += {}`, is still counted.
     ///
     /// This is the shared core of the sync `execute` path and the async
     /// `execute_flushing` path (issue #1620). It is *unrecorded* (no
@@ -1176,10 +1158,11 @@ impl WriteEngine {
         // `write_inner` here rather than the public `write`. `execute` already
         // wraps this method in `record_result`, so the escaping error is counted
         // exactly once at the public boundary instead of twice.
-        let mutations = self.parse_statement_to_mutations(statement)?;
-        let n = mutations.len() as u64;
+        let (n, mutations) =
+            self.prepare_statement(statement, tokio::runtime::Handle::try_current().is_err())?;
         for mutation in mutations {
-            self.write_inner(mutation)?;
+            self.apply(mutation)?;
+            self.flush_if_due()?;
         }
         Ok(n)
     }
@@ -1233,13 +1216,12 @@ impl WriteEngine {
         // the end) means a large `BEGIN BATCH` cannot accumulate all the way to
         // the hard limit before flushing and dead-ending (roborev job 2854,
         // issue #1620).
-        let mutations = self.parse_statement_to_mutations(statement)?;
-        let n = mutations.len() as u64;
+        let (n, mutations) = self.prepare_statement(statement, true)?;
         for mutation in mutations {
             // Use the warn-free memtable insert: this path owns the real async
             // flush below, so it must not emit the sync "call flush() manually"
             // warning (roborev job 2879, issue #1620).
-            self.write_into_memtable(mutation)?;
+            self.apply(mutation)?;
             if self
                 .memtable
                 .should_flush(self.config.memtable_flush_threshold)
@@ -1352,11 +1334,7 @@ impl WriteEngine {
         let mut baseline_min_ldt = i32::MAX;
         let mut baseline_min_ttl = i32::MAX;
         for (_, mutations) in self.memtable.iter() {
-            let (ts, ldt, ttl) =
-                crate::storage::sstable::writer::SSTableWriter::compute_mutations_baseline_stats(
-                    mutations,
-                    &self.config.schema,
-                );
+            let (ts, ldt, ttl) = writer.baseline_stats_for(mutations);
             baseline_min_ts = baseline_min_ts.min(ts);
             baseline_min_ldt = baseline_min_ldt.min(ldt);
             baseline_min_ttl = baseline_min_ttl.min(ttl);
@@ -1365,7 +1343,8 @@ impl WriteEngine {
 
         // Write all partitions from memtable (already in token order)
         for (decorated_key, mutations) in self.memtable.iter() {
-            writer.write_partition(decorated_key.clone(), mutations.to_vec())?;
+            // Expanded when accepted or replayed; never here (#4739).
+            writer.write_reconciled_partition(decorated_key.clone(), mutations.to_vec())?;
         }
 
         // Finalize SSTable, then publish it under its final names.

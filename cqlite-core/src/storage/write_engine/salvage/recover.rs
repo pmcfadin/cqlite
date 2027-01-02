@@ -650,7 +650,7 @@ pub async fn salvage_sstable(
                     }
                 }
                 let token = key.token;
-                writer.write_partition(key, mutations)?;
+                writer.write_reconciled_partition(key, mutations)?;
                 last_written_token = Some(token);
                 recovered += 1;
                 written += 1;

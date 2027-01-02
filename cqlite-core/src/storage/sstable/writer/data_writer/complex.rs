@@ -61,7 +61,9 @@ impl DataWriter {
 
         // Group the surviving PER-ELEMENT complex ops by column (one emitted
         // complex column each).
-        let mut per_element_by_col = self.group_complex_element_ops(row);
+        let mut per_element_by_col = collection_overwrite::group_complex_ops(
+            row.complex_element_ops.iter().map(|mop| mop.op),
+        );
 
         // ONE schema-ordered emission pass (issue #930): for each regular column
         // emit its whole-column op and/or its per-element complex column, walking
@@ -86,7 +88,8 @@ impl DataWriter {
                     &elements,
                     row.liveness_ts.unwrap_or(i64::MIN), // marker-less row: no element may borrow a row ts
                 )?;
-                cells_written += 1;
+                // `Rows.java:76-78`: a column with no cell is not counted.
+                cells_written += u64::from(!elements.is_empty());
             }
         }
 
@@ -221,6 +224,7 @@ impl DataWriter {
                         mop.timestamp_micros,
                         mop.cell_local_deletion_time,
                     )?;
+                    return Ok(0);
                 } else {
                     // Issue #764: honor explicit local_deletion_time.
                     self.write_tombstone_cell(
@@ -238,66 +242,6 @@ impl DataWriter {
             | CellOperation::WriteComplexElement { .. }
             | CellOperation::ComplexDeletion { .. } => Ok(0),
         }
-    }
-
-    /// Group `row.complex_element_ops` by column for the single emission pass.
-    /// Each entry is `(strongest complex deletion marker, surviving element
-    /// writes)`, keyed by column name. The emission order is decided by the
-    /// caller walking `regular_columns(schema)`; the map only deduplicates the
-    /// per-column deletion marker and accumulates element writes verbatim.
-    pub(super) fn group_complex_element_ops<'a>(
-        &self,
-        row: &RowWrite<'a>,
-    ) -> std::collections::BTreeMap<&'a str, ComplexColumnGroup> {
-        use crate::storage::write_engine::mutation::CellOperation;
-
-        let mut per_column: std::collections::BTreeMap<&'a str, ComplexColumnGroup> =
-            std::collections::BTreeMap::new();
-
-        for mop in &row.complex_element_ops {
-            match mop.op {
-                CellOperation::WriteComplexElement {
-                    column,
-                    cell_path,
-                    value,
-                    timestamp_micros,
-                    ttl_seconds,
-                    local_deletion_time,
-                    is_deleted,
-                } => {
-                    let entry = per_column.entry(column.as_str()).or_default();
-                    entry.1.push(ComplexElementWrite {
-                        cell_path: cell_path.clone(),
-                        value: value.clone(),
-                        timestamp_micros: *timestamp_micros,
-                        ttl_seconds: *ttl_seconds,
-                        local_deletion_time: *local_deletion_time,
-                        // No-heuristics (roborev #885, Finding 2): carry the
-                        // reader's authoritative IS_DELETED flag verbatim. An
-                        // expiring SET member (value None, ttl Some, ldt Some) is
-                        // NOT a tombstone — re-deriving from value/ldt shape would
-                        // misclassify it as IS_DELETED.
-                        is_deleted: *is_deleted,
-                    });
-                }
-                CellOperation::ComplexDeletion {
-                    column,
-                    marked_for_delete_at,
-                    local_deletion_time,
-                } => {
-                    let entry = per_column.entry(column.as_str()).or_default();
-                    // Keep the strongest (highest markedForDeleteAt) marker.
-                    let candidate = (*marked_for_delete_at, *local_deletion_time);
-                    entry.0 = Some(match entry.0 {
-                        Some(existing) if existing.0 >= candidate.0 => existing,
-                        _ => candidate,
-                    });
-                }
-                _ => {}
-            }
-        }
-
-        per_column
     }
 
     /// Write a complex column (non-frozen collection stored as multiple cells).
@@ -626,13 +570,7 @@ impl DataWriter {
     ///    its source `cell_path` is written verbatim (LIST 16-byte TimeUUID
     ///    round-trips, NOT regenerated).
     ///
-    /// Element ORDER follows the on-disk invariant: SET/MAP are sorted by
-    /// `cell_path` bytes (the serialized element / key); LIST preserves the
-    /// caller-supplied (insertion) order — per-element timestamps must not
-    /// reorder elements.
-    ///
-    /// PHASE B: exercised by unit tests only; `merge_entry_to_mutation` does NOT
-    /// yet emit the ops that reach here (Phase C).
+    /// Element ORDER is decided by `collection_overwrite::order_elements` alone.
     pub(super) fn write_complex_column_per_element(
         &self,
         buf: &mut Vec<u8>,
@@ -675,16 +613,9 @@ impl DataWriter {
             }
         }
 
-        // ---- Element order: SET/MAP by cell_path bytes; UDT by SIGNED-short field
-        // index (issue #927); LIST insertion order.
-        let dt = column.data_type.to_lowercase();
-        let is_list =
-            dt.starts_with("list<") || dt.starts_with("org.apache.cassandra.db.marshal.listtype(");
-        let is_udt = is_udt_marshal(&dt);
+        // ---- Element order: the declared type's cell-path comparator.
         let mut ordered: Vec<&ComplexElementWrite> = elements.iter().collect();
-        if !is_list {
-            ordered.sort_by(|a, b| compare_cell_paths(&a.cell_path, &b.cell_path, is_udt));
-        }
+        collection_overwrite::order_elements(&column.data_type, &mut ordered);
 
         // ---- Cell count.
         encode_unsigned(ordered.len() as u64, buf);

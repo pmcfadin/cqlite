@@ -34,6 +34,14 @@ WAL  Memtable  (auto-flush trigger)
 4. `maintenance_step()` runs Size-Tiered Compaction (STCS) within a time budget,
    merging small SSTables into larger ones and dropping overwritten cells.
 
+### Downgrading
+
+**Flush before going back to an older version.** CQLite 0.19.1 and earlier open a write-ahead log written by this version without an error, and silently lose its whole-collection assignments and static collection writes. Flush first, so the log is empty.
+
+**Replaying an older log.** Versions up to 0.19.1 log `+=` and `=` alike, so this version deletes nothing flushed for a logged write, and flushes what the writing version would have: after `s += {'b'}` or `s = {'b'}` followed by `s = null`, a flushed `{'a'}` stays `{'a'}`. Cassandra differs: its `= null` deletes the whole column, and its `+= null` keeps `'b'`.
+
+**Static collections from 0.19.1.** Files with static non-frozen collections that 0.19.1 flushed are unreadable for `sstabledump` and cannot be compacted. Files written by this version are fine.
+
 ---
 
 ## Rust API
@@ -215,9 +223,9 @@ or expire. The JSON format has no way to say which one a mutation is, so it keep
 rule: a mutation that writes a cell, or has no operations, gives the row a marker (`INSERT`-like).
 
 **Assigning `null`.** In CQL, `column = null` deletes the column. `INSERT JSON` also deletes every
-non-key column it does not name, unless the statement says `DEFAULT UNSET`. Setting a non-frozen
-collection or UDT to `null`, or omitting it from `INSERT JSON` without `DEFAULT UNSET`, is refused
-until #4748.
+non-key column it does not name, unless the statement says `DEFAULT UNSET`. On a non-frozen
+collection or UDT this deletes the whole column. A non-frozen UDT needs its definition
+(`WriteEngineConfig::udt_registry`); without it the statement is refused.
 
 **Rejected statements.** As in Cassandra, only static columns can be written without the full
 clustering key, key columns cannot be `null`, `INSERT JSON` must give every key column (static

@@ -37,6 +37,17 @@ pub(super) fn append_marker(payload: &mut Vec<u8>, mode: MarkerMode) -> Result<(
     Ok(())
 }
 
+/// The payload length [`append_marker`] and the `Mutation` make, without building it.
+pub(in crate::storage::write_engine) fn payload_len(mutation: &Mutation) -> Result<u64> {
+    let size = |e| Error::Storage(format!("Failed to size mutation: {e}"));
+    let mut len = bincode::serialized_size(mutation).map_err(size)?;
+    if let MarkerMode::Explicit(marker) = mutation.marker_mode {
+        let trailer = 2 + MARKER_MAGIC.len() as u64;
+        len = len.saturating_add(bincode::serialized_size(&marker).map_err(size)? + trailer);
+    }
+    Ok(len)
+}
+
 /// Split a payload into its `Mutation` and stated marker, `None` when it does not end in the
 /// trailer's magic.
 ///

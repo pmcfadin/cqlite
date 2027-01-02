@@ -15,6 +15,7 @@ use crate::schema::TableSchema;
 use crate::storage::partition_key_codec::decode_partition_key_columns;
 use crate::storage::scan_cancel::ScanCancel;
 use crate::storage::sstable::reader::{PartitionAtOffsetOutcome, SSTableReader};
+use crate::storage::sstable::writer::data_writer::static_multicell_simple_cell;
 use crate::storage::write_engine::merge::{
     KWayMerger, MergeEntry, MergeStep, SSTableRowIterator, SSTableRowIteratorAdapter,
 };
@@ -204,6 +205,15 @@ pub(super) async fn recover_one_partition(
     for e in entries {
         let m = KWayMerger::merge_entry_to_mutation(e, schema)
             .map_err(|err| (LossClass::Decode, err.to_string()))?;
+        // The writer refuses this, which would end the whole run (#4799).
+        let refused = m
+            .operations
+            .iter()
+            .find_map(|op| static_multicell_simple_cell(op, schema));
+        if let Some(column) = refused {
+            let message = format!("static multi-cell column '{column}' is stored as a simple cell");
+            return Err((LossClass::Decode, message));
+        }
         mutations.push(m);
     }
     Ok(Some((key, mutations)))

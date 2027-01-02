@@ -18,6 +18,9 @@
 //! `convert_cql_to_mutations`) and re-exports the public surface so callers see an
 //! unchanged API.
 
+#[cfg(test)]
+#[cfg(feature = "write-support")]
+mod append_tests;
 #[cfg(feature = "write-support")]
 mod batch;
 #[cfg(feature = "write-support")]

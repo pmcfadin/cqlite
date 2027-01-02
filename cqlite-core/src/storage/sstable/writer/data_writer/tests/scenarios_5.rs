@@ -970,11 +970,8 @@ fn row_path_complex_element_only_mutation_round_trips() {
         "ROW_HAS_COMPLEX_DELETION must be set for a complex-element-only row, flags=0x{:02x}",
         row_flags
     );
-    assert_eq!(
-        row_flags & ROW_HAS_ALL_COLUMNS,
-        0,
-        "a single present complex column is a subset, not HAS_ALL_COLUMNS"
-    );
+    // `UnfilteredSerializer.java:162,181`: the one regular column is present.
+    assert_ne!(row_flags & ROW_HAS_ALL_COLUMNS, 0, "all columns present");
 
     // Skip row_size + prev_size vints.
     fn skip_uvint(buf: &[u8], pos: &mut usize) {
@@ -1010,7 +1007,7 @@ fn row_path_complex_element_only_mutation_round_trips() {
     assert_eq!(del_ldt, 5, "real complex-deletion localDeletionTime delta");
 
     assert_eq!(cells.len(), 2, "two surviving element cells");
-    // SET cells are emitted sorted by cell_path bytes; locate by path.
+    // Locate each cell by path, whatever order the writer emits.
     let keep = cells
         .iter()
         .find(|c| c.cell_path == path_keep)

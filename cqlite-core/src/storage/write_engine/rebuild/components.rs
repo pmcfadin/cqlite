@@ -336,6 +336,9 @@ pub(super) async fn rebuild_generation_capturing_stats(
                 .await
                 {
                     Ok(Some((_, mutations))) => {
+                        // The baseline expands whole collection writes and the write below
+                        // does not. Both see the same operations: rows read back carry element
+                        // cells, and a multi-cell column stored as a simple cell fails to decode.
                         let (min_ts, min_ldt, min_ttl) =
                             SSTableWriter::compute_mutations_baseline_stats(&mutations, schema);
                         baseline_min_ts = baseline_min_ts.min(min_ts);

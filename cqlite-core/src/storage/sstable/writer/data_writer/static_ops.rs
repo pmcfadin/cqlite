@@ -32,6 +32,7 @@
 //! itself reproduces today's whole-slice result when fed in the SAME order).
 
 use super::*;
+use crate::storage::write_engine::mutation::CellOperation;
 use crate::storage::write_engine::reconcile_rules::cell_wins;
 
 /// Running last-write-wins tracker for static-column operations (issue
@@ -41,6 +42,8 @@ pub(crate) struct StaticOpsTracker {
     best: std::collections::HashMap<String, StaticMergedOp>,
     /// One wall-clock reading for every comparison, so a tie does not depend on arrival time.
     now_seconds: i32,
+    /// Complex ops, reconciled cell by cell in [`Self::finish`].
+    complex: Vec<StaticMergedOp>,
 }
 
 impl StaticMergedOp {
@@ -70,6 +73,7 @@ impl StaticOpsTracker {
         Self {
             best: std::collections::HashMap::new(),
             now_seconds: wall_clock_seconds(),
+            complex: Vec::new(),
         }
     }
 
@@ -83,42 +87,51 @@ impl StaticOpsTracker {
         schema: &TableSchema,
         shadow_floor: Option<i64>,
     ) {
-        if shadow_floor.is_some_and(|floor| mutation.timestamp_micros <= floor) {
-            return;
-        }
+        let row_shadowed = shadow_floor.is_some_and(|floor| mutation.timestamp_micros <= floor);
         let now = self.now_seconds;
         for op in &mutation.operations {
             if !is_static_operation(op, schema) {
                 continue;
             }
+            // Complex ops carry their own timestamps, also inside a shadowed mutation.
+            let own_ts = match op {
+                CellOperation::WriteComplexElement {
+                    timestamp_micros, ..
+                } => Some(*timestamp_micros),
+                CellOperation::ComplexDeletion {
+                    marked_for_delete_at,
+                    ..
+                } => Some(*marked_for_delete_at),
+                _ => None,
+            };
+            if let Some(timestamp_micros) = own_ts {
+                if shadow_floor.is_none_or(|floor| timestamp_micros > floor) {
+                    self.complex.push(StaticMergedOp {
+                        cell_local_deletion_time: mutation.effective_local_deletion_time(),
+                        op: op.clone(),
+                        timestamp_micros,
+                        row_ttl_seconds: mutation.ttl_seconds.filter(|t| *t != 0),
+                    });
+                }
+                continue;
+            }
+            if row_shadowed {
+                continue;
+            }
             let col_name = match op {
-                crate::storage::write_engine::mutation::CellOperation::Write { column, .. }
-                | crate::storage::write_engine::mutation::CellOperation::WriteWithTtl {
-                    column,
-                    ..
-                }
-                | crate::storage::write_engine::mutation::CellOperation::Delete {
-                    column, ..
-                } => column.clone(),
-                // Per-element complex ops are not produced for STATIC complex
-                // columns by the current capability — they flow through the
-                // regular-row per-element path. Skip them here defensively,
-                // matching `collect_static_operations`.
-                crate::storage::write_engine::mutation::CellOperation::WriteComplexElement {
-                    ..
-                }
-                | crate::storage::write_engine::mutation::CellOperation::ComplexDeletion {
-                    ..
-                } => continue,
-                crate::storage::write_engine::mutation::CellOperation::DeleteRow => continue,
+                CellOperation::Write { column, .. }
+                | CellOperation::WriteWithTtl { column, .. }
+                | CellOperation::Delete { column, .. } => column.clone(),
+                // Complex ops were taken above; a static row deletion is never emitted.
+                _ => continue,
             };
             let candidate_ts = op_cell_write_timestamp(op, mutation);
             if shadow_floor.is_some_and(|floor| candidate_ts <= floor)
                 && matches!(
                     op,
-                    crate::storage::write_engine::mutation::CellOperation::Write { .. }
-                        | crate::storage::write_engine::mutation::CellOperation::WriteWithTtl { .. }
-                        | crate::storage::write_engine::mutation::CellOperation::Delete { .. }
+                    CellOperation::Write { .. }
+                        | CellOperation::WriteWithTtl { .. }
+                        | CellOperation::Delete { .. }
                 )
             {
                 continue;
@@ -147,7 +160,85 @@ impl StaticOpsTracker {
     /// them by schema column order when building the row body) — matches
     /// `collect_static_operations`'s existing contract exactly.
     pub(crate) fn finish(self) -> Vec<StaticMergedOp> {
-        self.best.into_values().collect()
+        let mut best = self.best;
+        let mut complex = self.complex;
+        collection_overwrite::reconcile_complex_ops(&mut complex, |mop| &mop.op);
+        // A column with both forms: a NULL write only carried liveness (a static
+        // row has none), and otherwise the newer form wins (issue #927).
+        let mut newest: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+        for mop in &complex {
+            if let Some(column) = merged_op_column(&mop.op) {
+                let ts = newest.entry(column.to_string()).or_insert(i64::MIN);
+                *ts = (*ts).max(mop.timestamp_micros);
+            }
+        }
+        best.retain(|column, whole| match newest.get(column) {
+            None => true,
+            Some(&newest_ts) => {
+                collection_overwrite::liveness_carrier(&whole.op, |_| true).is_none()
+                    && whole.timestamp_micros >= newest_ts
+            }
+        });
+        complex.retain(|mop| {
+            merged_op_column(&mop.op).is_none_or(|column| !best.contains_key(column))
+        });
+        best.into_values().chain(complex).collect()
+    }
+}
+
+/// The column `op` would write a simple cell for: a live value, a
+/// `Value::Tombstone` or a column delete. A `NULL` write emits no cell.
+fn simple_cell_column(op: &CellOperation) -> Option<&str> {
+    match op {
+        CellOperation::Write { column, value }
+        | CellOperation::WriteWithTtl { column, value, .. }
+            if !matches!(value, Value::Null) =>
+        {
+            Some(column)
+        }
+        CellOperation::Delete { column, .. } => Some(column),
+        _ => None,
+    }
+}
+
+/// The static multi-cell column `op` would store as a simple cell, if any.
+/// Salvage loses such a partition instead of handing it to the writer.
+#[cfg(not(feature = "tombstones"))]
+pub(crate) fn static_multicell_simple_cell<'o>(
+    op: &'o CellOperation,
+    schema: &TableSchema,
+) -> Option<&'o str> {
+    simple_cell_column(op).filter(|name| {
+        schema
+            .columns
+            .iter()
+            .any(|c| &c.name == name && c.is_static && is_complex_column(&c.data_type))
+    })
+}
+
+impl DataWriter {
+    /// A multi-cell column is stored as element cells only. Writing a whole
+    /// value or tombstone for a static one as a simple cell leaves a file that
+    /// nothing reads (#4799), so it is an error to get this far with one. That
+    /// includes a `Value::Tombstone`: Cassandra 5.0.8 `UnfilteredSerializer`
+    /// writes a multi-cell column as `ComplexColumnData` only, never as a cell.
+    pub(super) fn refuse_whole_multicell_write(
+        &self,
+        static_ops: &[StaticMergedOp],
+        schema: &TableSchema,
+    ) -> Result<()> {
+        for column in static_ops
+            .iter()
+            .filter_map(|mop| simple_cell_column(&mop.op))
+        {
+            if self.column_is_complex(schema, column) {
+                return Err(Error::InvalidInput(format!(
+                    "static multi-cell column '{column}' reached the writer as a whole write; \
+                     it must be a complex deletion and element cells"
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -330,5 +421,68 @@ mod tests {
         let incremental = tracker.finish();
         assert!(whole_slice.is_empty());
         assert!(incremental.is_empty());
+    }
+
+    /// #4799: a whole write of a static multi-cell column is refused, not
+    /// written as a simple cell. A `NULL` write, which emits no cell, is not.
+    #[test]
+    fn a_whole_write_of_a_static_multicell_column_is_refused() {
+        let mut schema = schema_with_static();
+        schema.columns.push(Column {
+            name: "tags".to_string(),
+            data_type: "set<int>".to_string(),
+            nullable: true,
+            default: None,
+            is_static: true,
+        });
+        let column = || "tags".to_string();
+        let value = || Value::Set(vec![Value::Integer(7)]);
+        let write = |op: CellOperation| {
+            let mut mutation = static_write("region", Value::Null, 2_000_000);
+            mutation.operations = vec![op];
+            let mut stats = StatisticsMetadata::new();
+            stats.min_timestamp = 1_000_000;
+            stats.min_ttl = 0;
+            stats.min_local_deletion_time = 0;
+            DataWriter::new(stats).write_static_row(&mutation, &schema)
+        };
+        for op in [
+            CellOperation::Write {
+                column: column(),
+                value: value(),
+            },
+            CellOperation::WriteWithTtl {
+                column: column(),
+                value: value(),
+                ttl_seconds: 60,
+                local_deletion_time: None,
+            },
+            CellOperation::Delete {
+                column: column(),
+                local_deletion_time: None,
+            },
+            CellOperation::Write {
+                column: column(),
+                value: Value::Tombstone(Box::new(crate::types::TombstoneInfo {
+                    deletion_time: 2_000_000,
+                    tombstone_type: crate::types::TombstoneType::CellTombstone,
+                    ttl: None,
+                    local_deletion_time: 1,
+                    range_start: None,
+                    range_end: None,
+                })),
+            },
+        ] {
+            let result = write(op.clone());
+            assert!(
+                matches!(&result, Err(Error::InvalidInput(m)) if m.contains("'tags'")),
+                "{op:?}: {result:?}"
+            );
+        }
+        let null = write(CellOperation::Write {
+            column: column(),
+            value: Value::Null,
+        });
+        assert!(null.is_ok(), "{null:?}");
     }
 }

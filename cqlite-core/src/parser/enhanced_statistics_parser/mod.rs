@@ -46,9 +46,13 @@
 //!   (a retry may find the header elsewhere) vs semantic (fail-closed, #4104).
 //! - this `mod.rs` — the public entry points that orchestrate the above.
 
+#[cfg(feature = "write-support")]
+mod collection_key;
 mod encoding_stats;
 mod header;
 mod marshal_type;
+#[cfg(feature = "write-support")]
+pub(crate) use collection_key::marshal_collection_key_to_cql;
 mod schema_refusal;
 mod serialization_header;
 

@@ -569,6 +569,21 @@ impl DataWriter {
 
         let mut ops: Vec<MergedOp<'a>> = cells.into_values().collect();
 
+        // A NULL write beside a column's complex ops only carries liveness.
+        let mut carried: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        if !complex_element_ops.is_empty() {
+            let columns: std::collections::HashSet<&str> = complex_element_ops
+                .iter()
+                .filter_map(|mop| merged_op_column(mop.op))
+                .collect();
+            ops.retain(|mop| {
+                let carrier =
+                    collection_overwrite::liveness_carrier(mop.op, |c| columns.contains(c));
+                carried.extend(carrier);
+                carrier.is_none()
+            });
+        }
+
         // Issue #927 (item 6): mixed-stream reconciliation. A single column may
         // carry BOTH a whole-column op (in `ops`) and per-element complex ops (in
         // `complex_element_ops`) — e.g. a UDT overwritten wholesale by one mutation
@@ -621,69 +636,16 @@ impl DataWriter {
             // no live cell — so it must NOT contribute the row marker. Drop its
             // liveness candidate so a phantom live row is not emitted.
             if !whole_col_liveness.is_empty() {
-                whole_col_liveness
-                    .retain(|col, _| !elem_max_ts.contains_key(col) || whole_wins.contains(col));
-            }
-        }
-
-        // Issue #887: SHADOW-BEFORE-PURGE for the direct writer merge path — the
-        // writer-side analogue of reconcile_cluster Step 2b (merge.rs). Above, a
-        // `WriteComplexElement` is kept based only on its timestamp vs the ROW/RANGE
-        // `deletion_ts`; it is NOT yet shadowed against a surviving `ComplexDeletion`
-        // marker for the SAME column. A mutation set carrying e.g.
-        // `ComplexDeletion(tags, mfda=300)` and an element `tags[path]@200` would
-        // otherwise emit BOTH the marker and the covered element@200 — violating
-        // shadow-before-purge (a later purge of the marker resurrects the element).
-        //
-        // Mirror Step 2b exactly: (1) reduce to the ACTIVE complex deletion PER COLUMN
-        // NAME (strict-supersede: greatest `marked_for_delete_at` wins; EQUAL does NOT
-        // supersede), then (2) drop every `WriteComplexElement` of that column whose
-        // own `timestamp_micros <= marked_for_delete_at` (shadowed). Boundary: element
-        // ts STRICTLY GREATER than mfda survives; `<=` is shadowed. Matched BY COLUMN
-        // NAME. This runs unconditionally so the normal mutation path and the
-        // shadowed-mutation rescue path are consistent.
-        if !complex_element_ops.is_empty() {
-            // Strict-supersede: active mfda per column name from surviving markers.
-            let mut active_mfda: std::collections::HashMap<&'a str, i64> =
-                std::collections::HashMap::new();
-            for mop in &complex_element_ops {
-                if let CellOperation::ComplexDeletion {
-                    column,
-                    marked_for_delete_at,
-                    ..
-                } = mop.op
-                {
-                    let col = column.as_str();
-                    match active_mfda.get(col) {
-                        // STRICTLY GREATER supersedes; equal/lesser does NOT.
-                        // Shared strict-supersede rule (issue #947).
-                        Some(existing)
-                            if !reconcile_rules::complex_deletion_supersedes(
-                                *marked_for_delete_at,
-                                *existing,
-                            ) => {}
-                        _ => {
-                            active_mfda.insert(col, *marked_for_delete_at);
-                        }
-                    }
-                }
-            }
-            // Shadow-before-purge: drop any WriteComplexElement whose own timestamp is
-            // `<= mfda` of the active marker on its column.
-            if !active_mfda.is_empty() {
-                complex_element_ops.retain(|mop| match mop.op {
-                    CellOperation::WriteComplexElement {
-                        column,
-                        timestamp_micros: elem_ts,
-                        ..
-                    } => active_mfda.get(column.as_str()).is_none_or(|mfda| {
-                        // Shared shadow-before-purge boundary (issue #947).
-                        reconcile_rules::element_survives_complex_deletion(*elem_ts, *mfda)
-                    }),
-                    _ => true,
+                whole_col_liveness.retain(|col, _| {
+                    !elem_max_ts.contains_key(col)
+                        || whole_wins.contains(col)
+                        || carried.contains(col)
                 });
             }
         }
+
+        // Shadow-before-purge (#887) and one cell per (column, cell path) (#4741).
+        collection_overwrite::reconcile_complex_ops(&mut complex_element_ops, |mop| mop.op);
 
         // Folded AFTER the #927 mixed-stream reconcile and the #887 retain (issue #921).
         let (liveness, liveness_ldt) = Self::resolve_row_liveness(
@@ -760,7 +722,16 @@ impl DataWriter {
                 _ => false,
             });
             let regular_column_count = self.cached_cols(schema).regular.len();
-            if all_writes && !has_nulls && row.ops.len() == regular_column_count {
+            // `UnfilteredSerializer.java:162`: a column is present whatever
+            // its cells are, so element cells and deletions count (#4739).
+            let complex_only: std::collections::HashSet<&str> = row
+                .complex_element_ops
+                .iter()
+                .filter_map(|mop| merged_op_column(mop.op))
+                .filter(|name| !row.ops.iter().any(|w| merged_op_column(w.op) == Some(name)))
+                .collect();
+            let present = row.ops.len() + complex_only.len();
+            if all_writes && !has_nulls && present == regular_column_count {
                 flags |= ROW_HAS_ALL_COLUMNS;
             }
         }

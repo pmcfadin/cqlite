@@ -4,6 +4,11 @@
 //!   - LIST and SET elements cannot be null
 //!   - MAP keys cannot be null, but MAP values can be null
 //!   - Tuple fields can be null
+//!
+//! The refusal comes from the write, not from a later flush: Cassandra
+//! `cassandra-5.0.8` refuses these while binding the statement
+//! (`cql3/{Lists,Sets,Maps}.java`, "null is not supported inside collections"),
+//! before anything is applied.
 
 #![cfg(feature = "write-support")]
 
@@ -141,14 +146,12 @@ async fn test_list_with_null_element_rejected() {
     let temp = TempDir::new().unwrap();
     let mut engine = make_engine(&temp);
     let val = Value::List(vec![Value::Integer(1), Value::Null, Value::Integer(3)]);
-    engine
+    let result = engine
         .write_async(mutation_with_column(3, "my_list", val))
-        .await
-        .expect("write_async should succeed (memtable insert)");
-    let result = engine.flush().await;
+        .await;
     assert!(
         result.is_err(),
-        "flush should fail for list with null element"
+        "write should fail for list with null element"
     );
     let err_msg = format!("{}", result.unwrap_err());
     assert!(
@@ -164,14 +167,12 @@ async fn test_set_with_null_element_rejected() {
     let temp = TempDir::new().unwrap();
     let mut engine = make_engine(&temp);
     let val = Value::Set(vec![Value::text("a".to_string()), Value::Null]);
-    engine
+    let result = engine
         .write_async(mutation_with_column(4, "my_set", val))
-        .await
-        .expect("write_async should succeed");
-    let result = engine.flush().await;
+        .await;
     assert!(
         result.is_err(),
-        "flush should fail for set with null element"
+        "write should fail for set with null element"
     );
     let err_msg = format!("{}", result.unwrap_err());
     assert!(
@@ -187,12 +188,10 @@ async fn test_map_with_null_key_rejected() {
     let temp = TempDir::new().unwrap();
     let mut engine = make_engine(&temp);
     let val = Value::Map(vec![(Value::Null, Value::Integer(1))]);
-    engine
+    let result = engine
         .write_async(mutation_with_column(5, "my_map", val))
-        .await
-        .expect("write_async should succeed");
-    let result = engine.flush().await;
-    assert!(result.is_err(), "flush should fail for map with null key");
+        .await;
+    assert!(result.is_err(), "write should fail for map with null key");
     let err_msg = format!("{}", result.unwrap_err());
     assert!(
         err_msg.to_lowercase().contains("null"),
